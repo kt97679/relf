@@ -83,6 +83,46 @@ VARIABLE XT-FN-RUN   ' FN-RUN XT-FN-RUN !XT
   \ FN-RUN keeps PST round it
   -1 SINK# +!  PAD 0 1 WRITE DROP  OVER 1 DUP2 DROP  SWAP CLOSE-FILE DROP      ( fid code )
   SWAP CLOSE-FILE DROP  R> SWAP ?DUP IF OVER DEL-PATH NIP THROW THEN ;
+\ A pipeline with a value's stage (979): $cmd | tr, $y | head -1, $f | g. Whether such a stage is a program's or the
+\ shell's is known as it runs, so the compiler leaves a plan - each stage's kind, its program's word ( last? --- ),
+\ its function's word - and RUN-PLAN makes of it what the compiler makes of a pipeline it knows: programs side by
+\ side an OS pipeline, each streaming to the next; a function's stage run here, to its end. Its ending: 0 a run, 1
+\ its text, 2 its lines, 3 & - started, not waited for - and 4 @( )'s, its last programs' lines put as values. The
+\ plan is in a buffer of its own, PLN while it runs: a stage may run a pipeline of its own
+VARIABLE PLN   \ [n][ending][state: 0, 1 a list, 2 a path][the last segment programs'][a function's stage][stage][-],
+               \ the stages', a kind 0 after them
+: PLAN@ ( i --- x )   CELLS PLN @ + @ ;
+: PLAN! ( x i --- )   CELLS PLN @ + ! ;
+: STAGE@ ( s f --- x )   SWAP 3 * + 7 + PLAN@ ;   \ f 0 the kind - 1 a program's, 2 the shell's - 1 P, 2 F
+: PLAN-SEG ( [path] --- [x] )   \ programs side by side from the stage: an OS pipeline
+  5 PLAN@ BEGIN 1+ DUP 0 STAGE@ 1 <> UNTIL  0 PLAN@ = 3 PLAN!          \ the last segment, none after it
+  1 PLAN@ 3 = IF 0 PL-BEGIN PL-NULL-IN ELSE 3 PLAN@ 0= 1 PLAN@ 0<> OR 2 + PL-BEGIN THEN
+  2 PLAN@ 2 = IF DUP R/O 0 RD-FILE THEN
+  BEGIN 5 PLAN@ DUP 1+ DUP 5 PLAN!  0 STAGE@ 1 <> DUP >R  SWAP 1 STAGE@ EXECUTE  R> UNTIL   \ each its last?
+  3 PLAN@ IF 1 PLAN@ ELSE 2 THEN                                     \ its ending, a value left - or none
+  DUP 3 = IF DROP PL-SPAWN JOB ! 0 ELSE ?DUP 0= IF PIPE-END 0 ELSE
+    1 = IF PIPE-TEXT -1 ELSE PIPE-LINES 1 PLAN@ 4 = 3 PLAN@ AND IF PUTS 0 ELSE -1 THEN THEN THEN THEN
+  2 PLAN@ 2 = IF IF SWAP THEN DEL-PATH ELSE DROP THEN
+  4 PLAN@ IF PST+ THEN  3 PLAN@ 0= 1 AND 2 PLAN! ;
+: PLAN-FN ( [list] --- [x] )   \ a function's stage: run here - its input the list before it, or none
+  2 PLAN@ 0= IF 0 THEN  5 PLAN@ DUP 1+ DUP 5 PLAN!  SWAP 2 STAGE@ SWAP     ( list|0 xt s' )
+  DUP 0 PLAN@ = IF DROP FN-RUN 0 ELSE 0 STAGE@ 1 = IF FN>FILE 2 ELSE FN-LIST 1 THEN THEN
+  2 PLAN!  PST+  0 3 PLAN! ;
+: PLAN-RUN ( --- [x] )
+  4 PLAN@ IF PST( THEN
+  BEGIN 5 PLAN@ 0 PLAN@ < WHILE  5 PLAN@ 0 STAGE@ 1 = IF PLAN-SEG ELSE PLAN-FN THEN  REPEAT
+  4 PLAN@ IF  3 PLAN@ 1 PLAN@ 1 3 WITHIN AND IF )PST-V ELSE )PST THEN  THEN ;
+VARIABLE XT-PLAN-RUN   ' PLAN-RUN XT-PLAN-RUN !XT
+: RUN-PLAN ( k1 p1 f1 .. kn pn fn n ending --- [x] )
+  OVER 3 * 10 + CELLS ALLOCATE IF S" cm: no memory for a pipeline" R-FAIL THEN
+  PLN @ >R  PLN !  1 PLAN!  DUP 0 PLAN!
+  BEGIN DUP WHILE 1-  DUP >R 3 * 7 + TUCK 2 + PLAN! TUCK 1+ PLAN! PLAN!  R> REPEAT DROP
+  0 2 PLAN!  0 3 PLAN!  0 4 PLAN!  0 5 PLAN!  0 0 PLAN@ 3 * 7 + PLAN!
+  0 PLAN@ 0 ?DO  I 0 STAGE@ 2 = IF -1 4 PLAN! THEN  LOOP
+  4 PLAN@ 1 PLAN@ 3 = AND IF  PLN @ FREE DROP  R> PLN !
+    R-ERR> ." cm: & runs programs - a block runs here" R-ERR-NL -4004 THROW  THEN
+  XT-PLAN-RUN @XT CATCH  PLN @ FREE DROP  R> PLN !  THROW ;
+
 : CAPTURE-TEXT ( i*x xt --- j*x item )   \ $( ) of all but a pipeline ending in a program (896): what it prints -
   \ echo's, its programs', the values nobody takes, in their printed form - one text, trailing newlines off,
   \ as sh's $( ) and a program's; @( ) takes values. Had been one value, an error for none or several (868).

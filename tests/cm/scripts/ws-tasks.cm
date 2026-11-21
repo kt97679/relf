@@ -4,12 +4,12 @@ var deps [build: [compile assets]  compile: [fetch]  assets: [fetch]  fetch: [] 
 var cmds [fetch: 'echo fetching'  compile: 'echo compiling'  assets: 'echo bundling assets'  build: 'echo linking'  test: 'echo testing']
 var done [:]
 var run-task {|name|
-    if $done has $name { return 0 }
-    if ! $deps has $name { echo "no task $name" >&2; return 1 }
+    if $done :has $name { return 0 }
+    if ! $deps :has $name { echo "no task $name" >&2; return 1 }
     for d @deps[$name] { run-task $d || return 1 }
-    var words [@($cmds[$name] split ' ')]
-    run @words
-    $done set $name true
+    var words [@($cmds[$name] :split ' ')]
+    $words
+    $done :set $name true
 }
 run-task test
-echo ran: @($done keys)
+echo ran: @($done :keys)

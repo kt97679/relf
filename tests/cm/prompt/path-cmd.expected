@@ -1,4 +1,8 @@
-cm: a text is a value, not a command; run $t runs the program it names, as $t does when it holds a / - its operations: count has slice split upper lower match (line 1)
-cm: & runs programs - a function or a value runs here; run $cmd & for a program a value names (line 1)
+hi from the program
+hi from the program too
 done
+cm: & runs programs - a block runs here (line 1)
+cm: an empty list is no command (line 1)
+cm: a map is a value, not a command - its operations: :count :has :keys :merge :get :set :del (line 1)
+in the block
 status 0

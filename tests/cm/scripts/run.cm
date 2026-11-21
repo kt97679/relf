@@ -1,12 +1,13 @@
-# run (967): the program a text names - a text first in a command is a value, its operation the next word
+# a value first runs (979; `run` did it from 967): a text the program it names, a list the command its items
+# make, a quoted name the program, not a builtin
 var ed echo
-run $ed hello from run
+$ed hello from run
 var cmd [printf '%s|%s\n' a b]
-run @cmd
-run '/bin/echo' 'a path, as a text'
-echo "captured: $(run $ed x y)"
-run $ed piped | tr a-z A-Z
-run sh -c 'exit 3' || echo run status $status
-var l [@(run printf 'one\ntwo\n')]
+$cmd
+'/bin/echo' 'a path, as a text'
+echo "captured: $($ed x y)"
+$ed piped | tr a-z A-Z
+sh -c 'exit 3' || echo a program, status $status
+var l [@(printf 'one\ntwo\n')]
 echo $l
-run [not a program]
+[cm-979-no-such x] 2> /dev/null || echo no such program, status $status

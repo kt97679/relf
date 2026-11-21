@@ -6,12 +6,14 @@ tutorial walks through it in order; docs/REFERENCE.md is the whole of it. Every 
 the test suite (tests/cm/scripts/tutorial.cm), so what it shows is what rill3 does.
 
 Run a script with `bin/cm script.cm`, or start the prompt with `bin/cm` alone. At the prompt TAB
-completes names - and after a value its operations: `$l co` TAB is `$l count`.
+completes names - and after a value its operations: `$l :co` TAB is `$l :count`.
 
 ## 1. Commands and words
 
 A line is a command: words separated by blanks. The first word says what runs - a builtin, a function
-of yours, a value, or a program.
+of yours, a value, or a program. A value first runs as a shell's first word does - a text the program
+it names, so `$EDITOR notes.txt` opens the editor - unless `:` and an operation's name follow it, `$l
+:count`: that is the value's own.
 
     echo hello world
     ls /tmp > /dev/null
@@ -25,16 +27,16 @@ A word's first character says what it is: `'...'` a text exactly as written, `".
 ## 2. Variables and values
 
 `var` makes a variable, `set` gives it another value; a list's or a map's element changes by the
-value's own operation, `$langs set 1 sh`. A value is never split or globbed: one value, one word.
+value's own operation, `$langs :set 1 sh`. A value is never split or globbed: one value, one word.
 
     var name 'Ada Lovelace'
     var langs [forth rill3]
     var born [year: 1815  city: London]
-    $langs set 1 sh
+    $langs :set 1 sh
     echo "$name knows $langs, born in $born[city]"
     # Ada Lovelace knows [forth sh], born in London
 
-`$env` is the environment, a map: `$env[HOME]`, and `$env get EDITOR vi` for a default.
+`$env` is the environment, a map: `$env[HOME]`, and `$env :get EDITOR vi` for a default.
 
 Numbers are whole; arithmetic and comparison live in `$(( ))`.
 
@@ -45,21 +47,21 @@ Numbers are whole; arithmetic and comparison live in `$(( ))`.
 ## 3. Lists and maps
 
     var l [3 1 2]
-    $l append 5
-    echo $($l count) $l[0] $l[-1] [@($l slice 1 3)]
+    $l :append 5
+    echo $($l :count) $l[0] $l[-1] [@($l :slice 1 3)]
     # 4 3 5 [1 2]
     var m [a: 1]
-    $m set b 2
-    for k @($m keys) { echo $k is $m[$k] }
-    echo $($m get c 0)
+    $m :set b 2
+    for k @($m :keys) { echo $k is $m[$k] }
+    echo $($m :get c 0)
     # 0
 
-`set`, `append` and `del` change the list or the map itself, so every variable holding it sees the
+`:set`, `:append` and `:del` change the list or the map itself, so every variable holding it sees the
 change - a function given a list changes its caller's:
 
-    var add-one {|l| $l append 1 }
+    var add-one {|l| $l :append 1 }
     add-one $l
-    $m del a
+    $m :del a
     echo $l $m
     # [3 1 2 5 1] [b: 2]
 
@@ -70,9 +72,10 @@ pasted into a script, it is the same value.
     echo $who $who["full name"]
     # ["full name": "Ada Lovelace"  born: 1815] Ada Lovelace
 
-A list, a map or a text is a command, its operations its subcommands - as `git commit` is git's: `$l
-count`, `$l slice 1 3`, `$m keys`, `$t split ,`, `$t upper`; `$m has a` and `$t match '*.txt'` give a
-status, for `if`.
+A list, a map or a text has operations, written `:` and a name after the value: `$l :count`, `$l :slice
+1 3`, `$m :keys`, `$t :split ,`, `$t :upper`; `$m :has a` and `$t :match '*.txt'` give a status, for `if`.
+An operation's `:` says it is one, so a value first without it is invoked - a text runs its program, a
+list is a command line, a block is called.
 
 `@` spreads a list into words: `@l` is its items, one word each.
 
@@ -122,12 +125,12 @@ Programs and functions mix in one pipeline: between programs flow bytes, between
 with nothing before it, stdin's lines - `each line { echo $line } < notes.txt` reads a file a line at a time.
 
 `$(cmd)` is the text a command printed; `@(cmd)` its values, one by one. A program whose name a value
-holds runs with `run`: `run $EDITOR notes.txt` - or by itself, when the value is a path, a `/` in it:
-`var ed /usr/bin/vi`, then `$ed notes.txt`.
+holds runs by the value: `$EDITOR notes.txt`, and `var cc [cc -O2]`, then `$cc main.c` - in a pipeline
+too, streaming as any program's stage does.
 
     var today $(date +%Y)
     var lines [@(printf 'a\nb\n')]
-    echo $($lines count) lines
+    echo $($lines :count) lines
     # 2 lines
 
 A here-document gives a command lines as its stdin, read as a `"..."` is; `<< 'END'` takes them as
@@ -135,7 +138,7 @@ written.
 
     cat << END
     Dear $name,
-    you know $($langs count) languages.
+    you know $($langs :count) languages.
     END
     # Dear Ada Lovelace,
     # you know 2 languages.

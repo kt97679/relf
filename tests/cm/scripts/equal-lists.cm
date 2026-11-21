@@ -6,7 +6,7 @@ echo $(( $a == $b )) $(( $a != $b ))
 var c [1 [2 x] [k: v]]
 var d [1 [2 x] $c[2]]
 echo $(( $c == $d ))
-$d[1] set 1 y
+$d[1] :set 1 y
 echo $(( $c == $d ))
 var e ["1" 2]
 var one [1]
@@ -14,5 +14,5 @@ echo $(( $a == $e )) $(( $a == $one ))
 var m [k: v]
 var n [k: v]
 echo $(( $m == $n )) $(( $m == $m ))
-[[1 2] [3]] has [3] && echo has a list
-[$a] has $e && echo has as == takes it
+[[1 2] [3]] :has [3] && echo has a list
+[$a] :has $e && echo has as == takes it

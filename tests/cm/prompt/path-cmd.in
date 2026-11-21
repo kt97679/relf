@@ -1,8 +1,16 @@
-# 978: a text first runs a program only when it holds a / - a name alone is a text's, run $t for it
-var cmd date
-$cmd +%Y
+# 978, 979: a text first runs the program it names - on PATH, or at its path; a builtin's or a function's name
+# quoted is a text, so the program: 'echo' is /bin/echo's
+var cmd echo
+$cmd hi from the program
+var echo-fn { echo the builtin }
+'echo' hi from the program too
 var sleeper /bin/sleep
-$sleeper 0 &
-run $sleeper 0 &
-wait
+$sleeper 0
 echo done
+# a value's stage (979): a block's runs here, so & after one is an error as it runs; an empty list is no command
+var blk { echo in the block }
+$blk &
+[] | cat
+var m [a: 1]
+$m | cat
+$blk | cat

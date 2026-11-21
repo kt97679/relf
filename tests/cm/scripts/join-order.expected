@@ -1,4 +1,4 @@
 a-b
 x [] 1, 2, 3
-cm: a text has no join - its operations: count has slice split upper lower match (line 5)
+cm: a text has no :join - its operations: :count :has :slice :split :upper :lower :match (line 5)
 status 2

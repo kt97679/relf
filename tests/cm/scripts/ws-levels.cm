@@ -7,15 +7,15 @@ var log '2026-10-31 INFO started
 2026-10-31 ERROR gave up'
 var counts [:]
 var errors []
-for line @($log split "\n") {
-    var f [@($line split ' ')]
+for line @($log :split "\n") {
+    var f [@($line :split ' ')]
     var level $f[1]
     case $level {
         INFO WARN { }
-        ERROR { $errors append "$($line slice 17)" }
+        ERROR { $errors :append "$($line :slice 17)" }
         * { echo "odd line: $line" }
     }
-    if $counts has $level { $counts set $level $(( $counts[$level] + 1 )) } else { $counts set $level 1 }
+    if $counts :has $level { $counts :set $level $(( $counts[$level] + 1 )) } else { $counts :set $level 1 }
 }
-for l @($counts keys) { echo "$l: $counts[$l]" }
+for l @($counts :keys) { echo "$l: $counts[$l]" }
 for e @errors { echo "error -> $e" }

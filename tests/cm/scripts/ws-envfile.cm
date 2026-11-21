@@ -3,13 +3,13 @@
 var settings 'APP_MODE=test
 APP_LEVEL=3
 # APP_OFF=1'
-for line @($settings split "\n") {
+for line @($settings :split "\n") {
     case $line {
         '#*' { continue }
-        *=* { var kv [@($line split =)]; $env set $kv[0] $kv[1] }
+        *=* { var kv [@($line :split =)]; $env :set $kv[0] $kv[1] }
     }
 }
 sh -c 'echo "mode=$APP_MODE level=$APP_LEVEL off=${APP_OFF:-unset}"'
-$env del APP_LEVEL
+$env :del APP_LEVEL
 sh -c 'echo "after del: level=${APP_LEVEL:-unset}"'
-echo "read back: [$env[APP_MODE]] [$($env get APP_LEVEL '')]"
+echo "read back: [$env[APP_MODE]] [$($env :get APP_LEVEL '')]"

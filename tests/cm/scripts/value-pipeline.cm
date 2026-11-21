@@ -1,0 +1,34 @@
+# a value's stage in a pipeline (979): a program's or the shell's as it runs - a text the program it names, a list
+# a command line, a block called here. Programs side by side stream, so yes's reader stops it; & starts them
+var cmd echo
+var up [tr a-z A-Z]
+var tag {|| each l { put "<$l>" } }
+$cmd hello | $up
+var y yes
+$y | head -2
+[printf '%s\n' c a b] | sort
+printf '%s\n' q r | $tag | $up
+$cmd mid | $tag | cat
+echo plain | $tag
+$cmd quiet 2> /dev/null | $up
+echo @(echo a b | $up)
+var vs [@(printf '%s\n' x y | $tag)]
+echo $($vs :count) $vs
+echo "$(echo hi | $up | cat)"
+var w [@($cmd one | $up)]
+echo $w
+var inner {|| echo $(echo inner | $up) }
+$inner | cat
+var nest [[printf '%s\n'] two words]
+$nest | cat
+var e [sh -c 'exit 3']
+$e | cat || echo exit 3: status $status
+var no false
+$no | cat || echo false: status $status
+$cmd ok | $e || echo the last: status $status
+var s [sleep 0]
+$s &
+wait $job
+echo waited, status $status
+var p "$cmd"
+$p glued | $up

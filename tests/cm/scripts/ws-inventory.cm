@@ -2,10 +2,10 @@
 # sell items: take out what sells out
 var stock [apples: 3  pears: 1  plums: 2]
 var sell {|item n|
-    if ! $stock has $item { echo "no $item"; return 1 }
+    if ! $stock :has $item { echo "no $item"; return 1 }
     var left $(( $stock[$item] - $n ))
     if $(( $left < 0 )) { echo "only $stock[$item] $item"; return 1 }
-    if $(( $left == 0 )) { $stock del $item; echo "$item sold out" } else { $stock set $item $left }
+    if $(( $left == 0 )) { $stock :del $item; echo "$item sold out" } else { $stock :set $item $left }
 }
 sell pears 1
 sell apples 5 || echo "(not sold)"

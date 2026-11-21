@@ -3,7 +3,7 @@
 var chunk $(printf '%2000s' x)
 var s ''
 for i @(range 400) { set s "$s$chunk" }
-echo $($s count)
+echo $($s :count)
 var parts []
-for i @(range 400) { $parts append $chunk }
-echo $($($parts join '') count)
+for i @(range 400) { $parts :append $chunk }
+echo $($($parts :join '') :count)

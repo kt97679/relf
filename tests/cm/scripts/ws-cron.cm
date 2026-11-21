@@ -8,62 +8,62 @@ var field-set {|text i|
   var lo $limits[$i][0]
   var hi $limits[$i][1]
   var nums [:]
-  for part @($text split ,) {
+  for part @($text :split ,) {
     var step 1
     var range $part
-    if $part has / {
-      var ps [@($part split /)]
+    if $part :has / {
+      var ps [@($part :split /)]
       set range $ps[0]
       set step $ps[1]
-      if ! $step match '[0-9]*' || $(( $step == 0 )) { put "$names[$i]: a step of $step"; return 1 }
+      if ! $step :match '[0-9]*' || $(( $step == 0 )) { put "$names[$i]: a step of $step"; return 1 }
     }
     var from $lo
     var to $hi
     if $(( $range != '*' )) {
-      var ends [@($range split -)]
-      for e @ends { if ! $e match '[0-9]*' || $e match '*[!0-9]*' { put "$names[$i]: $e is not a number"; return 1 } }
+      var ends [@($range :split -)]
+      for e @ends { if ! $e :match '[0-9]*' || $e :match '*[!0-9]*' { put "$names[$i]: $e is not a number"; return 1 } }
       set from $ends[0]
-      if $(( $($ends count) == 2 )) { set to $ends[1] } elif $part has / { set to $hi } else { set to $from }
+      if $(( $($ends :count) == 2 )) { set to $ends[1] } elif $part :has / { set to $hi } else { set to $from }
     }
     if $(( $from < $lo || $to > $hi || $from > $to )) { put "$names[$i]: $range is outside $lo-$hi"; return 1 }
     var v $from
-    while $(( $v <= $to )) { $nums set $v true; set v $(( $v + $step )) }
+    while $(( $v <= $to )) { $nums :set $v true; set v $(( $v + $step )) }
   }
   put $nums
 }
 
 var parse {|line|
-  var fields [@($line split ' ')]
-  if $(( $($fields count) < 6 )) { put 'five fields and a command wanted'; return 1 }
+  var fields [@($line :split ' ')]
+  if $(( $($fields :count) < 6 )) { put 'five fields and a command wanted'; return 1 }
   var sets []
   for i @(range 5) {
     var s ''
     if ! set s @(field-set $fields[$i] $i) { put $s; return 1 }
-    $sets append $s
+    $sets :append $s
   }
-  put [sets: $sets  command: $([@($fields slice 5)] join ' ')]
+  put [sets: $sets  command: $([@($fields :slice 5)] :join ' ')]
 }
 
 # a calendar to walk: month lengths of a year that is not a leap year, its 1 January a Thursday (4)
 var month-days [31 28 31 30 31 30 31 31 30 31 30 31]
 var tick {|t|
-  var m @($t merge [:])          # a copy: a map is held by reference, and var m $t would change the caller's
-  $m set minute $(( $t[minute] + 1 ))
+  var m @($t :merge [:])          # a copy: a map is held by reference, and var m $t would change the caller's
+  $m :set minute $(( $t[minute] + 1 ))
   if $(( $m[minute] < 60 )) { put $m; return 0 }
-  $m set minute 0
-  $m set hour $(( $t[hour] + 1 ))
+  $m :set minute 0
+  $m :set hour $(( $t[hour] + 1 ))
   if $(( $m[hour] < 24 )) { put $m; return 0 }
-  $m set hour 0
-  $m set weekday $(( ($t[weekday] + 1) % 7 ))
-  $m set day $(( $t[day] + 1 ))
+  $m :set hour 0
+  $m :set weekday $(( ($t[weekday] + 1) % 7 ))
+  $m :set day $(( $t[day] + 1 ))
   if $(( $m[day] <= $month-days[$(( $t[month] - 1 ))] )) { put $m; return 0 }
-  $m set day 1
-  $m set month $(( $t[month] % 12 + 1 ))
+  $m :set day 1
+  $m :set month $(( $t[month] % 12 + 1 ))
   put $m
 }
 var runs-at {|job t|
   var s $job[sets]
-  $s[0] has $t[minute] && $s[1] has $t[hour] && $s[2] has $t[day] && $s[3] has $t[month] && $s[4] has $t[weekday]
+  $s[0] :has $t[minute] && $s[1] :has $t[hour] && $s[2] :has $t[day] && $s[3] :has $t[month] && $s[4] :has $t[weekday]
 }
 var two {|n| if $(( $n < 10 )) { put "0$n" } else { put $n } }
 var show {|t| put "$(two $t[month])-$(two $t[day]) $(two $t[hour]):$(two $t[minute]) ($t[weekday])" }
@@ -81,7 +81,7 @@ var lines [
 var jobs []
 for l @lines {
   var j ''
-  if set j @(parse $l) { $jobs append $j; echo "ok:    $l" } else { echo "error: $l - $j" }
+  if set j @(parse $l) { $jobs :append $j; echo "ok:    $l" } else { echo "error: $l - $j" }
 }
 
 # from Wednesday 28 January, 23:58 (the 28th of a year whose 1 January is a Thursday: a Wednesday, 3)
@@ -90,10 +90,10 @@ for j @jobs {
   var t $start
   var found []
   var steps 0
-  while $(( $($found count) < 3 && $steps < 7 * 24 * 60 )) {
+  while $(( $($found :count) < 3 && $steps < 7 * 24 * 60 )) {
     set t @(tick $t)
     set steps $(( $steps + 1 ))
-    if runs-at $j $t { $found append @(show $t) }
+    if runs-at $j $t { $found :append @(show $t) }
   }
-  echo "$j[command]: $($found join ', ')"
+  echo "$j[command]: $($found :join ', ')"
 }

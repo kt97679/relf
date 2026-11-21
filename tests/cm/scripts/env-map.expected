@@ -8,5 +8,5 @@ a key
 gone
 map fine
 ada 1815 one
-cm: no CM969_A in $env - $env get NAME '' for a default (line 18)
+cm: no CM969_A in $env - $env :get NAME '' for a default (line 18)
 status 2

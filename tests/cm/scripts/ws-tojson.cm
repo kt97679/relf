@@ -1,15 +1,15 @@
 # a whole script (915), as one would write it
 # a map as JSON, its texts escaped
-var esc {|t| put $([@($([@($t split '\')] join '\\') split '"')] join '\"') }
+var esc {|t| put $([@($([@($t :split '\')] :join '\\') :split '"')] :join '\"') }
 var json {|m|
     var parts []
-    for k @($m keys) {
+    for k @($m :keys) {
         var v $m[$k]
         case $(kind $v) {
-            number bool { $parts append "\"$(esc $k)\": $v" }
-            * { $parts append "\"$(esc $k)\": \"$(esc $v)\"" }
+            number bool { $parts :append "\"$(esc $k)\": $v" }
+            * { $parts :append "\"$(esc $k)\": \"$(esc $v)\"" }
         }
     }
-    put "{$($parts join ', ')}"
+    put "{$($parts :join ', ')}"
 }
 echo $(json [name: 'Ada "the first"'  path: 'C:\temp'  age: 36  ok: true])

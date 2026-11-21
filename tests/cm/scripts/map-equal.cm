@@ -13,17 +13,17 @@ var k [y: 1]
 var l [x]
 echo $(( $n == $t )) $(( $n == $k )) $(( $n == $l ))
 var maps [$a [q: 1]]
-$maps has $b && echo "a list has a map alike"
+$maps :has $b && echo "a list has a map alike"
 var deep [p: [q: [r: [s: 1]]]]
 var deep2 [p: [q: [r: [s: 1]]]]
 var l1 [$a $deep]
 var l2 [$b $deep2]
 echo $(( $deep == $deep2 )) $(( $l1 == $l2 ))
-$env set CM973 one
-var e @([:] merge $env)
+$env :set CM973 one
+var e @([:] :merge $env)
 echo $(( $env == $e )) $(( $e == $env ))
-$env del CM973
+$env :del CM973
 echo $(( $env == $e ))
 var c $a
-$c set w 0
+$c :set w 0
 echo "a map is shared - set through c, a has w: $(( $a == $b ))"

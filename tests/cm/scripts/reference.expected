@@ -1,3 +1,7 @@
+hi
+HELLO
+/usr/bin /bin
+y
 plain single quoted double quoted 42 -7 1.5 true [a b] [k: v] <block>
 text number text bool list map block
 a

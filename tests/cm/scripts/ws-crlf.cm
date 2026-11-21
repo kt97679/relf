@@ -4,26 +4,26 @@ source ../../../lib/json.cm
 var csv "name,item,qty\r\nada,pens,3\r\nalan,pads,2\r\nada,ink,\r\ngrace,pens,5\r\nalan,pens,1\r\n"
 var rows []
 var head []
-for line @($csv split "\r\n") {
-    if $(( $($line count) == 0 )) { continue }
-    var cells [@($line split ,)]
-    if $(( $($head count) == 0 )) { set head $cells; continue }
+for line @($csv :split "\r\n") {
+    if $(( $($line :count) == 0 )) { continue }
+    var cells [@($line :split ,)]
+    if $(( $($head :count) == 0 )) { set head $cells; continue }
     var row [:]
-    for i @(range $($head count)) { $row set $head[$i] $([@($cells slice $i $(( $i + 1 )))] join '') }
-    $rows append $row
+    for i @(range $($head :count)) { $row :set $head[$i] $([@($cells :slice $i $(( $i + 1 )))] :join '') }
+    $rows :append $row
 }
-echo "$($rows count) rows, columns $($head join ' ')"
+echo "$($rows :count) rows, columns $($head :join ' ')"
 var totals [:]
 for r @rows {
-    var q $($r get qty 0)
-    if $(( $($q count) == 0 )) { set q 0 }
-    $totals set $r[name] $(( $($totals get $r[name] 0) + $q ))
+    var q $($r :get qty 0)
+    if $(( $($q :count) == 0 )) { set q 0 }
+    $totals :set $r[name] $(( $($totals :get $r[name] 0) + $q ))
 }
-for who @($totals keys) { echo "  $who $totals[$who]" }
+for who @($totals :keys) { echo "  $who $totals[$who]" }
 var doc [rows: $rows  totals: $totals]
 var json $(to-json $doc)
-var crlf $([@($json split ',')] join ",\r\n")
-echo "JSON: $($json count) characters, $($crlf count) with its CRLFs"
+var crlf $([@($json :split ',')] :join ",\r\n")
+echo "JSON: $($json :count) characters, $($crlf :count) with its CRLFs"
 var back @(from-json $crlf)
 echo "read back the same, as JSON again: $(( "$(to-json $back)" == $json )), as maps: $(( $back == $doc ))"
 echo "ada's: $back[totals][ada], a row's qty: $back[rows][2][qty], empty: [$back[rows][2][qty]]"

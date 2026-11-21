@@ -2,10 +2,10 @@
 # matrices as lists of rows: transpose and multiply
 var transpose {|m|
     var t []
-    for j @(range $($m[0] count)) {
+    for j @(range $($m[0] :count)) {
         var row []
-        for r @m { $row append $r[$j] }
-        $t append $row
+        for r @m { $row :append $r[$j] }
+        $t :append $row
     }
     put $t
 }
@@ -16,10 +16,10 @@ var mul {|a b|
         var row []
         for c @bt {
             var s 0
-            for k @(range $($r count)) { set s $(( $s + $r[$k] * $c[$k] )) }
-            $row append $s
+            for k @(range $($r :count)) { set s $(( $s + $r[$k] * $c[$k] )) }
+            $row :append $s
         }
-        $out append $row
+        $out :append $row
     }
     put $out
 }

@@ -1,16 +1,16 @@
 # a whole script (915), as one would write it
 # start workers, collect each status, print a padded table
-var pad {|text width| var s "$text"; while $(( $($s count) < $width )) { set s "$s " }; put $s }
+var pad {|text width| var s "$text"; while $(( $($s :count) < $width )) { set s "$s " }; put $s }
 var jobs [:]
 for name alpha beta gamma {
     case $name {
         beta { sh -c 'sleep 0.05; exit 2' & }
         * { sh -c 'sleep 0.05' & }
     }
-    $jobs set $name $job
+    $jobs :set $name $job
 }
 echo "$(pad NAME 8)STATUS"
-for name @($jobs keys) {
+for name @($jobs :keys) {
     var s 0
     wait $jobs[$name] || set s $status
     var word ok

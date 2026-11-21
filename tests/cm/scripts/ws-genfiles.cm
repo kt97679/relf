@@ -7,8 +7,8 @@ trap { rm -rf $dir }
 var targets [hello world]
 var name demo
 cat > "$dir/Makefile" << END
-# made for $name, $($targets count) targets
-all: $($targets join ' ')
+# made for $name, $($targets :count) targets
+all: $($targets :join ' ')
 hello:
 \techo "hello from \$@"
 world: hello
@@ -29,7 +29,7 @@ BEGIN { FS = "," }
 NR > 1 { total += $2; printf "  %s\t%d\n", $1, $2 }
 END { printf "  total\t%d\n", total }
 END
-run awk -f "$dir/sum.awk" "$dir/data.csv"
+awk -f "$dir/sum.awk" "$dir/data.csv"
 var expected 15
 var got @(awk -f "$dir/sum.awk" "$dir/data.csv" | tail -1 | cut -f2)
 echo "the total as expected: $(( $got == $expected ))"

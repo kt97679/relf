@@ -3,41 +3,41 @@
 # and decoded by walking the tree again - the same text back, in fewer bits than eight a character
 var text 'it was the best of times, it was the worst of times; it was the age of wisdom, it was the age of foolishness - ünïcödé too'
 var freq [:]
-for i @(range $($text count)) {
+for i @(range $($text :count)) {
     var ch $text[$i]
-    if $freq has $ch { $freq set $ch $(( $freq[$ch] + 1 )) } else { $freq set $ch 1 }
+    if $freq :has $ch { $freq :set $ch $(( $freq[$ch] + 1 )) } else { $freq :set $ch 1 }
 }
 # a leaf [weight char], a node [weight left right]
 var nodes []
-for ch @($freq keys) { $nodes append [$freq[$ch] $ch] }
+for ch @($freq :keys) { $nodes :append [$freq[$ch] $ch] }
 var lightest {
     var at 0
-    for i @(range $($nodes count)) { if $(( $nodes[$i][0] < $nodes[$at][0] )) { set at $i } }
+    for i @(range $($nodes :count)) { if $(( $nodes[$i][0] < $nodes[$at][0] )) { set at $i } }
     var n $nodes[$at]
-    $nodes del $at
+    $nodes :del $at
     put $n
 }
-while $(( $($nodes count) > 1 )) {
+while $(( $($nodes :count) > 1 )) {
     var a @(lightest)
     var b @(lightest)
-    $nodes append [$(( $a[0] + $b[0] )) $a $b]
+    $nodes :append [$(( $a[0] + $b[0] )) $a $b]
 }
 var tree $nodes[0]
 var codes [:]
 var walk {|t prefix|
-    if $(( $($t count) == 2 )) { $codes set $t[1] $prefix; return }
+    if $(( $($t :count) == 2 )) { $codes :set $t[1] $prefix; return }
     walk $t[1] "${prefix}0"
     walk $t[2] "${prefix}1"
 }
 walk $tree ''
 var bits ''
-for i @(range $($text count)) { set bits "$bits$codes[$text[$i]]" }
+for i @(range $($text :count)) { set bits "$bits$codes[$text[$i]]" }
 var out ''
 var at $tree
-for i @(range $($bits count)) {
+for i @(range $($bits :count)) {
     if $(( $bits[$i] == 0 )) { set at $at[1] } else { set at $at[2] }
-    if $(( $($at count) == 2 )) { set out "$out$at[1]"; set at $tree }
+    if $(( $($at :count) == 2 )) { set out "$out$at[1]"; set at $tree }
 }
-echo "$($text count) characters, $($freq count) distinct, $($bits count) bits - $(( $($bits count) * 100 / (8 * $($text count)) )) % of eight a character"
+echo "$($text :count) characters, $($freq :count) distinct, $($bits :count) bits - $(( $($bits :count) * 100 / (8 * $($text :count)) )) % of eight a character"
 echo "decoded the same: $(( $out == $text ))"
-echo "e: $codes[e], ' ': $codes[' '], ü: $($codes[ü] count) bits"
+echo "e: $codes[e], ' ': $codes[' '], ü: $($codes[ü] :count) bits"

@@ -2,18 +2,18 @@ var l [a b c]
 echo $l[-1] $l[-3]
 echo $l[-4]
 echo [a b c][-4]
-$l set -4 y
-$l del -5
+$l :set -4 y
+$l :del -5
 var t abc
 echo $t[-1] $t[0] $t[2]
 echo $t[3]
 echo $t[-4]
 var e ""
 echo $e[0]
-echo $($t slice 1 9) [$($t slice 5 9)]
+echo $($t :slice 1 9) [$($t :slice 5 9)]
 var m [k: v]
 echo $m[j]
-$m del j
-[a b] keys
+$m :del j
+[a b] :keys
 var f { return 1 2 }
 echo the session goes on

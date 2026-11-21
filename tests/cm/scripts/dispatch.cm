@@ -1,11 +1,11 @@
 # a whole script (887): commands dispatched through a map of blocks, written over several lines
 var log []
 var actions [
-    start: {|arg| $log append "started $arg" }
-    stop:  {|arg| $log append "stopped $arg" }
+    start: {|arg| $log :append "started $arg" }
+    stop:  {|arg| $log :append "stopped $arg" }
     show:  {|arg| for l @log { echo - $l } }
 ]
 for cmd [start web] [start db] [stop web] [restart db] [show x] {
     var name $cmd[0]
-    if $actions has $name { $actions[$name] $cmd[1] } else { echo unknown command: $name }
+    if $actions :has $name { $actions[$name] $cmd[1] } else { echo unknown command: $name }
 }

@@ -1,21 +1,21 @@
 # run (967): the program a text names, as run $EDITOR file - a text first in a command had been that (907),
 # and is a value's operation now; and del env[NAME] unsets it for programs after; setenv holds more than 32 names
 var ed echo
-run $ed hi from a text value
+$ed hi from a text value
 var p printf
-run $p '%s-%s\n' a b
+$p '%s-%s\n' a b
 var cmd [tr a-z A-Z]
-echo shout | run @cmd
-echo "captured: $(run $ed x y)"
-run "/bin/echo" a path, quoted
-$env set CM907 here
+echo shout | $cmd
+echo "captured: $($ed x y)"
+"/bin/echo" a path, quoted
+$env :set CM907 here
 sh -c 'echo child sees ${CM907:-nothing}'
-$env del CM907
+$env :del CM907
 sh -c 'echo after del: ${CM907:-nothing}'
-echo "read back: [$($env get CM907 '')]"
-$env set CM907 again
+echo "read back: [$($env :get CM907 '')]"
+$env :set CM907 again
 sh -c 'echo set again: $CM907'
-for i @(range 40) { $env set "CM907_$i" $i }
+for i @(range 40) { $env :set "CM907_$i" $i }
 sh -c 'echo 40 names: $CM907_39'
 var two {|a b| echo $a $b }
 var l [1]

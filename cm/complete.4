@@ -240,7 +240,7 @@ VARIABLE CMP-XLCP                \ ... and how much of the first they share
     DUP C@ BL = IF 2DUP OVER - ?DUP IF CMP-ADD ELSE DROP THEN 1+ NIP DUP ELSE 1+ THEN
   REPEAT  OVER - ?DUP IF CMP-ADD ELSE DROP THEN DROP ;
 : CMP-COLLECT-BUILTINS ( --- )   \ the language's builtins
-  S" var set put echo if elif else for while case break continue return range each kind glob forth run read cd exit wait trap source true false" CMP-WORDS-ADD ;
+  S" var set put echo if elif else for while case break continue return range each kind glob forth read cd exit wait trap source true false" CMP-WORDS-ADD ;
 : CMP-COLLECT-FUNCS ( --- )   \ the defs made so far - at the prompt, the session's
   MAIN-SC @ ?DUP 0= IF EXIT THEN  CELL+ @ BEGIN ?DUP WHILE  DUP 7 CELLS + @ IF DUP CELL+ @ OVER 2 CELLS + @ CMP-ADD THEN  @ REPEAT ;   \ the functions (930)
 
@@ -255,7 +255,7 @@ VARIABLE CMP-VAR?                    \ completing a $name (914)
   CMP-W# @ BEGIN DUP WHILE  1-  CMP-W OVER + C@  DUP [CHAR] $ = IF DROP 1+ EXIT THEN   \ the $name begins, + 1
     DUP [CHAR] _ = OVER [CHAR] 0 [CHAR] 9 1+ WITHIN OR SWAP 32 OR [CHAR] a [CHAR] z 1+ WITHIN OR 0= IF DROP 0 EXIT THEN
   REPEAT ;
-\ ---- a value's operations (972): the word after a value first in a command - $l co TAB is $l count. The kinds
+\ ---- a value's operations (972): the word after a value first in a command - $l :co TAB is $l :count (979). The kinds
 \ the value can be: a quoted text's, a list literal's or a map's, a capture's - a text - or at the prompt a
 \ variable's own, its value read from the session's frame; one that has none - a block, a number - its files
 VARIABLE CMP-D
@@ -294,12 +294,15 @@ B-L B-M OR B-T OR CONSTANT B-ALL
   DUP CMP-AT DUP [CHAR] $ = OVER [CHAR] [ = OR OVER [CHAR] ' = OR SWAP [CHAR] " = OR 0= IF 2DROP -1 EXIT THEN
   DUP CMP-CMD-AT? 0= IF 2DROP -1 EXIT THEN
   SWAP CMP-VAL-MASK ;
-: CMP-COLLECT-OPS ( mask --- )   OPS# 0 DO  DUP I OP-MASK AND IF I OP-NAME CMP-ADD THEN  LOOP DROP ;
+: CMP-OPS-HERE? ( mask --- f )   \ an operation's word (979): begun with :, or none yet after a map - no command
+  CMP-W# @ IF DROP CMP-W C@ [CHAR] : = ELSE B-M = THEN ;
+: CMP-OP-ADD ( c-addr u --- )   [CHAR] : CMP-VB C!  TUCK CMP-VB 1+ SWAP MOVE  CMP-VB SWAP 1+ CMP-ADD ;   \ :name
+: CMP-COLLECT-OPS ( mask --- )   OPS# 0 DO  DUP I OP-MASK AND IF I OP-NAME CMP-OP-ADD THEN  LOOP DROP ;
 : CMP-COLLECT ( --- )   \ the candidates, into CMP-BUF
   0 CMP-N !  0 CMP-USED !  0 CMP-EXTRA !  65535 CMP-XLCP !  0 CMP-VAR? !
   CMP-VAR-AT ?DUP IF  1-  CMP-W# @ OVER - DUP CMP-PFX# !  >R CMP-W + CMP-PFX R> MOVE  0 CMP-PFX CMP-PFX# @ + C!
     -1 CMP-VAR? !  0 CMP-CMD? !  CMP-COLLECT-VARS EXIT  THEN
-  CMP-OP-MASK DUP 0> IF 0 CMP-CMD? ! CMP-COLLECT-OPS EXIT THEN DROP   \ $l co: count (972)
+  CMP-OP-MASK DUP 0> IF DUP CMP-OPS-HERE? IF 0 CMP-CMD? ! CMP-COLLECT-OPS EXIT THEN THEN DROP   \ $l :co: :count (972, 979)
   CMP-COMMAND? DUP CMP-CMD? !
   IF
     \ The shell's own names first - aliases and functions, which are

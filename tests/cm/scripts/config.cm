@@ -5,12 +5,12 @@ printf '# settings\nname=relf\n\nport = 8080\n  debug=yes\n' > $file
 var conf [:]
 for line @(cat $file) {
     var t $(echo $line | sed 's/^ *//; s/ *$//')
-    if $t match '' { continue }
-    if $t match '#*' { continue }
-    var kv [@($t split =)]
+    if $t :match '' { continue }
+    if $t :match '#*' { continue }
+    var kv [@($t :split =)]
     var k $(echo $kv[0] | sed 's/ *$//')
     var v $(echo $kv[1] | sed 's/^ *//')
-    $conf set $k $v
+    $conf :set $k $v
 }
 echo $conf
 echo port plus one: $(( $conf[port] + 1 ))

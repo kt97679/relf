@@ -118,7 +118,7 @@ VARIABLE IN-QU                                     \ reading a "...": ${name} al
   CUR NAME0? IF VAR-P EXIT THEN
   CUR DIG? IF S" $1 is sh's - the script's arguments are $args, $args[0] the first" P-ERR THEN   \ (916)
   CUR [CHAR] ? = IF S" $? is sh's - the last command's status is $status" P-ERR THEN      \ sh's others (974): said
-  CUR [CHAR] # = IF S" $# is sh's - $($args count) counts the arguments" P-ERR THEN       \ as $1 is, where they had
+  CUR [CHAR] # = IF S" $# is sh's - $($args :count) counts the arguments" P-ERR THEN       \ as $1 is, where they had
   CUR [CHAR] @ = CUR [CHAR] * = OR IF S" $@ and $* are sh's - @args spreads the arguments, $args is their list" P-ERR THEN
   CUR [CHAR] ! = IF S" $! is sh's - $job is the job & started last" P-ERR THEN              \ been "nothing right after"
   S" $" N-TX N, ;
@@ -492,12 +492,12 @@ VARIABLE SESSION   VARIABLE MAIN-FR   VARIABLE MAIN-SC   \ the prompt's session 
 : HABIT-NAME? ( c-addr u --- f )   DUP 0= IF 2DROP 0 EXIT THEN  OVER C@ NAME0? ROT ROT 0 ?DO DUP I + C@ NAMEC? ROT AND SWAP LOOP DROP ;
 : SH-SAYS ( c-addr u advice-a advice-u --- )   2SWAP S| S"  is sh's - " CAT 2SWAP CAT G-ERR ;
 : SH-HABIT ( c-addr u --- )   \ a first word that is sh's and no program here: an error that says this language's way (916)
-  2DUP S" export" COMPARE 0= IF S" $env set NAME value" SH-SAYS THEN
+  2DUP S" export" COMPARE 0= IF S" $env :set NAME value" SH-SAYS THEN
   2DUP S" local declare typeset" IN-LIST? IF S" var name value - a function's variables are its own" SH-SAYS THEN
-  2DUP S" unset" COMPARE 0= IF S" $m del key, $env del NAME" SH-SAYS THEN
+  2DUP S" unset" COMPARE 0= IF S" $m :del key, $env :del NAME" SH-SAYS THEN
   2DUP S" function alias" IN-LIST? IF S" var name {|params| ... }" SH-SAYS THEN
   2DUP S" then fi do done esac" IN-LIST? IF S" blocks: if cond { }, while cond { }, for x values { }, case v { }" SH-SAYS THEN
-  2DUP [CHAR] = SCAN NIP IF  2DUP 2DUP [CHAR] = SCAN NIP - HABIT-NAME? IF S" var x 5 makes a variable, set x 5 changes one, $env set X 5 the environment" SH-SAYS THEN THEN
+  2DUP [CHAR] = SCAN NIP IF  2DUP 2DUP [CHAR] = SCAN NIP - HABIT-NAME? IF S" var x 5 makes a variable, set x 5 changes one, $env :set X 5 the environment" SH-SAYS THEN THEN
   2DROP ;
 : FIND-FN ( c-addr u --- f )   FIND-VAR DUP IF 7 CELLS + @ 0<> THEN ;   \ a variable a block was written to: a function (929)
 \ true and false were on the builtins' list, and SINGLE had their branch, but a plain true is a boolean as the word is
@@ -507,7 +507,6 @@ VARIABLE SESSION   VARIABLE MAIN-FR   VARIABLE MAIN-SC   \ the prompt's session 
   \ append and del are gone (976) but kept here, so the first word says where they went
 : PROGRAM? ( w --- f )   \ a first word that names no builtin and no def: a program - unless it is sh's (916)
   DUP BARE? 0= IF DROP 0 EXIT THEN  BARE$
-  2DUP S" run" COMPARE 0= IF 2DROP -1 EXIT THEN       \ run prog words: a program's stage, the program a value (967)
   2DUP BUILTIN? IF 2DROP 0 EXIT THEN  2DUP FIND-FN IF 2DROP 0 EXIT THEN    \ no builtin's or function's name holds
   2DUP [CHAR] / SCAN NIP IF 2DROP -1 EXIT THEN  SH-HABIT -1 ;              \ a /: a path, a program's always (978)
 : ANDOR? ( w --- w f )   DUP S" &&" BARE= OVER S" ||" BARE= OR ;   \ && or || between commands
@@ -545,9 +544,10 @@ DEFER IX-CODE ( c-addr u ix --- c-addr2 u2 )   \ a value's keys, each CM-AT (913
   N+ DUP GPIECE T" D-STR" ++ TOP$ ROT NSKIP BEGIN DUP @ WHILE DUP >R GPIECE T" JOIN" ++ SEQ+ R> NSKIP REPEAT DROP ;
 : CAP-CMD ( cp --- from to -1 | 0 )   \ a capture of one command: its words
   N+ DUP @ N-CMD <> IF DROP 0 EXIT THEN  DUP NSKIP @ IF DROP 0 EXIT THEN  N+ DUP WORDS-END -1 ;
-: PROGRAM-LAST? ( from to --- f )   2DUP LAST-STAGE TUCK = IF 2DROP 0 EXIT THEN  NIP PROGRAM? ;   \ its last stage a program
+VARIABLE CAP-LAST   \ the last stage's first word PROGRAM-LAST? found: PROG-CAP?'s, for @( )'s value there (979)
+: PROGRAM-LAST? ( from to --- f )   2DUP LAST-STAGE DUP CAP-LAST !  TUCK = IF 2DROP 0 EXIT THEN  NIP PROGRAM? ;   \ its last stage a program
 : PROG-CAP? ( cp --- f )   \ $( ) of one command, a pipeline ending in a program
-  CAP-CMD 0= IF 0 EXIT THEN  2DUP TO-ANDOR OVER <> IF 2DROP 0 EXIT THEN  PROGRAM-LAST? ;
+  0 CAP-LAST !  CAP-CMD 0= IF 0 EXIT THEN  2DUP TO-ANDOR OVER <> IF 2DROP 0 EXIT THEN  PROGRAM-LAST? ;
 : PROG-LIST? ( cp --- f )   \ one command, && or || in it, its last pipeline ending in a program (960)
   CAP-CMD 0= IF 0 EXIT THEN  2DUP TO-ANDOR OVER = IF 2DROP 0 EXIT THEN
   BEGIN 2DUP TO-ANDOR 2DUP <> WHILE ROT DROP NSKIP SWAP REPEAT DROP  PROGRAM-LAST? ;
@@ -559,13 +559,12 @@ DEFER IX-CODE ( c-addr u ix --- c-addr2 u2 )   \ a value's keys, each CM-AT (913
   DUP S" break" BARE-IN? OVER S" continue" BARE-IN? OR SWAP S" return" BARE-IN? OR 0= ;
 : TEXT-CAP ( cp --- c-addr u )   \ what the commands print, one text
   DUP NO-TRANSFER? >R CAPTURE-WORD T-TICK$  R> IF T" CAPTURE-TEXT-P" ELSE T" CAPTURE-TEXT" THEN ++ ;
-VARIABLE VCAP-W   \ @( )'s one command's first word: a value there may hold a program's path - its lines then (978)
-: VCAP-AT ( cp --- w|0 )   \ that word, a value's - a name's looked at no further: it is no path held
-  DUP N+ DUP @ N-CMD = IF N+ BARE? 0= IF CAP-CMD IF DROP EXIT THEN 0 EXIT THEN ELSE DROP THEN DROP 0 ;
+VARIABLE VCAP-W   \ @( )'s one command's last stage's first word: a value there may name a program - its lines then
+\ (978; a pipeline's last stage's too, 979, as @(prog | prog)'s) - PROG-CAP? found it
 : SPREAD-CODE ( p --- c-addr u )   \ what @ spreads: a list
   DUP @ N-CP = IF DUP PROG-CAP? IF T" PIPE-LINES" PIPE-CAP EXIT THEN
-    DUP PROG-LIST? IF TEXT-CAP T" TEXT-LINES" ++ EXIT THEN   \ @(cd d && find .): the lines too, not to the terminal
-    VCAP-W @ >R  DUP VCAP-AT VCAP-W !
+    CAP-LAST @ >R  DUP PROG-LIST? IF R> DROP TEXT-CAP T" TEXT-LINES" ++ EXIT THEN   \ @(cd d && find .): the lines too,
+    VCAP-W @ R> DUP IF DUP BARE? IF DROP 0 THEN THEN VCAP-W ! >R                     \ not to the terminal
     CAPTURE-WORD T-TICK$ T" CAPTURE" ++  R> VCAP-W ! EXIT THEN  PIECE ;
 : ARG-CODE ( w --- c-addr u )   DUP N+ @ N-SP = IF N+ N+ DUP NSKIP DUP @ N-IX = IF   \ @(cmd)[k]: its values' k-th,
     >R SPREAD-CODE R> IX-CODE T" ARG@1" ++ EXIT THEN  DROP SPREAD-CODE T" ARG@" ++ EXIT THEN   \ spread if a list (913)
@@ -791,16 +790,16 @@ VARIABLE FN-NEXT   \ the var being made has a block written as its value: a func
   DUP 3 CELLS + @ FR @ = IF V-SLOT T#++ T" LS!" ++ EXIT THEN
   DUP MAIN-V? IF V-SLOT T#++ T" MLS!" ++ EXIT THEN  S" cm: an unboxed variable set from a block" G-ERR ;
 : GONE-OP ( from to c-addr u --- )   \ append, del as a first word (976): gone - where they went said
-  2SWAP OVER <> IF  TARGET? ?DUP IF ROT ROT  2DUP S" append" COMPARE 0= IF S"  append values: a list's operation"
-      ELSE S"  del key: a list's or a map's operation" THEN GONE THEN  ELSE DROP THEN
-  S| S"  is gone (976) - $l append x, $m del k: operations" CAT G-ERR ;
+  2SWAP OVER <> IF  TARGET? ?DUP IF ROT ROT  2DUP S" append" COMPARE 0= IF S"  :append values: a list's operation"
+      ELSE S"  :del key: a list's or a map's operation" THEN GONE THEN  ELSE DROP THEN
+  S| S"  is gone (976) - $l :append x, $m :del k: operations" CAT G-ERR ;
 : SET-CMD ( from to --- c-addr u )   \ set name value - its target read as $'s are (881); set name[k] v
-  BIND SWAP TARGET  DUP N+ @ IF S" set name[key]" S"  set key value changes an element" GONE THEN   \ is $name set k v (976)
+  BIND SWAP TARGET  DUP N+ @ IF S" set name[key]" S"  :set key value changes an element" GONE THEN   \ is $name set k v (976)
   >R VALUE-CODE R> SET-TO ;
 : READ-CMD ( from to --- c-addr u )   \ read name: a line of stdin into it - status 1 at the end (886)
   OVER NSKIP <> IF  DUP BARE? IF DUP BARE$ S" -r" COMPARE 0= IF       \ read -r line, sh's habit (971): said so
       S" read takes one name - it reads a line as it is: no -r" G-ERR THEN THEN
-    S" read takes one name" G-ERR THEN  TARGET  DUP N+ @ IF S" read name[key]" S"  set key $line, after read line" GONE THEN
+    S" read takes one name" G-ERR THEN  TARGET  DUP N+ @ IF S" read name[key]" S"  :set key $line, after read line" GONE THEN
   T" STDIN-LINE" ROT SET-TO ;
 : WORDS# ( from to --- n )   0 ROT ROT BEGIN 2DUP <> WHILE SWAP NSKIP SWAP ROT 1+ ROT ROT REPEAT 2DROP ;
 : PLAIN-ARGS0? ( from to x --- f )   DROP BEGIN 2DUP <> WHILE  OVER N+ @ N-SP = IF 2DROP 0 EXIT THEN  SWAP NSKIP SWAP  REPEAT 2DROP -1 ;   \ no spread
@@ -808,8 +807,13 @@ VARIABLE FN-NEXT   \ the var being made has a block written as its value: a func
   >R >R 0 0 TOP$  BEGIN R> R> 2DUP >R >R <> WHILE  R> DUP NSKIP >R WORD-CODE SEQ+ REPEAT  R> R> 2DROP ;
 : CAP-IN? ( from to --- f )   \ a $( ) or @( ) among these words: var's and set's status theirs, as sh's x=$(cmd) (897)
   SWAP BEGIN 2DUP <> WHILE  DUP @ N-CP = IF 2DROP -1 EXIT THEN  N+ REPEAT 2DROP 0 ;
-: METHOD? ( from to --- i | -1 )   \ $v op ...: the second word bare, an operation's name (967)
-  SWAP NSKIP TUCK = IF DROP -1 EXIT THEN  DUP BARE? 0= IF DROP -1 EXIT THEN  BARE$ OP# ;
+: NO-SUCH-OP ( c-addr u --- )   S" no operation :" S| 2SWAP CAT S"  - quoted, a word given to the program" CAT G-ERR ;
+: METHOD? ( from to --- i | -1 )   \ $v :op ...: the second word bare, : and an operation's name (979; 967's had no :,
+  SWAP NSKIP TUCK = IF DROP -1 EXIT THEN  DUP BARE? 0= IF DROP -1 EXIT THEN  BARE$   \ so $cmd count could not say
+  DUP 2 < IF 2DROP -1 EXIT THEN  OVER C@ [CHAR] : <> IF 2DROP -1 EXIT THEN          \ whether it counted or ran)
+  OVER 1+ C@ NAME0? 0= IF 2DROP -1 EXIT THEN          \ :8080, ::1 - no name after the :, a word as any
+  1 /STRING 2DUP OP# DUP 0< IF DROP NO-SUCH-OP THEN NIP NIP ;   \ :foo no operation: an error, not a program's word -
+                                                    \ else a new operation would change what a script does
 : METHOD-CODE ( from to i --- c-addr u )   \ ARGL, the value ARG, the words after op; op's number, CALL-METHOD
   >R >R  DUP NSKIP NSKIP >R  T" ARGL" ROT WORD-CODE ++ T" ARG" ++ TOP$
   BEGIN R> R@ OVER <> WHILE  DUP NSKIP >R ARG-CODE SEQ+ REPEAT  DROP R> DROP  R> T#++ T" CALL-METHOD" ++ ;
@@ -855,6 +859,7 @@ VARIABLE FN-NEXT   \ the var being made has a block written as its value: a func
   2DUP FIND-FN IF  2SWAP 2DUP 999999 PLAIN-ARGS0? IF  2DUP WORDS# >R STACK-CODE R> T#++  2SWAP 2DUP >R >R READ$ ++  R> R> SQ$ ++  T" CALL-NAMED-S" ++ EXIT THEN
     ARGS-CODE  2SWAP 2DUP >R >R READ$ ++  R> R> SQ$ ++  T" CALL-NAMED" ++ EXIT THEN   \ a function (929): its arguments on the stack (930)
   S" append" NAMED? IF GONE-OP THEN  S" del" NAMED? IF GONE-OP THEN   \ (976: $l append x, $m del k)
+  S" run" NAMED? IF S" run is gone (979) - a value first runs: $cmd words, 'echo' words" G-ERR THEN
   S" : no such command" CAT G-ERR ;
 
 \ ---- pipelines (859, 862): programs side by side an OS pipeline, a function's stage run to its end
@@ -886,12 +891,12 @@ VARIABLE PL          \ the pipeline being made: [to][end][end's length][state: 0
       ELSE PL+ NSKIP THEN THEN
   REPEAT 2DROP
   T" ARGL" PL+  0 ROT ROT SWAP
-  DUP S" run" BARE= IF NSKIP  2DUP = IF S" run takes a program's name, then its words" G-ERR THEN  THEN   \ (967)
   BEGIN 2DUP <> WHILE
     DUP RD-OP DUP 0< IF DROP 2DROP DUP ARG-CODE PL+ NSKIP ROT 1+ ROT ROT
     ELSE NIP NIP IF NSKIP THEN NSKIP THEN
-  REPEAT 2DROP  0= IF S" a stage with no program" G-ERR THEN
-  R> IF T" -1 PSTAGE" ELSE T" 0 PSTAGE" THEN PL+ ;
+  REPEAT 2DROP  R@ 2 = IF DROP ELSE 0= IF S" a stage with no program" G-ERR THEN THEN
+  R> CASE  -1 OF T" -1 PSTAGE" PL+ ENDOF  0 OF T" 0 PSTAGE" PL+ ENDOF  1 OF T" SWAP PSTAGE" PL+ ENDOF  ENDCASE ;
+  \ last? 1 and 2 a plan's (979): its last? on the stack, under the words - 2 a value's words, the value after them
 DEFER RD-SINGLE ( from to --- c-addr u )   \ one command, redirected or not: below
 : SEG-END ( s --- e last? )   \ programs' segment's end: the | before a function's stage, or the pipeline's end
   BEGIN DUP 0 PL@ TO-PIPE DUP 0 PL@ = IF NIP -1 EXIT THEN  DUP NSKIP PROGRAM? 0= IF NIP 0 EXIT THEN  NSKIP NIP AGAIN ;
@@ -912,17 +917,50 @@ DEFER RD-SINGLE ( from to --- c-addr u )   \ one command, redirected or not: bel
   3 PL@ IF 0 0 ELSE T" 0" THEN 2SWAP T-TICK$ ++          \ the first stage: no input, stdin as it is (882)
   6 PL@ 0 PL@ = IF T" FN-RUN" 0 ELSE 6 PL@ NSKIP PROGRAM? IF T" FN>FILE" 2 ELSE T" FN-LIST" 1 THEN THEN
   3 PL! ++ PL+  8 PL@ IF T" PST+" PL+ THEN  0 9 PL!  6 PL@ DUP 0 PL@ <> IF NSKIP THEN ;
-: STAGES-OK ( from to --- )
-  SWAP BEGIN 2DUP SWAP TO-PIPE TUCK = IF S" an empty stage in a pipeline" G-ERR THEN  2DUP <> WHILE NSKIP REPEAT 2DROP ;
+
+\ A pipeline with a value's stage (979) - $cmd | tr, $f | g: a plan, run by RUN-PLAN (cm/pipe.4), as the stage's kind
+\ is known only then. A value's stage: a variable's, a text, a list - no $( ) in its first word, read twice, and no
+\ :op after it. Each stage's code: its kind - 1 a program's, 2 the shell's, or the value's PLAN-KIND - then its
+\ program's word ( last? --- ) and its function's, or 0
+: OP-NEXT? ( w --- f )   \ :name after the word: an operation's
+  NSKIP DUP BARE? 0= IF DROP 0 EXIT THEN  BARE$ DUP 2 < IF 2DROP 0 EXIT THEN
+  OVER C@ [CHAR] : = IF DROP 1+ C@ NAME0? ELSE 2DROP 0 THEN ;
+: CP-IN? ( w --- f )   DUP NSKIP SWAP BEGIN 2DUP <> WHILE DUP @ N-CP = IF 2DROP -1 EXIT THEN N+ REPEAT 2DROP 0 ;
+: DYN? ( w --- f )   \ a stage's first word a value's: a program's or the shell's as it runs
+  DUP BARE? IF DROP 0 EXIT THEN
+  DUP N+ @ DUP N-VR = OVER N-QU = OR OVER N-TX = OR SWAP N-LS = OR 0= IF DROP 0 EXIT THEN
+  DUP OP-NEXT? IF DROP 0 EXIT THEN  CP-IN? 0= ;
+: STAGES-OK ( from to --- f )   \ no stage empty; f a value's stage among them
+  0 ROT ROT SWAP BEGIN                                                         ( f to cur )
+    2DUP SWAP TO-PIPE  2DUP = IF S" an empty stage in a pipeline" G-ERR THEN  SWAP DYN? IF ROT DROP -1 ROT ROT THEN
+  2DUP <> WHILE NSKIP REPEAT 2DROP ;
+: P-WORD ( from to dyn? --- c-addr u )   \ a program's stage, a word of its own: its xt
+  >R S" P" FRESH 2SWAP R>  0 5 PL!              \ its code made where the pipeline's is - a plan's has none
+  IF OVER >R SWAP NSKIP SWAP 2 STAGE-CODE R> WORD-CODE PL+ T" PSTAGE-V" PL+ ELSE 1 STAGE-CODE THEN
+  4 PL@ 5 PL@  2OVER 2SWAP DEF-WORD T-TICK$ ;
+: F-WORD ( from to --- c-addr u )   \ a function's stage, redirected or not: its xt
+  S" S" FRESH 2SWAP SCOPE( RD-SINGLE )SCOPE 2OVER 2SWAP DEF-WORD T-TICK$ ;
+: PLAN-STAGE ( from to --- c-addr u )
+  OVER DYN? IF  OVER WORD-CODE T" PLAN-KIND" ++  2OVER -1 P-WORD ++  2SWAP F-WORD ++  EXIT THEN
+  OVER PROGRAM? IF  0 P-WORD T" 1" 2SWAP ++ T" 0" ++  EXIT THEN
+  F-WORD T" 2 0" 2SWAP ++ ;
+: PLAN-END ( from to c-addr u --- from to e )   \ 0 a run, 1 its text, 2 its lines, 3 &, 4 @( )'s: a value's lines
+  DUP 0= IF 2DROP 2DUP LAST-STAGE VCAP-W @ = 4 AND EXIT THEN
+  T" PIPE-TEXT" NAMED? IF 2DROP 1 EXIT THEN  T" PIPE-LINES" NAMED? IF 2DROP 2 EXIT THEN  2DROP 3 ;   \ (& its text)
+: PLAN-PIPE ( from to c-addr u --- c-addr2 u2 )
+  PLAN-END >R  0 >R  0 0 TOP$ 2SWAP SWAP                       ( c u to cur )  ( R: e n )
+  BEGIN  2DUP SWAP TO-PIPE TUCK  PLAN-STAGE  >R >R 2SWAP R> R> SEQ+ 2SWAP  R> 1+ >R    ( c u to pipe )
+    2DUP = IF  2DROP R> T#++ R> T#++ T" RUN-PLAN" ++  EXIT THEN  NSKIP
+  AGAIN ;
 : PIPELINE' ( from to c-addr u --- c-addr2 u2 )   \ c-addr u how it ends: 0 0 a run, its status; PIPE-TEXT, PIPE-LINES a capture
-  2OVER STAGES-OK
+  2OVER STAGES-OK IF  PL @ >R  10 RC PL !  PLAN-PIPE  R> PL ! EXIT THEN
   PL @ >R  10 RC PL !  2 PL! 1 PL! 0 PL!
   BEGIN DUP 0 PL@ <> WHILE DUP PROGRAM? IF PROG-SEG ELSE FN-SEG THEN REPEAT DROP
   8 PL@ IF  9 PL@ 2 PL@ 0<> AND IF T" )PST-V" ELSE T" )PST" THEN PL+  THEN
   4 PL@ 5 PL@  R> PL ! ;
 ' PIPELINE' IS PIPELINE
-: ALL-PROGRAMS? ( from to --- f )   \ each stage's first word a program's
-  SWAP BEGIN DUP PROGRAM? 0= IF 2DROP 0 EXIT THEN  2DUP SWAP TO-PIPE DUP 3 PICK = IF 2DROP DROP -1 EXIT THEN NIP NSKIP AGAIN ;
+: ALL-PROGRAMS? ( from to --- f )   \ each stage's first word a program's - or a value's, a block an error as it runs
+  SWAP BEGIN DUP PROGRAM? OVER DYN? OR 0= IF 2DROP 0 EXIT THEN  2DUP SWAP TO-PIPE DUP 3 PICK = IF 2DROP DROP -1 EXIT THEN NIP NSKIP AGAIN ;
 : BG? ( from to --- from to' f )   2DUP = IF 0 EXIT THEN  2DUP LAST-W DUP S" &" BARE= IF NIP -1 ELSE DROP 0 THEN ;
 : RD-WORD? ( w --- f )   RD-OP NIP NIP 0< 0= ;
 : TO-RD ( from to --- w )   SWAP BEGIN 2DUP <> WHILE DUP RD-WORD? IF NIP EXIT THEN NSKIP REPEAT DROP ;
@@ -937,7 +975,7 @@ VARIABLE RDA   VARIABLE RDU                       \ the redirections' Forth bein
   REPEAT 2DROP  RDA @ RDU @  R> RDU ! R> RDA ! ;
 : SEGMENT ( from to --- c-addr u )   \ a | b | c, or a program: a pipeline; else one command - ending in &: in the background
   OVER S" else" BARE= 2 PICK S" elif" BARE= OR IF S" else and elif follow an if's } - there is no if before this" G-ERR THEN   \ (877)
-  BG? IF  2DUP = IF S" & after nothing" G-ERR THEN  2DUP ALL-PROGRAMS? 0= IF S" & runs programs - a function or a value runs here; run $cmd & for a program a value names" G-ERR THEN
+  BG? IF  2DUP = IF S" & after nothing" G-ERR THEN  2DUP ALL-PROGRAMS? 0= IF S" & runs programs - a builtin, a function, a block or an operation runs here, in the shell" G-ERR THEN
     S" &" PIPELINE T" 0 STATUS !" ++ EXIT THEN                                        \ (874)
   2DUP TO-PIPE OVER <> 2 PICK PROGRAM? OR IF 0 0 PIPELINE EXIT THEN
   RD-SINGLE ;

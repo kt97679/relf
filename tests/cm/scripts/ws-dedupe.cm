@@ -10,10 +10,10 @@ echo alpha > "$dir/d"
 var groups [:]
 for f @(glob "$dir/*") {
     var sum @(md5sum $f | cut -d ' ' -f 1)
-    if $groups has $sum { $groups[$sum] append $f } else { $groups set $sum [$f] }
+    if $groups :has $sum { $groups[$sum] :append $f } else { $groups :set $sum [$f] }
 }
-for s @($groups keys) {
+for s @($groups :keys) {
     var files $groups[$s]
-    if $(( $($files count) > 1 )) { echo duplicates: @files }
+    if $(( $($files :count) > 1 )) { echo duplicates: @files }
 }
 rm -rf $dir

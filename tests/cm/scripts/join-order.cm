@@ -1,5 +1,5 @@
 # join (884, 967): the list's operation, the separator after it - a text has no join, a separator is one word
 var l [a b]
-echo $($l join -)
-echo $([x] join -) "[$([] join -)]" $([1 2 3] join ', ')
-'-' join $l
+echo $($l :join -)
+echo $([x] :join -) "[$([] :join -)]" $([1 2 3] :join ', ')
+'-' :join $l

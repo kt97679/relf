@@ -18,9 +18,16 @@ Iteration 977 made `each` a loop, as `for` is: `each {|x| body }` is `each x { b
 input, or stdin's lines. The body had been a block called with each value, where `return` went on to the next
 one; in the loop it returns from the function round it, so a body with a `return` in it is named, not rewritten.
 
+Iteration 979 marked an operation with a `:` - `$l :count`, `$m :set k v`, `$path :split /` - and made a value first
+in a command invoked, as a shell's first word: a text the program it names, a list a command line, a block called.
+`$v op` is `$v :op`; `run $x words` is `$x words`, `run @cmd` is `$cmd`, `run name` is `name` - or `'name'` when a
+builtin or a function the file makes is so named (a quoted name is never a builtin's or a function's). That a value
+is a block is not known before the script runs, so a block called with an operation's name first - `$f count` - is
+rewritten too, `$f :count`, an error as it runs (a block has no operations): such a line wants its old form back.
+
     python3 tools/cm-migrate-ops.py file...           each file rewritten in place, the ones changed named
     python3 tools/cm-migrate-ops.py --check file...   the files it would change, nothing written: status 1 if any
-    python3 tools/cm-migrate-ops.py --976 file...     976's and 977's rewrites only - for a script 967's left
+    python3 tools/cm-migrate-ops.py --976 file...     976's rewrites and later ones only - for a script 967's left
 """
 import re
 import sys
@@ -29,6 +36,34 @@ MOVED = {'count', 'has', 'slice', 'join', 'keys', 'merge', 'split', 'upper', 'lo
 ARITY = {'count': (1, 1), 'keys': (1, 1), 'upper': (1, 1), 'lower': (1, 1), 'has': (2, 2), 'merge': (2, 2),
          'split': (2, 2), 'match': (2, 2), 'slice': (2, 3)}
 ELEMENT = {'set', 'append', 'del', 'read'}
+OPS979 = MOVED | {'get', 'set', 'append', 'del'}
+
+
+def is_value(w):
+    return w[:1] in '$"\'[' and not w.startswith('$((')
+
+
+def mark979(new):
+    """$v op ...: the operation marked, $v :op ... (979)."""
+    if new and len(new) > 1 and is_value(new[0]) and new[1] in OPS979:
+        return [new[0], ':' + new[1]] + new[2:]
+    return new
+
+
+def run979(x, line):
+    """run's program word, as the command's first word now (979)."""
+    if x.startswith('@('):
+        problems.append('%d: run %s - var it first, then $it' % (line, x)); return None
+    if x.startswith('@'):
+        return '$' + x[1:]
+    if is_value(x):
+        return x
+    if x not in BUILTINS979 and x not in FUNCS:     # a program's name no builtin's or function's: as it is
+        return x
+    return "'" + x + "'" if "'" not in x else '"' + x + '"'
+BUILTINS979 = set('var set put echo append if for while break continue return range each cd exit wait read kind '
+                  'source glob del case trap forth run true false def elif else'.split())
+FUNCS = set()                                       # the file's functions: var name {...}, found first
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*')
 REDIR = re.compile(r'^(\d*>>?|\d*<|&>|<<)')
 problems = []
@@ -339,13 +374,22 @@ def rewrite_cmd(s, cmd, arms):
             starts.append(past_bangs(k + 1))
     texts = [t[1] for t in cmd]
     for st in sorted(set(starts), reverse=True):
+        ln = s.count('\n', 0, cmd[wi[st]][2]) + 1
+        if ws[st] == 'run' and st + 1 < len(ws):
+            new0 = run979(ws[st + 1], ln)
+            if new0 is not None:
+                texts[wi[st]:wi[st + 1] + 1] = [new0] + [''] * (wi[st + 1] - wi[st])
+            continue
+        if is_value(ws[st]) and st + 1 < len(ws) and ws[st + 1] in OPS979:
+            texts[wi[st + 1]] = ':' + ws[st + 1]
+            continue
         if ws[st] == 'each' and st == starts[0]:
             new = transform977(ws[st:], s.count('\n', 0, cmd[wi[st]][2]) + 1)
             if new is not None:
                 texts[wi[st]:wi[-1] + 1] = [' '.join(new)] + [''] * (wi[-1] - wi[st])
             continue
         if ws[st] in ELEMENT and st == starts[0]:
-            new = transform976(ws[st:], s.count('\n', 0, cmd[wi[st]][2]) + 1)
+            new = mark979(transform976(ws[st:], s.count('\n', 0, cmd[wi[st]][2]) + 1))
             if new is not None:
                 texts[wi[st]:wi[-1] + 1] = [' '.join(new)] + [''] * (wi[-1] - wi[st])
             continue
@@ -354,7 +398,7 @@ def rewrite_cmd(s, cmd, arms):
         end = st + 1
         while end < len(ws) and not ws[end].startswith('{'):
             end += 1
-        new = transform(ws[st:end], s.count('\n', 0, cmd[wi[st]][2]) + 1)
+        new = mark979(transform(ws[st:end], s.count('\n', 0, cmd[wi[st]][2]) + 1))
         if new is None:
             continue
         texts[wi[st]:wi[end - 1] + 1] = [' '.join(new)] + [''] * (wi[end - 1] - wi[st])
@@ -362,6 +406,8 @@ def rewrite_cmd(s, cmd, arms):
 
 
 def migrate(text):
+    FUNCS.clear()
+    FUNCS.update(re.findall(r'(?m)^\s*var\s+(' + NAME.pattern + r')\s+\{', text))
     t, i = scan_seq(text, 0, None)
     return t + text[i:]
 

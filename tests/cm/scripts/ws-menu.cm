@@ -5,9 +5,9 @@ var menu {
     var items [:]
     while read choice {
         case $choice {
-            a { $items set apples true; echo added apples }
-            p { $items set pears true; echo added pears }
-            l { echo list: @($items keys) }
+            a { $items :set apples true; echo added apples }
+            p { $items :set pears true; echo added pears }
+            l { echo list: @($items :keys) }
             q { echo bye; break }
             * { echo "unknown choice: $choice" }
         }

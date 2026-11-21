@@ -1,0 +1,24 @@
+HELLO
+y
+y
+a
+b
+c
+<Q>
+<R>
+<mid>
+<plain>
+QUIET
+A B
+2 ["<x>" "<y>"]
+HI
+[ONE]
+INNER
+two
+words
+exit 3: status 3
+false: status 1
+the last: status 3
+waited, status 0
+GLUED
+status 0

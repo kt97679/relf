@@ -5,15 +5,15 @@ printf '%s\n' 'GET /index.html 200' 'GET /about 200' 'POST /login 302' 'GET /ind
 var by_status [:]
 var by_path [:]
 for line @(cat $log) {
-    var f [@($line split ' ')]
+    var f [@($line :split ' ')]
     var path $f[1]
     var code $f[2]
-    if $by_status has $code { $by_status set $code $(( $by_status[$code] + 1 )) } else { $by_status set $code 1 }
-    if $by_path has $path { $by_path set $path $(( $by_path[$path] + 1 )) } else { $by_path set $path 1 }
+    if $by_status :has $code { $by_status :set $code $(( $by_status[$code] + 1 )) } else { $by_status :set $code 1 }
+    if $by_path :has $path { $by_path :set $path $(( $by_path[$path] + 1 )) } else { $by_path :set $path 1 }
 }
-for c @($by_status keys) { echo "status $c: $by_status[$c]" }
+for c @($by_status :keys) { echo "status $c: $by_status[$c]" }
 var best ''
 var most 0
-for p @($by_path keys) { if $(( $by_path[$p] > $most )) { set most $by_path[$p]; set best $p } }
+for p @($by_path :keys) { if $(( $by_path[$p] > $most )) { set most $by_path[$p]; set best $p } }
 echo "busiest: $best ($most)"
 rm $log

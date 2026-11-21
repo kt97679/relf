@@ -7,11 +7,42 @@ The language `bin/cm` runs: a shell whose commands pass values - texts, numbers,
 as well as bytes. This page is the language as it stands; docs/COMMAND-MODEL.md is how it came to be.
 Every example here is in `tests/cm/scripts/reference.cm`, which the suite runs, and prints what is shown.
 At the prompt TAB completes builtins, functions, programs and file names, `$names`, and after a value its
-operations - `$l co` TAB, `$l count` - those of the kind the variable holds.
+operations - `$l :co` TAB, `$l :count` - those of the kind the variable holds.
 
     bin/cm script.cm [args...]      run a script; $args holds the arguments
     bin/cm                          the prompt: a line at a time, variables and functions kept
     #!/usr/bin/env cm               a script that starts so runs as itself, bin/ on PATH
+
+## How a command runs
+
+A command's first word says what runs, the words after it its arguments (979):
+
+- a builtin's name - `echo`, `if`, `cd`, the table below - runs the builtin;
+- a function's name - a variable a block was written to - calls it;
+- a value - `$x`, a quoted text, a list, `$(cmd)` - with `:` and a name right after it does that operation
+  of the value: `$l :count`, `$m :set k v`, `$path :split /`;
+- a value otherwise is invoked, as a shell's first word is: a block is called with the words, a text runs the
+  program it names - on PATH, or at its path - a list is a command line, its first item the command, a
+  boolean is its status; a map or a number is no command, an error that says what it has;
+- any other word runs the program of that name, found on PATH - at its path when the word holds a `/`.
+
+So `$EDITOR notes.txt` runs the editor, as in sh, and `'echo' hi` the echo program: a quoted name is a text,
+never a builtin's or a function's. A `:name` is an operation only right after a value first in a command;
+anywhere else it is a word as any - `nc -l :8080` - and a program is given `:count` quoted, `$cmd ':count'`.
+An operation the language has not is an error, not a word passed on - `cm: no operation :foo` - so a new
+operation never changes what a script does. Whether a value's stage is a program's or the shell's is known
+when it runs: a text's or a list's runs side by side with the programs round it, streaming, a block's in the
+shell - so `$y | head -1` ends, `yes` stopped when head is done; `&` starts a value's program, and a block's
+is an error then.
+
+    var cmd printf
+    $cmd '%s\n' hi                       # hi
+    var up [tr a-z A-Z]
+    echo hello | $up                     # HELLO
+    var dirs /usr/bin:/bin
+    echo @($dirs :split :)               # /usr/bin /bin
+    var y yes
+    $y | head -1                         # y
 
 ## rill3 in ten rules
 
@@ -25,27 +56,26 @@ an eleventh.
    number if written as one, `true` and `false`, a glob with `*` or `?`.
 3. A word ends where its form does; only index keys may follow a value. Operators - `|` `&&` `||` `&`
    and the redirections - are words of their own.
-4. A command's first word says what runs: a builtin, a function, a value, or else the program of that
-   name. A block runs, a boolean is a status; a list, a map or a text does the operation the next word
-   names - the value is the command, the operation its subcommand: `$l count`, `$m has k`, `$l set 0 x`.
-   A word with a `/` in it is a program's path, never a builtin's or a function's name; a text holding a
-   `/` is one too, when the next word names none of a text's operations: `var cmd /bin/date; $cmd`.
+4. A command's first word says what runs (above): a builtin, a function, a value, or else the program of
+   that name. A value with `:name` after it does that operation - `$l :count`, `$m :has k`, `$l :set 0 x`;
+   without, it is invoked: a block called, a text the program it names, a list a command line, a boolean
+   a status. A word with a `/` in it is a program's path, never a builtin's or a function's name.
 5. Values are texts, whole 64-bit numbers, booleans, lists, maps and blocks; a value is one word,
    never split or globbed - `@` spreads a list into words.
 6. `$(cmd)` is the text cmd printed, `@(cmd)` its values one by one, `$(( ))` arithmetic and
    comparison.
 7. `var` makes a variable in its block, `set` gives one another value; a block sees the variables
    around it, and keeps them - one made in a loop, or by a function that has returned. A list or a map
-   changes by its operations - `set`, `append`, `del` - in place: every variable holding it sees it.
+   changes by its operations - `:set`, `:append`, `:del` - in place: every variable holding it sees it.
 8. Every command has a status; `if`, `while`, `&&`, `||` and `!` test it. In a script, a command that
    fails and is not tested ends it, with its status.
 9. `|` carries bytes between programs and values between functions; `>` `>>` `<` `2>` `&>` `2>&1`
    redirect as sh's, and `<< END` makes the lines after its line, up to `END`, the command's stdin.
 10. The rest are builtins (the table below), the shell's own verbs: control (`if` `for` `while`
-   `each` `case` `return` `break` `continue`), values (`put` `range` `glob` `kind` ...), programs
-   (`run`), the script (`source` `trap` `exit` `forth`). What is about a value is its operation
-   instead - `count` `has` `slice` `split` `set` `append` `del` ...: `$l count`, not `count $l`; what is
-   the shell's - a program run, a directory changed, a loop - is a builtin: `run $EDITOR f`, `cd dir`.
+   `each` `case` `return` `break` `continue`), values (`put` `range` `glob` `kind` ...), the process
+   (`cd` `wait` `read`), the script (`source` `trap` `exit` `forth`). What is about a value is its
+   operation instead - `:count` `:has` `:slice` `:split` `:set` `:append` `:del` ...: `$l :count`, not
+   `count $l`; what is the shell's - a directory changed, a loop - is a builtin: `cd dir`.
 
 ## Words
 
@@ -94,7 +124,7 @@ text that reads as one does, as `$(f)` gives a function's number back. Lists and
 where a slice stops at the ends. An index may follow any value written in one word - a list or map, a
 text, a capture - as it follows a variable; `@(cmd)[k]` is the k-th of cmd's values, spread if a list:
 
-    echo [a b c][-1] [k: v  j: w][j] $(printf hello)[0] @('a,b,c' split ,)[2]
+    echo [a b c][-1] [k: v  j: w][j] $(printf hello)[0] @('a,b,c' :split ,)[2]
 
 `echo`, a value nobody takes, and a value inside `"..."` or joined by `join` all
 use one printed form - a list as `[a b]`, a map as `[k: v]`, a block as `<block>` - and a list's or a
@@ -107,7 +137,7 @@ that reads as a number is written as one, and reads back as the number, `==` to 
 read back.
 
 A map's key in `[k: v]` is a word with `:` right after it - plain, `[1: a  a-b: c]`, or quoted,
-`["a b": 1  'c d': 2  "$k": 3]`, a `"..."` key with its `$`s as anywhere; `$m set $k v` puts one in
+`["a b": 1  'c d': 2  "$k": 3]`, a `"..."` key with its `$`s as anywhere; `$m :set $k v` puts one in
 too. A printed map writes its keys so - quoted as a text is, but for `true`, `false` and a `:` at the
 end, which a key keeps plain: `["a b": 1  x:: 2]`. Keys are texts - `$m[1]` reads the key `1` -
 kept in the order they came; two maps are `==` when they hold the same keys with equal values.
@@ -118,23 +148,23 @@ kept in the order they came; two maps are `==` when they hold the same keys with
     var l [3 1 2]
     var m [name: ada  born: 1815]
     set name grace                  # one that exists
-    $m set born 1906                # an element, its value's operation: $m[k] set j too
-    $l append 4 5                   # items onto a list
-    echo $name $l $l[0] $l[-1] $m[born] $($l count) $($m count) $($name count)
+    $m :set born 1906               # an element, its value's operation: $m[k] :set j too
+    $l :append 4 5                  # items onto a list
+    echo $name $l $l[0] $l[-1] $m[born] $($l :count) $($m :count) $($name :count)
     # grace [3 1 2 4 5] 3 5 1906 5 2 5
 
-`set` gives a variable another value; an element changes by its value's operation - `$m set k v`,
-`$l append x`, `$l del 0` - in place (976: `set m[k] v`, `append l x` and `del l[0]` had been builtins).
-A list or a map is one value however many variables hold it: after `var b $a`, `$b set 0 9` changes
+`set` gives a variable another value; an element changes by its value's operation - `$m :set k v`,
+`$l :append x`, `$l :del 0` - in place (976: `set m[k] v`, `append l x` and `del l[0]` had been builtins).
+A list or a map is one value however many variables hold it: after `var b $a`, `$b :set 0 9` changes
 what `$a` reads too, and a function given a list changes its caller's; `set b [7 8]` gives `b` another
-list and leaves `a` its own. `[@l]` is a new list of the same items, `$m merge [:]` a new map.
+list and leaves `a` its own. `[@l]` is a new list of the same items, `$m :merge [:]` a new map.
 
 Scope is lexical. A function - a block - sees its parameters, its own variables, the variables around
 it, and the script's top-level variables wherever they are declared: those are known from the script's
 start, though one read before its `var` has run is not yet set. A loop's variable is a new one each time round, so a block made in a loop keeps that time's
 value. `$env` is the environment, a map: `$env[HOME]` reads a name - one not set is an error, as a
-map's missing key is; `$env get EDITOR vi` gives a default - `$env has NAME`, `$env keys` and `$env count`
-as any map's; `$env set NAME value` sets it for programs run after, and `$env del NAME` takes it away;
+map's missing key is; `$env :get EDITOR vi` gives a default - `$env :has NAME`, `$env :keys` and `$env :count`
+as any map's; `$env :set NAME value` sets it for programs run after, and `$env :del NAME` takes it away;
 `$args` is the script's arguments, a list; `$status` the last command's status; `$job` the last job `&`
 started, for `wait $job` (sh's `$!`). Reading a variable
 that does not exist is an error.
@@ -173,9 +203,9 @@ condition's status in `$status`. A condition that tests `$status` replaces it, a
 `var s $status`, to use it in the branch.
 `&&`, `||` and `!` join commands by their status, as in sh - in a condition too: `if a && ! b { }`.
 
-`case` tests a value's text against patterns - `*`, `?`, `[...]`, as a text's `match` does - an arm a line, or
+`case` tests a value's text against patterns - `*`, `?`, `[...]`, as a text's `:match` does - an arm a line, or
 several on one; the first arm one of whose patterns matches runs; none, status 0. A plain word is the
-pattern as written, not globbed; a quoted one, or a `$var`'s text, is a pattern too, as `match`'s - a `*`
+pattern as written, not globbed; a quoted one, or a `$var`'s text, is a pattern too, as `:match`'s - a `*`
 itself is `[*]`:
 
     case report.md { *.txt *.md { echo text } * { echo other } }
@@ -191,12 +221,12 @@ leaves the `date` program alone. A name may hold a `-` between letters: `run-tas
     var sq {|x| put $(( $x * $x )) }
     var pair { put a b }
     greet world                         # hello world
-    echo $(sq 7) [@(pair)] $([@(pair)] count)
+    echo $(sq 7) [@(pair)] $([@(pair)] :count)
     # 49 [a b] 2
 
 A function is a command: its arguments are its words, given in the number its parameters name -
 another number is an error, `cm: greet wants 1, given 2`. A function may not take a builtin's name:
-`var run { }` is an error, for `run` would always be the builtin. `echo` writes bytes; `put` writes
+`var cd { }` is an error, for `cd` would always be the builtin. `echo` writes bytes; `put` writes
 values, one by one. `return n` ends the function with status n - 0 to 255, a larger n taken modulo 256,
 as `exit`'s; a bare `return`, the last command's status, as `exit` - from inside its `if` and loop bodies; inside a block called as a function - a callback - it ends that
 block. `return` outside a function is an error - `exit` ends the script; so are `break` and `continue`
@@ -213,11 +243,11 @@ run in place, and `return`, `break` and `continue` in it are the function's and 
     var need {|f| test -f $f || { echo no $f; return 1 }; echo have $f }
     need /no/such || echo need: $status
 
-A value can stand first in a command: a block runs, its parameters the words after; a boolean gives its
-status, and takes no words; a list, a map or a text does the operation the next word names (below) -
-with none, an error that says what it has; a number is an error, as it has none. The program a text names runs with `run`: `run $EDITOR notes.txt`, `run @cmd` - a list's
-first item the program - and `run "/opt/my tools/x"`; `run` is a program's stage, in a pipeline, with
-`&` and in `$( )` and `@( )` as any program is.
+A value can stand first in a command, as the top of this page says: a block runs, its parameters the words
+after; a boolean gives its status, and takes no words; a text runs the program it names - `$EDITOR
+notes.txt`, `"/opt/my tools/x"` - and a list the command line its items make, its first item the command:
+`var cc [cc -O2]; $cc main.c`. Each is a program's stage in a pipeline, with `&` and in `$( )` and `@( )`,
+as a program written by its name is (979: `run $EDITOR f` and `run @cmd` had done it, from 967).
 
     var twice {|f x| $f $($f $x) }
     echo $($twice { |v| put $(( $v * 2 )) } 5)          # 20
@@ -226,45 +256,48 @@ first item the program - and `run "/opt/my tools/x"`; `run` is a program's stage
 
 ## A value's operations
 
-A list, a map or a text is a command whose subcommands are its operations, as a program's are: the
-value first, the operation's name next, its words after - `$l count`, `$m has $k`, `$t split ,`. Each
-puts what it makes, as a function does, taken with `$( )` or `@( )`; `has` and `match` give a status;
-`set`, `append` and `del` change the value itself, in place, and put nothing.
+A list, a map or a text has operations: the value first, `:` and the operation's name next, its words
+after - `$l :count`, `$m :has $k`, `$t :split ,`. Each puts what it makes, as a function does, taken with
+`$( )` or `@( )`; `:has` and `:match` give a status; `:set`, `:append` and `:del` change the value itself,
+in place, and put nothing.
 
 | operation | list | map | text |
 |---|---|---|---|
-| `count` | its items | its entries | its characters (UTF-8) |
-| `get key default` | | the key's value, or the default when it has none | |
-| `has x` | status 0 if an item `==` x | if x is a key | if x is part of it |
-| `slice start [end]` | its items from start up to end, put one by one | | its characters, one text |
-| `join sep` | one text, sep between the items' printed forms | | |
-| `keys`, `merge m2` | | its keys, put; a new map, m2's entries over its | |
-| `split sep` | | | its parts between the seps, put |
-| `upper`, `lower` | | | in capitals, in small letters - Unicode's simple case mapping: é to É, ж to Ж |
-| `match pattern` | | | status 0 if all of it matches - `*`, `?`, `[...]` by character |
-| `set key value` | the item at key - an index, negative from the end - is value | the key's value is value, a new key added | |
-| `append values...` | the values added at its end | | |
-| `del key` | the item at key taken out, those after it moved down | the key and its value taken out | |
+| `:count` | its items | its entries | its characters (UTF-8) |
+| `:get key default` | | the key's value, or the default when it has none | |
+| `:has x` | status 0 if an item `==` x | if x is a key | if x is part of it |
+| `:slice start [end]` | its items from start up to end, put one by one | | its characters, one text |
+| `:join sep` | one text, sep between the items' printed forms | | |
+| `:keys`, `:merge m2` | | its keys, put; a new map, m2's entries over its | |
+| `:split sep` | | | its parts between the seps, put |
+| `:upper`, `:lower` | | | in capitals, in small letters - Unicode's simple case mapping: é to É, ж to Ж |
+| `:match pattern` | | | status 0 if all of it matches - `*`, `?`, `[...]` by character |
+| `:set key value` | the item at key - an index, negative from the end - is value | the key's value is value, a new key added | |
+| `:append values...` | the values added at its end | | |
+| `:del key` | the item at key taken out, those after it moved down | the key and its value taken out | |
 
-`slice`'s start and end may be negative, from the end, and are held to the length; a start past the end
-is none. `set`'s and `del`'s index must be in the list - past it, an error; `del` of a key the map has
-not, an error. `$env set NAME value` and `$env del NAME` change the environment, for programs run after. `split` by an empty separator is an error, and an empty text splits into one empty part. `has`
-of a text asks for a part of it, `match` for the whole - its pattern quoted, for a bare `*.txt` globs
-first, as any word does: `$t match '*.txt'`. A word as the operation's name may be a value
-too, `$l $op`. A kind that has not the operation is an error that names
-the ones it has: `cm: a map has no split - its operations: count has keys merge get`. A number has none -
-`$(( ))` does its arithmetic, and `"$n" count` counts its digits. Before 967 they were builtins -
-`count $l`, `has $m k`; tools/cm-migrate-ops.py rewrites such a script, and each name as a first word
-says it is an operation now: `cm: count: no such program - count is a value's operation: $v count`.
-Before 976 an element changed by builtins - `set m[k] v`, `append l x`, `del m[k]`; the same tool
-rewrites those (`--976` for those alone), and each says where it went: `cm: del is gone (976) - $m del key`.
+`:slice`'s start and end may be negative, from the end, and are held to the length; a start past the end
+is none. `:set`'s and `:del`'s index must be in the list - past it, an error; `:del` of a key the map has
+not, an error. `$env :set NAME value` and `$env :del NAME` change the environment, for programs run after.
+`:split` by an empty separator is an error, and an empty text splits into one empty part. `:has` of a text
+asks for a part of it, `:match` for the whole - its pattern quoted, for a bare `*.txt` globs first, as any
+word does: `$t :match '*.txt'`. The operation is named as written, `:` and its name - not by a value, so
+which runs is known when the script is read. A kind that has not the operation is an error that names the
+ones it has: `cm: a map has no :split - its operations: :count :has :keys :merge :get :set :del`. A number
+has none - `$(( ))` does its arithmetic, and `"$n" :count` counts its digits.
 
-    echo $($m count) $($name upper) [@($l slice 1 3)] $($l join -) @('a,b' split ,) @([b: 1  a: 2] keys)
+Before 967 the operations were builtins - `count $l`, `has $m k`; before 976 an element changed by
+builtins - `set m[k] v`, `append l x`, `del m[k]`; from 967 to 978 an operation's name followed the value
+without the `:` - `$l count` - and `run` ran the program a value names. tools/cm-migrate-ops.py rewrites
+such a script (`--976` for 976's and 979's rewrites alone), and each old name as a first word says where it
+went: `cm: del is gone (976) - $x :del key: a list's or a map's operation`, `cm: run is gone (979) - ...`.
+
+    echo $($m :count) $($name :upper) [@($l :slice 1 3)] $($l :join -) @('a,b' :split ,) @([b: 1  a: 2] :keys)
     # 2 GRACE [1 2] 3-1-2-4-5 a b b a
-    if $m has born { echo has born }
-    var langs [forth rill3]; $langs set 1 sh; $langs append awk; $langs del 0; echo $langs
+    if $m :has born { echo has born }
+    var langs [forth rill3]; $langs :set 1 sh; $langs :append awk; $langs :del 0; echo $langs
     # [sh awk]
-    'notes.txt' match '*.txt' && echo a text file
+    'notes.txt' :match '*.txt' && echo a text file
 
 ## Output, and taking it
 
@@ -293,17 +326,15 @@ number a number.
 
 A word that names no builtin and no function runs a program, found on PATH; a word with a `/` in it -
 `/bin/date`, `./build.sh` - runs the program at that path, whatever a builtin or a function is named
-(978). Between functions a pipe carries values; from a program to a function, lines; from a function to
-a program, its values' printed forms, a line each. Programs side by side run together, as sh's; a
-function's stage runs in the shell's own process, to its end, before the stage after it starts - so
-`yes | f` never ends.
+(978). A value first runs the program it names, as the top of this page says. Between functions a pipe
+carries values; from a program to a function, lines; from a function to a program, its values' printed
+forms, a line each. Programs side by side run together, as sh's; a function's stage runs in the shell's own
+process, to its end, before the stage after it starts - so `yes | f` never ends.
 
-A text first in a command that holds a `/` runs the program at that path, as the same text written there
-would, the words after it its arguments - unless the first of them names one of a text's operations, which
-it does then (`$cmd count` counts): `var cmd /usr/bin/date; $cmd +%Y`; `$($cmd)` is what it prints and
-`@($cmd)` its lines, as `run`'s. It is a value's command still, known only as the script runs: in a
-pipeline a function's stage, run to its end before the next starts, and not one `&` starts - `run $cmd`
-for those, and for a program a text names with no `/` in it, found on PATH (978).
+A value's stage - `$cmd | tr a-z A-Z`, `echo x | $up` - is a program's or a function's as its value is when
+the pipeline starts: a text's or a list's runs with the programs beside it, a block's in the shell (979:
+before, every value's stage ran to its end first, as a function's, and `&` refused it - `run $cmd` was the
+program's). `$($cmd)` is what it prints and `@($cmd)` its lines, as a program's.
 
 `each name { body }` is a loop, as `for` is, over the input where it stands: a stage's values - a
 function's, or a program's lines - or, with no stage's input (a function not in a pipeline, a
@@ -329,7 +360,7 @@ may be indented: that much is taken off each line, so a here-document can sit in
 
     var greet-all {
         cat << END
-            hello $name, $($l count) numbers
+            hello $name, $($l :count) numbers
               last $l[-1]
             END
     }
@@ -340,13 +371,13 @@ may be indented: that much is taken off each line, so a here-document can sit in
 
 A pipeline's status is its rightmost failing stage's - a program's, a function's or a builtin's: `false |
 cat` fails, and `f | cat || echo failed` sees f fail. `&` starts a pipeline of programs without waiting
-and sets `$job`; `wait` waits for every one, `wait $job` for that one; at the script's end any left get TERM.
+- a value's program too, a block's stage an error as it starts - and sets `$job`; `wait` waits for every one, `wait $job` for that one; at the script's end any left get TERM.
 
 ## Builtins
 
 | builtin | does |
 |---|---|
-| `var name value`, `set name value` | make a variable, give one another value - an element changes by its value's operation, `$m set k v` |
+| `var name value`, `set name value` | make a variable, give one another value - an element changes by its value's operation, `$m :set k v` |
 | `put values...` | write values |
 | `echo words...` | write the words' printed forms, a blank between, a newline after - no options: `printf` for those |
 | `if c {..} elif c {..} else {..}`, `while c {..}`, `for x values... {..}` | control - with no block run, status 0 |
@@ -356,7 +387,6 @@ and sets `$job`; `wait` waits for every one, `wait $job` for that one; at the sc
 | `each name {..}` | a loop over the input: a stage's values, or stdin's lines - `each line { .. } < file` |
 | `kind v` | text, number, bool, list, map or block |
 | `glob patterns...` | each pattern's paths, sorted, put, the patterns in their order - none, none put |
-| `run program words...` | the program a text names, given the words: `run $EDITOR file`, `run @cmd` - a program's stage, `&` too; `$cmd words` when the text holds a `/` |
 | `read name` | a line of stdin into name, as it is - its blanks kept, nothing split; status 1 at the end - `each line {..}` for every line |
 | `source file` | another script read in where the line stands, once - a second source of it does nothing; its path from this file's directory; a name with no `/` not there, from the directories of `$env[RILL3_PATH]`; at the prompt, a later line's source reloads |
 | `forth words values...` | Forth run in rill3's own image: the values onto its stack (a number a cell, `true` and `false` -1 and 0, a text its address and length), the words run, what they leave put as numbers |
@@ -393,7 +423,7 @@ as deep as memory allows, though printing or comparing one nested past about 20,
 - A command that fails stops the script, as `set -e` would - tested ones aside (`if`, `while`, `&&`, `||`,
   `!`). `cmd || true` lets one fail: `var n $(grep -c x f || true)`.
 - sh's forms are errors that name this language's way, when the script is read: `x=5`; `$1`, `$?`,
-  `$#`, `$@`, `$!` (`$args[0]`, `$status`, `$($args count)`, `@args`, `$job`); `for i in ...`;
+  `$#`, `$@`, `$!` (`$args[0]`, `$status`, `$($args :count)`, `@args`, `$job`); `for i in ...`;
   `name() { }`, `function`, `alias`; `then`/`fi`/`do`/`done`/`esac`; `export`, `local`, `unset`;
   backticks; `echo -n`; `read -r`; `<<END`, `<<-` and `<<<`. A program not found says `cm: name: no
   such program`.
@@ -404,19 +434,19 @@ as deep as memory allows, though printing or comparing one nested past about 20,
   goes in `'...'` - `grep '\d+'`, `sed 's/\./,/'` - or doubles it, `"\\d+"`.
 - Operators need blanks round them: `2> /dev/null`, `a | b`; so does a line's closing `\`.
 - `[` is a list, not `test`: `test -f x`, or `$(( ))` for numbers.
-- `if $m has $k`, `if $t match '*.txt'`: statuses, as `test` gives.
-- `$EDITOR file` is `run $EDITOR file`: a text first in a command is a value, the next word its operation - but
-  a text holding a `/` runs the program at that path: `$cmd file` when `cmd` is `/usr/bin/vi`.
+- `if $m :has $k`, `if $t :match '*.txt'`: statuses, as `test` gives.
+- `$EDITOR file` runs the editor, as sh's: a text first in a command is the program it names; `$v :name` is
+  a value's operation, its `:` right after the value - a program given `:name` has it quoted, `':name'`.
 - `while read line; do ...; done < f` is `each line { ... } < f`; `read name` reads one line.
 - `true` and `false` are booleans, not programs: first in a command, a boolean is its status.
 - `$(cmd)` is text - the same as sh's; `@(cmd)` takes a function's values.
 - `{ ... }` alone is a group, as sh's `{ ...; }`: `cmd || { echo failed; return 1 }` returns from the function.
   A `{...}` word is a block, not bash's braces: `echo {a,b}` is an error, and a program is not given
   one - `'{}'` for find's `-exec ... '{}' ';'`.
-- `export NAME=v` is `$env set NAME v`; `unset NAME` is `$env del NAME`.
+- `export NAME=v` is `$env :set NAME v`; `unset NAME` is `$env :del NAME`.
 - Here-documents as sh's, `<< END` with blanks round it; an indented `END` takes its indent off each
   line, where sh's `<<-` takes tabs. Inside, the escapes are `"..."`'s: `\$5` for a dollar sign, `\n`
   a newline; awk's or a program's text goes in `<< 'END'`.
-- `$env[NAME]` of a name not set is an error, not "": `$env get NAME ''`.
+- `$env[NAME]` of a name not set is an error, not "": `$env :get NAME ''`.
 - `trap` takes a block, and a signal it names ends the script after it - for cleaning up, as sh's is
   mostly used.

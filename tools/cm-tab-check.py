@@ -3,7 +3,7 @@
 
 Keystroke sessions against bin/cm's prompt: a builtin's name completed (ech -> echo), a file whose
 name holds a blank put in '...' (the language's quoting, not sh's backslashes), a function made at the prompt
-completed by name, two TABs listing a directory, and a $name completed - in "..." too (914); a value's operations after it, by its kind (972). Each checks what the line ran or showed. Exits 1 if
+completed by name, two TABs listing a directory, and a $name completed - in "..." too (914); a value's operations after it, by its kind (972) - :name (979). Each checks what the line ran or showed. Exits 1 if
 any fails. tests/cm/run runs it.
 """
 import os, pty, select, sys, time, tempfile
@@ -41,12 +41,13 @@ checks = [
     ('two TABs list', ['ls %s/\t\t' % d, '\x03'], 'my notes.txt  other.txt'),
     ('a $name completed', ['var greeting hello\r', 'echo $gree\t', '\r'], '\r\nhello\r\n'),
     ('a $name in quotes', ['var greeting hi\r', 'echo "say $gree\t!"\r'], '\r\nsay hi!\r\n'),
-    # a value's operations after it (972): its kind's, by the variable's value at the prompt
-    ("a list's operation", ['var l [3 1 2]\r', 'echo $($l cou\t)\r'], '\r\n3\r\n'),
-    ("a map's operations listed", ['var m [a: 1]\r', '$m \t\t', '\x03'], 'count  del  get  has  keys  merge  set'),  # set, del (976)
-    ("a text's operation", ['var t hello\r', 'echo $($t up\t)\r'], '\r\nHELLO\r\n'),
-    ("a quoted text's", ["echo $('a,b' spl\t , | wc -l)\r"], '\r\n2\r\n'),
-    ("$env's, a map's", ['echo $(( $($env cou\t) > 0 ))\r'], '\r\ntrue\r\n'),
+    # a value's operations after it (972): its kind's, by the variable's value at the prompt - a word begun with : (979)
+    ("a list's operation", ['var l [3 1 2]\r', 'echo $($l :cou\t)\r'], '\r\n3\r\n'),
+    ("a map's operations listed", ['var m [a: 1]\r', '$m \t\t', '\x03'], ':count  :del  :get  :has  :keys  :merge  :set'),  # set, del (976)
+    ("a text's operation", ['var t hello\r', 'echo $($t :up\t)\r'], '\r\nHELLO\r\n'),
+    ("a quoted text's", ["echo $('a,b' :spl\t , | wc -l)\r"], '\r\n2\r\n'),
+    ("$env's, a map's", ['echo $(( $($env :cou\t) > 0 ))\r'], '\r\ntrue\r\n'),
+    ("a text's next word a file's, not an operation's", ['var e echo\r', '$e %s/oth\t\r' % d], '\r\n%s/other.txt\r\n' % d),
     ("a block's none: its files", ['var b {|f| echo got $f }\r', '$b %s/oth\t\r' % d], '\r\ngot %s/other.txt\r\n' % d),
 ]
 bad = 0

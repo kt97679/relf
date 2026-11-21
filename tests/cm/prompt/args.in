@@ -1,2 +1,2 @@
 echo $args
-echo $($args count) $(kind $args)
+echo $($args :count) $(kind $args)

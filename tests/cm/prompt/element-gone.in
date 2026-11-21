@@ -11,14 +11,14 @@ del env[HOME]
 read m[line]
 echo $m $l
 # the operations' own errors
-$m set a
-$l del
-$l set 5 z
-$l set x z
-'abc' set 0 x
-$m append 1
-$env append 1
-$m del nope
+$m :set a
+$l :del
+$l :set 5 z
+$l :set x z
+'abc' :set 0 x
+$m :append 1
+$env :append 1
+$m :del nope
 # echo of a block: bash's {a,b} - and a block inside a list, or in a variable, prints as one
 echo {a,b}
 echo x {}

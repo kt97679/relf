@@ -30,8 +30,8 @@ cd $dir
 var rel ./tool
 $rel f
 # a text's operation still comes first: $cmd count counts, run $cmd count runs it
-echo $($cmd count) [@($cmd split /)]
-run $cmd count
+echo $($cmd :count) [@($cmd :split /)]
+$cmd count
 # its status, as any program's
 var fail /bin/sh
 $fail -c 'exit 3' || echo status $status

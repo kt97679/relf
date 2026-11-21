@@ -9,7 +9,7 @@ nums | each n { if $(( $n == 2 )) { continue }; if $(( $n == 4 )) { break }; ech
 printf 'a b\n c\n' | each line { echo "[$line]" }
 # stdin's lines: a file redirected to each, to a function using it, to a pipeline's first stage
 each line { echo got $line } < $f
-var upper-all { each line { echo $($line upper) } }
+var upper-all { each line { echo $($line :upper) } }
 upper-all < $f
 upper-all < $f | sort
 # return returns from the function round the loop, with its status
@@ -18,14 +18,14 @@ find two < $f && echo found two
 find nine < $f || echo no nine
 # a loop's variable is a new one each time round: blocks made in it keep that round's value
 var later []
-nums | each n { $later append { echo kept $n } }
+nums | each n { $later :append { echo kept $n } }
 for b @later { $b }
 # nothing in: no round; a line longer than read's 4096 bytes; a last line with no newline
 var none { put }
 none | each x { echo never }
 var long "$f.long"
 printf 'x%.0s' @(range 5000) > $long
-each l { echo a line of $($l count) } < $long
+each l { echo a line of $($l :count) } < $long
 rm $long
 printf 'last' | each l { echo last line: $l }
 # each in a for, a for in each

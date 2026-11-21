@@ -805,6 +805,30 @@ to its end before the next, and `&` does not take it: `run $cmd` for those. `@($
 `@(run $cmd)`'s - the capture's one command marked so when the script is read (CALL-VALUE-CAP).
 
 
+**A55. rill3: an operation marked, a value first invoked - `run` gone (979).** The owner, after 978: operations
+first was not certain, as shells read a first word as a command; `$path split /` an error, as bash's, would
+be acceptable; ideally no `run` at all. The knot: in `$aa count ...` with `$aa` a text, whether to count its
+characters or run the program it names, given `count`, is known only from the value - and the name of an
+operation a word as any other. Others decide by the kind (a text first is a command in sh, rc, es, fish and
+elvish; a method needs another syntax - elvish's `$f`, Murex's `->`, NGS's `.`), by a sigil, or by a mode. The
+owner: a different syntax for texts than for other values is inconsistent, and a marker on commands would annoy
+a shell's users - had we found why a shell cannot be a full language? His friend's review (Rigidus): settle the
+execution model first; there are two protocols in one position - invoking a value, and asking it to do an
+operation - so mark the second, which is the language's own, not the first, which is the shell's; REBOL's word
+forms (`word`, `:word`, `word:`) as a precedent for one character changing a word's role; es, Murex, elvish,
+NGS, rc, scsh and fish compared. The owner's last concern: with `:count` an operation, can a program still be
+given `:count`? It is so only right after a value first in a command; anywhere else a word as any, and quoted
+it is the program's - `$cmd ':count'`; `:8080`, `::1` and a lone `:` (no name after the `:`) are plain words
+everywhere. An unknown `:name` is an error, not a word passed on, so a new operation never changes what a script
+does. Chosen ("yes", option D): `$v :name` for every kind; a value first without one invoked - a block called,
+a text the program it names (on PATH, or at its path), a list a command line, a boolean its status, a map or a
+number an error; `run` gone, its name saying so; a value's stage in a pipeline a program's or the shell's as it
+runs (a plan the compiler leaves, RUN-PLAN in cm/pipe.4), so `$y | head -1` streams and `$cmd &` starts it;
+REFERENCE.md opens with how a command runs. tools/cm-migrate-ops.py rewrites a 978 script (`$v op` to
+`$v :op`, `run $x` to `$x`); 140 of the suite's and the library's files were. Not taken: a value's stage
+decided when the script is read - its value is not known then. Follow-ups noted: `$v :kind` for any value,
+`$fn :arity`.
+
 **Closed at 972: Rill's and Rill 2's questions (Q8, Q39-Q46).** Kept in Open until 972, though
 their object had gone: Rill (729-833) and Rill 2 (834-862) were retired at 871, their sources out,
 when the command model - rill3, chosen at 867 by the owner's criteria (GOALS.md 15) - took their
