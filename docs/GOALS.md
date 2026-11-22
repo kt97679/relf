@@ -18,7 +18,12 @@ https://github.com/kt97679/relf) working toward:
    natural extension of the same self-hosted compiler machinery, not a
    separate C-based subsystem.
 3. **Minimalism and simplicity as the top priority** — above raw
-   performance, when the two trade off against each other.
+   performance, when the two trade off against each other. In Unix's
+   words and suckless's: each thing does one job and does it well; what
+   crosses to a person or another program is text that reads back; less
+   code, its size a budget; nothing added that something already does.
+   prompts/30 is the table that checks it before anything is added
+   (Iteration 982, at the owner's word).
 
 ## How this file is kept
 
