@@ -684,6 +684,12 @@ emit native:lint-self-test "$(python3 tools/native-lint.py --self-test 2>/dev/nu
 # iterations each; every volume but the newest is closed and never
 # changes - a wrong entry is corrected forward, in the current volume. A
 # new row when a volume closes is the one expected change.
+# The prompts library's own consistency (Iteration 983): each prompt in one
+# group's page and README's list, INDEX.md's ids its groups', every link and
+# reference resolving, INDEX.md - read by every session - within its budget;
+# and its planted faults, each to be caught (prompts/23).
+emit prompts:problems "$(python3 prompts/check.py 2>/dev/null | tail -1 | awk '{print $2}')"
+emit prompts:self-test "$(python3 prompts/check.py --self-test 2>/dev/null | tail -1 | awk '{print $4"/"$6}')"
 newest=$(ls docs/progress/*.md 2>/dev/null | sort | tail -1)
 for v in $(ls docs/progress/*.md 2>/dev/null | sort); do
     [ "$v" = "$newest" ] && continue

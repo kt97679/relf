@@ -104,6 +104,8 @@ progress:0500-0599 3386922752 197811
 progress:0600-0699 1657887899 171074
 progress:0700-0799 2451783456 113215
 progress:0800-0899 2941197627 128028
+prompts:problems 0
+prompts:self-test 7/7
 rebuild:kernel32-shell.img reproduces
 rebuild:kernel64-shell.img reproduces
 selfhost:relfsh 10_of_10
