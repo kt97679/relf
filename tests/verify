@@ -695,6 +695,11 @@ emit prompts:self-test "$(python3 prompts/check.py --self-test 2>/dev/null | tai
 # counts may differ by machine (no timeout, no -t case).
 emit handoff:self-test "$(sh prompts/07-handoff-check.sh --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
 emit detach:self-test "$(sh prompts/17-detach.sh --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
+# Iteration 985's three: a test run without the fix and with it, faults
+# planted and put back, an edit found by its text - each one's own cases.
+emit fail-before-fix:self-test "$(sh prompts/16-fail-before-fix.sh --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
+emit plant-faults:self-test "$(python3 prompts/23-plant-faults.py --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
+emit edit-by-name:self-test "$(python3 prompts/27-edit-by-name.py --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
 newest=$(ls docs/progress/*.md 2>/dev/null | sort | tail -1)
 for v in $(ls docs/progress/*.md 2>/dev/null | sort); do
     [ "$v" = "$newest" ] && continue

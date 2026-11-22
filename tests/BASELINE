@@ -24,8 +24,10 @@ ddc:gforth reproduces
 detach:self-test all
 diff:failed 0
 docs:sizes current
+edit-by-name:self-test all
 ext:4byte 1
 ext:8byte 1
+fail-before-fix:self-test all
 forthfuzz:failures 0
 handoff:self-test all
 i386:utf8:failed 0
@@ -92,6 +94,7 @@ parse:failed 0
 parse:passed 26
 parse:verdicts-agree 237
 parse:verdicts-differ 2
+plant-faults:self-test all
 portability:problems 0
 posix:cases 48
 posix:failed 0
