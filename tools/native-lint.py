@@ -139,7 +139,7 @@ def self_test():
     sources by moving the very definitions back where they once wrongly
     sat; each must be caught (prompts/16-fail-before-fix). A move that
     finds nothing to move - the sources changed - is reported, not passed."""
-    import io, os, tempfile, contextlib
+    import io, os, shutil, tempfile, contextlib
     nat = open('forth/native.4').read(); cross = open('forth/native-cross.4').read()
     def move(src, start, after, end):
         L = src.split('\n')
@@ -175,6 +175,7 @@ def self_test():
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             main(files)
+        shutil.rmtree(d)   # its copies (984: 192 of them were left in /tmp, found by prompts/07-handoff-check.sh)
         hit = any(word in l for l in out.getvalue().split('\n') if not l.startswith('native-lint:'))
         print('self-test: %s - %s' % (label, 'caught' if hit else 'MISSED'))
         caught += hit

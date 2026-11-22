@@ -14,7 +14,7 @@ assembled, the bytes differ - is the dangerous case: a program that
 silently does something else. What relf refuses is counted apart, and
 what GNU as refuses is skipped. TESTING-IDEAS.md 4; Iteration 566.
 """
-import os, random, re, subprocess, sys, tempfile
+import atexit, os, random, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
@@ -109,6 +109,7 @@ def gnu(text, work):
     return open(b, 'rb').read().hex()
 
 work = tempfile.mkdtemp(prefix='relf-asmfuzz-')
+atexit.register(shutil.rmtree, work, True)   # what each case printed is the report (984: 48 were left in /tmp)
 cases = []
 seen = set()
 while len(cases) < N:

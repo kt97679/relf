@@ -690,6 +690,11 @@ emit native:lint-self-test "$(python3 tools/native-lint.py --self-test 2>/dev/nu
 # and its planted faults, each to be caught (prompts/23).
 emit prompts:problems "$(python3 prompts/check.py 2>/dev/null | tail -1 | awk '{print $2}')"
 emit prompts:self-test "$(python3 prompts/check.py --self-test 2>/dev/null | tail -1 | awk '{print $4"/"$6}')"
+# The library's scripts (Iteration 984): the handoff check's planted faults
+# each caught, the detached run's behaviours each shown - "all", as their
+# counts may differ by machine (no timeout, no -t case).
+emit handoff:self-test "$(sh prompts/07-handoff-check.sh --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
+emit detach:self-test "$(sh prompts/17-detach.sh --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
 newest=$(ls docs/progress/*.md 2>/dev/null | sort | tail -1)
 for v in $(ls docs/progress/*.md 2>/dev/null | sort); do
     [ "$v" = "$newest" ] && continue

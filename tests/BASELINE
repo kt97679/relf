@@ -21,11 +21,13 @@ core:libc 1
 core:okmarkers 2181
 crosspath:kernel64-shell.img reproduces
 ddc:gforth reproduces
+detach:self-test all
 diff:failed 0
 docs:sizes current
 ext:4byte 1
 ext:8byte 1
 forthfuzz:failures 0
+handoff:self-test all
 i386:utf8:failed 0
 image-sum:kernel32-shell.img 668873585/110303
 image-sum:kernel64-shell.img 3582916221/119115
