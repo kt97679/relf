@@ -253,6 +253,18 @@ as a program written by its name is (979: `run $EDITOR f` and `run @cmd` had don
     echo $($twice { |v| put $(( $v * 2 )) } 5)          # 20
     var counter {|start| var c $start; put [inc: { set c $(( $c + 1 )); put $c }] }
     var ctr @(counter 10)
+    $ctr[inc]; $ctr[inc]
+    echo counter at $($ctr[inc])                        # 11, 12, counter at 13
+
+An object is so a map of blocks, each closing over the variables they share; `$obj[name] words` calls
+one - the block at that key, invoked as any value first is. A method is not `$obj :name`: `:` is the
+language's operations', and a map's own key never takes one's place. A function's optional words are a
+map - `[width: 3  title: door]`, named at the call - and its required ones its parameters, their number
+checked: `:with` gives the map its defaults and refuses a key they have not, so a misspelt option is an
+error, `cm: no key widht in :with's defaults - its keys: width height`, not a key passed by (980).
+
+    var box {|name opts| var o @($opts :with [width: 1  height: 1]); echo "$name $o[width]x$o[height]" }
+    box door [height: 2]                                # door 1x2
 
 ## A value's operations
 
@@ -269,6 +281,7 @@ in place, and put nothing.
 | `:slice start [end]` | its items from start up to end, put one by one | | its characters, one text |
 | `:join sep` | one text, sep between the items' printed forms | | |
 | `:keys`, `:merge m2` | | its keys, put; a new map, m2's entries over its | |
+| `:with defaults` | | a new map: the defaults, its entries over them - a key of its the defaults have not an error | |
 | `:split sep` | | | its parts between the seps, put |
 | `:upper`, `:lower` | | | in capitals, in small letters - Unicode's simple case mapping: é to É, ж to Ж |
 | `:match pattern` | | | status 0 if all of it matches - `*`, `?`, `[...]` by character |
@@ -283,7 +296,7 @@ not, an error. `$env :set NAME value` and `$env :del NAME` change the environmen
 asks for a part of it, `:match` for the whole - its pattern quoted, for a bare `*.txt` globs first, as any
 word does: `$t :match '*.txt'`. The operation is named as written, `:` and its name - not by a value, so
 which runs is known when the script is read. A kind that has not the operation is an error that names the
-ones it has: `cm: a map has no :split - its operations: :count :has :keys :merge :get :set :del`. A number
+ones it has: `cm: a map has no :split - its operations: :count :has :keys :merge :get :set :del :with`. A number
 has none - `$(( ))` does its arithmetic, and `"$n" :count` counts its digits.
 
 Before 967 the operations were builtins - `count $l`, `has $m k`; before 976 an element changed by

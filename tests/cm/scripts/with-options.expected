@@ -1,0 +1,8 @@
+box: 3x1
+box: 1x1
+door: 1x2
+a to b - force false
+[a: 5  b: 2] [a: 5] [a: 1  b: 2]
+[:]
+cm: no key widht in :with's defaults - its keys: width height title (line 4)
+status 2

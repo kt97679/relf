@@ -3,6 +3,6 @@ hi from the program too
 done
 cm: & runs programs - a block runs here (line 1)
 cm: an empty list is no command (line 1)
-cm: a map is a value, not a command - its operations: :count :has :keys :merge :get :set :del (line 1)
+cm: a map is a value, not a command - its operations: :count :has :keys :merge :get :set :del :with (line 1)
 in the block
 status 0

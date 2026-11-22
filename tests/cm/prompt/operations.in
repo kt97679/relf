@@ -23,3 +23,10 @@ var run { }
 var echo {|x| }
 run
 "$n" :count
+# :with (980): a map of defaults, its keys the options': else an error
+var opts [width: 2]
+$opts :with
+$opts :with [1 2]
+echo @($opts :with [width: 1  height: 1])
+$opts :with [height: 1]
+[1 2] :with [a: 1]

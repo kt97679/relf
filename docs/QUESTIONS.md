@@ -829,6 +829,21 @@ REFERENCE.md opens with how a command runs. tools/cm-migrate-ops.py rewrites a 9
 decided when the script is read - its value is not known then. Follow-ups noted: `$v :kind` for any value,
 `$fn :arity`.
 
+**A56. rill3: objects, and a method's named parameters (980).** The owner: what about OOP - can several named
+parameters be passed to an entity's method, or a map instead? An object is a map of blocks closing over the
+variables they share, a method `$obj[name] words` - not `$obj :name`, which would let a map's key stand for an
+operation and a new operation change what a script does. Named parameters as words - elvish's `&k=v`, nushell's
+`--k v`, PowerShell's `-K v` - need the callee's signature when the call is read; rill3's is often a value,
+known only as it runs, and programs take words ending in `:` (`scp f host:`), so such words could not be told
+from a program's. A map is one value already, named at the call (`[width: 3  title: door]`), passed on and
+printed as any; its weak point a misspelt key, kept by `:merge` without a word. Offered: (a) one strict
+operation - the defaults also the keys allowed; (b) defaults in a block's parameters, a parser change; (c)
+nothing. The owner, after (a) explained: "proceed as you think is most reasonable". So `$opts :with $defaults`:
+a new map, the defaults with the options over them, a key of the options the defaults have not an error
+(`cm: no key widht in :with's defaults - its keys: width height title`); the required words stay a function's
+parameters, their number checked. Not taken: checking a value's kind against its default's - texts and numbers
+mix in a shell, and it would be the first rule tripped over.
+
 **Closed at 972: Rill's and Rill 2's questions (Q8, Q39-Q46).** Kept in Open until 972, though
 their object had gone: Rill (729-833) and Rill 2 (834-862) were retired at 871, their sources out,
 when the command model - rill3, chosen at 867 by the owner's criteria (GOALS.md 15) - took their

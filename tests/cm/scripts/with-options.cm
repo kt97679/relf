@@ -1,0 +1,21 @@
+# a map's :with (980): the defaults, the options over them - a key the defaults have not an error, so a
+# misspelt option is said, not kept; the required words a function's own parameters, the optional a map
+var new-box {|opts|
+    var o @($opts :with [width: 1  height: 1  title: box])
+    echo "$o[title]: $o[width]x$o[height]"
+}
+new-box [width: 3]
+new-box [:]
+new-box [title: door  height: 2]
+var copy {|src dst opts|
+    var o @($opts :with [force: false  verbose: false])
+    if $o[verbose] { echo $src to $dst - force $o[force] }
+}
+copy a b [verbose: true]
+copy a b [:]
+var given [a: 5]
+var defs [a: 1  b: 2]
+echo @($given :with $defs) $given $defs
+echo $([:] :with [:])
+new-box [widht: 3]
+echo not reached

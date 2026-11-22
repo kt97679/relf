@@ -58,6 +58,8 @@ var counter {|start| var c $start; put [inc: { set c $(( $c + 1 )); put $c }] }
 var ctr @(counter 10)
 $ctr[inc]; $ctr[inc]
 echo counter at $($ctr[inc])
+var box {|name opts| var o @($opts :with [width: 1  height: 1]); echo "$name $o[width]x$o[height]" }
+box door [height: 2]
 # -- library
 echo $([@('a,b,,c' :split ,)] :join -) $([x y z] :join ", ")
 for key @([b: 2  a: 1] :keys) { echo key $key }

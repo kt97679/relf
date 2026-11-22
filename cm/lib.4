@@ -39,6 +39,16 @@ VARIABLE TB  VARIABLE TB#  VARIABLE TB-CAP
   2 0 DO  DUP I ARGN  DUP ENV-BOX = IF DROP ENV>MAP THEN  DUP D-KIND K-REC <> IF S" cm: merge takes a map - $m :merge $m2" R-FAIL THEN
     CELL+ @  DUP @ @ 0 ?DO  DUP @ R-ITEMS I CELLS + @  OVER CELL+ @ R-ITEMS I CELLS + @
       4 PICK ROT ROT D-SET  LOOP DROP  LOOP DROP PUT ;
+: WITH-MAP ( item --- item )   DUP ENV-BOX = IF DROP ENV>MAP THEN
+  DUP D-KIND K-REC <> IF S" cm: with takes a map of defaults - $opts :with [width: 1]" R-FAIL THEN ;
+: WITH-NO ( defs r k --- )   \ a key the defaults have not: it and theirs said
+  NIP R-ERR> ." cm: no key " CELL+ @ R-T@ TYPE ."  in :with's defaults - its keys:"
+  CELL+ @ DUP @ @ 0 ?DO  SPACE DUP @ R-ITEMS I CELLS + @ CELL+ @ R-T@ TYPE  LOOP DROP  R-ERR-NL -4004 THROW ;
+: WITH-OF ( args --- )   \ $opts with $defaults (980): a new map, the defaults with the options over them - each
+  DUP #ARGS 2 <> IF S" cm: with takes a map of defaults - $opts :with [width: 1]" R-FAIL THEN   \ option's key one
+  DUP 0 ARGN WITH-MAP  OVER 1 ARGN WITH-MAP  OVER CELL+ @             \ of theirs: a misspelt name an error, not a
+  DUP @ @ 0 ?DO  DUP @ R-ITEMS I CELLS + @  DUP 3 PICK D-IN D-TRUE? 0= IF WITH-NO THEN DROP  LOOP DROP   \ key added
+  ARGL SWAP ARG SWAP ARG NIP MERGE-OF ;
 \ ---- an element of a list or a map (865): a list keeps its items as they are - not boxed, as rill2's
 \ D-AT and D-SET take a list's - so $l[0] read a number as a box and faulted; a map's go through D-SET
 : SCRIPT-ARGS ( --- item )   R-ARGS K-LIST R-BOX ;  \ $args: the script's arguments, each a text (870)
@@ -176,11 +186,11 @@ CREATE CALLING 2 CELLS ALLOT                      \ the def a call with @ binds,
   STATUS @ R-STATUS !  R-ERR> ." cm: status " STATUS @ . ." - the script stops" R-ERR-NL  -4000 THROW ;
 \ ---- a value's operations (967): $v op words - the value the command, the operation its subcommand, as a
 \ program's: git commit. A list's, a map's, a text's; a block runs, a bool is its status, a number has none
-: OP-NAMES ( --- c-addr u )   S" count has slice join keys merge split upper lower match get set append del" ;
-14 CONSTANT OPS#   \ set append del (976): an element changed in place - set name[k] v, append name, del name[k] had been
+: OP-NAMES ( --- c-addr u )   S" count has slice join keys merge split upper lower match get set append del with" ;
+15 CONSTANT OPS#   \ set append del (976): an element changed in place - set name[k] v, append name, del name[k] had been
 1 K-TEXT LSHIFT CONSTANT B-T   1 K-LIST LSHIFT CONSTANT B-L   1 K-REC LSHIFT CONSTANT B-M
 CREATE OP-MASKS   \ the kinds each is for, a bit each
-  B-L B-M OR B-T OR DUP , ,  B-L B-T OR ,  B-L ,  B-M DUP , ,  B-T DUP , DUP , DUP , ,  B-M ,  B-L B-M OR DUP , B-L , ,
+  B-L B-M OR B-T OR DUP , ,  B-L B-T OR ,  B-L ,  B-M DUP , ,  B-T DUP , DUP , DUP , ,  B-M ,  B-L B-M OR DUP , B-L , ,  B-M ,   \ with (980)
 : OP-MASK ( i --- mask )   CELLS OP-MASKS + @ ;
 : OP-NAME ( i --- c-addr u )   OP-NAMES ROT 0 ?DO  BL SCAN 1 /STRING  LOOP  2DUP BL SCAN NIP - ;
 : OP# ( c-addr u --- i | -1 )   \ an operation's number: OP-NAMES walked once (969: OP-NAME each from the start)
@@ -334,7 +344,7 @@ CREATE OP-XTS  OPS# CELLS ALLOT   \ each operation's word, in OP-NAMES' order - 
 : OP-XT! ( xt i --- )   CELLS OP-XTS + !XT ;
 ' COUNT-OF 0 OP-XT!  ' HAS-OF 1 OP-XT!  ' SLICE-OF 2 OP-XT!  ' JOIN-M 3 OP-XT!  ' KEYS-OF 4 OP-XT!
 ' MERGE-OF 5 OP-XT!  ' SPLIT-OF 6 OP-XT!  ' UPPER-OF 7 OP-XT!  ' LOWER-OF 8 OP-XT!  ' MATCH-OF 9 OP-XT!  ' GET-OF 10 OP-XT!
-' SET-OF 11 OP-XT!  ' APPEND-OF 12 OP-XT!  ' DEL-OF 13 OP-XT!
+' SET-OF 11 OP-XT!  ' APPEND-OF 12 OP-XT!  ' DEL-OF 13 OP-XT!  ' WITH-OF 14 OP-XT!
 : OP-RUN' ( args i --- )   CELLS OP-XTS + @XT EXECUTE ;   ' OP-RUN' IS OP-RUN
 : NO-PROG ( c-addr u --- )   2DUP R-NO-PROG' OP-HINT ;   ' NO-PROG IS R-NO-PROG
 : CALL-METHOD ( args i --- )   \ $v op words, op a bare word naming an operation: args[0] the value, then the words -
