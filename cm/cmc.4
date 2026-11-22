@@ -510,17 +510,21 @@ VARIABLE SESSION   VARIABLE MAIN-FR   VARIABLE MAIN-SC   \ the prompt's session 
   2DUP BUILTIN? IF 2DROP 0 EXIT THEN  2DUP FIND-FN IF 2DROP 0 EXIT THEN    \ no builtin's or function's name holds
   2DUP [CHAR] / SCAN NIP IF 2DROP -1 EXIT THEN  SH-HABIT -1 ;              \ a /: a path, a program's always (978)
 : ANDOR? ( w --- w f )   DUP S" &&" BARE= OVER S" ||" BARE= OR ;   \ && or || between commands
-: CHAIN-ANDOR ( from to --- w )   \ in if's or while's command: && and || in a condition are the condition's (914)
-  SWAP -1 >R
-  BEGIN 2DUP <> WHILE
-    DUP N+ @ N-BK = IF R> DROP 0 >R ELSE
-    DUP S" elif" BARE= IF R> DROP -1 >R ELSE
-    R@ 0= IF ANDOR? IF NIP R> DROP EXIT THEN THEN THEN THEN
-    NSKIP REPEAT DROP R> DROP ;
-: TO-ANDOR ( from to --- w )   \ the first && or || between commands - if a && b { } had been if a, then b { } (914)
-  OVER S" if" BARE= 2 PICK S" while" BARE= OR IF CHAIN-ANDOR EXIT THEN
-  SWAP BEGIN 2DUP <> WHILE ANDOR? IF NIP EXIT THEN NSKIP REPEAT DROP ;
-: TO-PIPE ( from to --- w )   SWAP BEGIN 2DUP <> WHILE DUP S" |" BARE= IF NIP EXIT THEN NSKIP REPEAT DROP ;
+: COND-CMD? ( w --- f )   \ if or while: a command with conditions in it
+  DUP BARE? 0= IF DROP 0 EXIT THEN  BARE$  DUP 2 = IF S" if" COMPARE 0= EXIT THEN  S" while" COMPARE 0= ;
+DEFER RD-WORD?' ( w --- f )   \ RD-WORD?, below
+VARIABLE CH-OP   \ what CHAIN finds: 0 && or ||, 1 |, 2 a redirection
+: CH-OP? ( w --- f )   CH-OP @ ?DUP 0= IF ANDOR? NIP EXIT THEN  1 = IF S" |" BARE= ELSE RD-WORD?' THEN ;
+: CHAIN ( from to op --- w )   \ in if's or while's command, the first op not in a condition: one there is the
+  CH-OP !  SWAP -1 >R                    \ condition's - if a && b { } had been if a, then b { } (914), and if a | b { },
+  BEGIN 2DUP <> WHILE                    \ if a 2> f { }, an error, at 981. A condition from the start, or an elif; a block
+    R@ 0= IF DUP CH-OP? IF NIP R> DROP EXIT THEN THEN                                 \ ends one
+    DUP N+ @ N-BK = IF R> DROP 0 >R ELSE DUP S" elif" BARE= IF R> DROP -1 >R THEN THEN
+  NSKIP REPEAT DROP R> DROP ;
+: TO-ANDOR ( from to --- w )   \ the first && or || between commands
+  OVER COND-CMD? IF 0 CHAIN EXIT THEN  SWAP BEGIN 2DUP <> WHILE ANDOR? IF NIP EXIT THEN NSKIP REPEAT DROP ;
+: TO-PIPE ( from to --- w )   \ the first | between stages
+  OVER COND-CMD? IF 1 CHAIN EXIT THEN  SWAP BEGIN 2DUP <> WHILE DUP S" |" BARE= IF NIP EXIT THEN NSKIP REPEAT DROP ;
 : TO-BLOCK ( from to --- w )   SWAP BEGIN 2DUP <> WHILE DUP N+ @ N-BK = IF NIP EXIT THEN NSKIP REPEAT DROP ;
 : LAST-W ( from to --- w )   >R BEGIN DUP NSKIP R@ <> WHILE NSKIP REPEAT R> DROP ;
 : LAST-STAGE ( from to --- w )   SWAP BEGIN 2DUP SWAP TO-PIPE DUP 3 PICK = IF DROP NIP EXIT THEN NIP NSKIP AGAIN ;
@@ -551,8 +555,9 @@ VARIABLE CAP-LAST   \ the last stage's first word PROGRAM-LAST? found: PROG-CAP?
 : PROG-LIST? ( cp --- f )   \ one command, && or || in it, its last pipeline ending in a program (960)
   CAP-CMD 0= IF 0 EXIT THEN  2DUP TO-ANDOR OVER = IF 2DROP 0 EXIT THEN
   BEGIN 2DUP TO-ANDOR 2DUP <> WHILE ROT DROP NSKIP SWAP REPEAT DROP  PROGRAM-LAST? ;
-: PIPE-CAP ( cp c-addr u --- c-addr2 u2 )   \ that pipeline, ended so (859, 862)
-  LN @ >R  ROT N+ DUP @A LN !  N+ DUP WORDS-END 2SWAP PIPELINE  R> LN ! ;
+: PIPE-CAP ( cp c-addr u --- c-addr2 u2 )   \ that pipeline, ended so (859, 862) - failing, untested, the script
+  LN @ >R  ROT N+ DUP @A LN !  N+ DUP WORDS-END 2SWAP PIPELINE  R> LN !   \ stops, as a statement's command does: in
+  T" ?FAILED" ++ ;                                                        \ any word, echo $(grep x f) (981: it went on)
 : CAPTURE-WORD ( cp --- c-addr u )   \ a word of its own for the capture's commands: its name
   S" C" FRESH ROT SCOPE( N+ BODY-CODE )SCOPE 2OVER 2SWAP DEF-WORD ;
 : NO-TRANSFER? ( node --- f )   \ no break, continue or return in it: a capture of it needs no CATCH (878)
@@ -794,7 +799,7 @@ VARIABLE FN-NEXT   \ the var being made has a block written as its value: a func
       ELSE S"  :del key: a list's or a map's operation" THEN GONE THEN  ELSE DROP THEN
   S| S"  is gone (976) - $l :append x, $m :del k: operations" CAT G-ERR ;
 : SET-CMD ( from to --- c-addr u )   \ set name value - its target read as $'s are (881); set name[k] v
-  BIND SWAP TARGET  DUP N+ @ IF S" set name[key]" S"  :set key value changes an element" GONE THEN   \ is $name set k v (976)
+  BIND SWAP TARGET  DUP N+ @ IF S" set name[key]" S"  :set key value changes an element" GONE THEN   \ is $name :set k v (976)
   >R VALUE-CODE R> SET-TO ;
 : READ-CMD ( from to --- c-addr u )   \ read name: a line of stdin into it - status 1 at the end (886)
   OVER NSKIP <> IF  DUP BARE? IF DUP BARE$ S" -r" COMPARE 0= IF       \ read -r line, sh's habit (971): said so
@@ -858,7 +863,7 @@ VARIABLE FN-NEXT   \ the var being made has a block written as its value: a func
   S" source" NAMED? IF S" source is for the script's top level" G-ERR THEN    \ (890)
   2DUP FIND-FN IF  2SWAP 2DUP 999999 PLAIN-ARGS0? IF  2DUP WORDS# >R STACK-CODE R> T#++  2SWAP 2DUP >R >R READ$ ++  R> R> SQ$ ++  T" CALL-NAMED-S" ++ EXIT THEN
     ARGS-CODE  2SWAP 2DUP >R >R READ$ ++  R> R> SQ$ ++  T" CALL-NAMED" ++ EXIT THEN   \ a function (929): its arguments on the stack (930)
-  S" append" NAMED? IF GONE-OP THEN  S" del" NAMED? IF GONE-OP THEN   \ (976: $l append x, $m del k)
+  S" append" NAMED? IF GONE-OP THEN  S" del" NAMED? IF GONE-OP THEN   \ (976: $l :append x, $m :del k)
   S" run" NAMED? IF S" run is gone (979) - a value first runs: $cmd words, 'echo' words" G-ERR THEN
   S" : no such command" CAT G-ERR ;
 
@@ -963,7 +968,9 @@ DEFER RD-SINGLE ( from to --- c-addr u )   \ one command, redirected or not: bel
   SWAP BEGIN DUP PROGRAM? OVER DYN? OR 0= IF 2DROP 0 EXIT THEN  2DUP SWAP TO-PIPE DUP 3 PICK = IF 2DROP DROP -1 EXIT THEN NIP NSKIP AGAIN ;
 : BG? ( from to --- from to' f )   2DUP = IF 0 EXIT THEN  2DUP LAST-W DUP S" &" BARE= IF NIP -1 ELSE DROP 0 THEN ;
 : RD-WORD? ( w --- f )   RD-OP NIP NIP 0< 0= ;
-: TO-RD ( from to --- w )   SWAP BEGIN 2DUP <> WHILE DUP RD-WORD? IF NIP EXIT THEN NSKIP REPEAT DROP ;
+: TO-RD ( from to --- w )   \ the first redirection: an if's or a while's after its blocks, its conditions' their own
+  OVER COND-CMD? IF 2 CHAIN EXIT THEN  SWAP BEGIN 2DUP <> WHILE DUP RD-WORD? IF NIP EXIT THEN NSKIP REPEAT DROP ;
+' RD-WORD? IS RD-WORD?'
 VARIABLE RDA   VARIABLE RDU                       \ the redirections' Forth being made
 : RD+ ( c-addr u --- )   RDA @ RDU @ 2SWAP ++ RDU ! RDA ! ;
 : RD-CODE ( from to --- c-addr u )   \ a builtin's or a function's redirections, after its words (875)

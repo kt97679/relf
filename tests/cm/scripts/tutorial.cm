@@ -9,6 +9,8 @@ var born [year: 1815  city: London]
 $langs :set 1 sh
 echo "$name knows $langs, born in $born[city]"
 # Ada Lovelace knows [forth sh], born in London
+echo $($args :count) arguments
+# 0 arguments
 var n 7
 echo $(( $n * 6 )) $(( $n > 5 ))
 # 42 true
@@ -33,6 +35,7 @@ var i 0
 while $(( $i < 2 )) { set i $(( $i + 1 )) }
 case report.md { *.txt *.md { echo a text file } * { echo something else } }
 if grep -q root /etc/passwd { echo there is a root }
+if echo hello | grep -q ell { echo a pipeline as a condition }
 false || echo the first failed
 var greet {|who| echo hello $who }
 greet world
@@ -46,10 +49,27 @@ var counter {|| var c 0; put { set c $(( $c + 1 )); put $c } }
 var next @(counter)
 echo $($next) $($next)
 # 1 2
+var box {|name opts|
+    var o @($opts :with [width: 1  height: 1])
+    echo "$name: $o[width] by $o[height]"
+}
+box door [height: 2]
+# door: 1 by 2
+var account {|| var total 0; put [add: {|n| set total $(( $total + $n )) }  total: { put $total }] }
+var acct @(account)
+$acct[add] 5
+$acct[add] 7
+echo $($acct[total])
+# 12
 var evens { each x { if $(( $x % 2 == 0 )) { put $x } } }
 printf '1\n2\n3\n4\n' | evens | sort -r
 # 4
 # 2
+var shout [tr a-z A-Z]
+echo quiet | $shout
+# QUIET
+sleep 0 &
+wait $job
 var today $(date +%Y)
 var lines [@(printf 'a\nb\n')]
 echo $($lines :count) lines

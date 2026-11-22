@@ -67,6 +67,18 @@ the targets that run each alone.
 9. **The fuzzers** (`tools/crashfuzz.py`, `tools/difffuzz.py`) - not in
    `make verify`: run them after changes to the parser, the expander or
    the job code (GOALS.md, "Tools for finding the next bug").
+10. **rill3, the command model** (`sh tests/cm/run`) - its own image built
+   and, in it, the runtime's Forth tests (`tests/cm/*.4`), the scripts
+   (`tests/cm/scripts/*.cm`, each with its output and status), the prompt's
+   sessions (`tests/cm/prompt/*.in`, piped), TAB completion through a pty
+   (`tools/cm-tab-check.py`), every example of docs/REFERENCE.md and
+   docs/TUTORIAL.md found in `reference.cm` and `tutorial.cm`
+   (`tools/reference-check.py`), the Forth lint and no runtime word
+   unreached (`tools/cm-reach.py`). `make verify` runs it on relf64, on
+   relfasm64 (`CM_ENGINE=./relfasm64`) and with busybox's programs in place
+   of GNU's, where busybox is; `RILL_GC_STRESS=1` collects at every safe point; `make
+   rill3-native` then `sh tests/cm/run-native` runs its loops by the one
+   native executable.
 
 `tools/coverage.py` measures layers 1-7 against every source of the shell
 image: which words never run, and why (called, reached by an execution
@@ -290,6 +302,9 @@ does it by itself.
     python3 tools/image-budget.py         # where an image's bytes go (509)
     python3 tools/dup-scan.py             # logic repeated across definitions (510)
     python3 tools/coverage.py             # which words the suites never enter
+    python3 tools/cm-bench.py             # rill3: dispatches and time of its scripts
+    python3 tools/cm-code-diff.py OLD.img # rill3: what each script compiles to,
+                                          # against another image's - unchanged?
 
 ## If you find something
 

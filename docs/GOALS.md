@@ -298,7 +298,10 @@ the account of what each gained and cost.
    marked, `$l :count`, and a value first without one is invoked as a shell's first word is - a text
    the program it names, `$EDITOR f`, a list a command line, a block called - so `run` is gone, and a
    value's stage in a pipeline is a program's or the shell's as it runs: `$y | head -1` streams; at 980
-   a map's `:with` gives a function's named options their defaults and refuses a misspelt one (A56). Recursion's depth done at 961 - the 1 MB stack, 16 times as deep - and found by it: the collector
+   a map's `:with` gives a function's named options their defaults and refuses a misspelt one (A56); at
+   981 the docs audited again, and two defects found fixed: a condition's `|` and redirections are its
+   own (`if a | b { }` had split at the `|`), and a program's capture failing untested stops the script,
+   as a function's did. Recursion's depth done at 961 - the 1 MB stack, 16 times as deep - and found by it: the collector
    recursed a call a level of a value's nesting (a list 42,000 deep left the heap half moved), `==` on
    lists faulted, and after an error in a redirected function stdout stayed the file. The front end smaller - begun at 959: cm/cmc.4 is 21,282 of the image's 79,045
    bytes, 27 %; its repeated runs merged (336 bytes, the code made of every test script the same,

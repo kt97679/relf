@@ -1,0 +1,15 @@
+# a condition's pipes and redirections are its own (981): if a | b { } had split at the |, and if a 2> f { }
+# had been an error - the if's own come after its blocks
+if echo needle | grep -q need { echo found }
+if grep root /etc/passwd > /dev/null { echo quiet grep }
+if ls /no/such 2> /dev/null { echo listed } else { echo not listed }
+var n 0
+while echo $n | grep -qv 3 { set n $(( $n + 1 )) }
+echo n $n
+if false { echo no } elif echo a | grep -q a { echo the elif pipe }
+if ! echo a | grep -q b { echo negated, the whole pipeline }
+if echo a | grep -q a && echo b | grep -q b { echo both pipes }
+if echo hi > /dev/null { echo a builtin redirected in it }
+if true { echo the if piped } | tr a-z A-Z
+if true { echo the if redirected } > /dev/null
+echo end

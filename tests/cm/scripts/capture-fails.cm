@@ -1,0 +1,8 @@
+# a program's capture failing, its status untested, stops the script - as a function's does, as the program
+# would as a command (981: in another command's words it had gone on, its status lost)
+echo "[$(grep x /no/such 2> /dev/null)]" || echo not taken: echo itself succeeds
+var n $(grep -c zzz /etc/hostname || true)
+echo count $n
+echo @(ls /no/such 2> /dev/null) || true
+echo $(grep x /no/such 2> /dev/null)
+echo not reached

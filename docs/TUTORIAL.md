@@ -36,7 +36,11 @@ value's own operation, `$langs :set 1 sh`. A value is never split or globbed: on
     echo "$name knows $langs, born in $born[city]"
     # Ada Lovelace knows [forth sh], born in London
 
-`$env` is the environment, a map: `$env[HOME]`, and `$env :get EDITOR vi` for a default.
+`$env` is the environment, a map: `$env[HOME]`, and `$env :get EDITOR vi` for a default. `$args` is the
+script's arguments, a list - `$args[0]` the first, `@args` all of them, one word each.
+
+    echo $($args :count) arguments
+    # 0 arguments
 
 Numbers are whole; arithmetic and comparison live in `$(( ))`.
 
@@ -86,9 +90,11 @@ list is a command line, a block is called.
     while $(( $i < 2 )) { set i $(( $i + 1 )) }
     case report.md { *.txt *.md { echo a text file } * { echo something else } }
 
-A condition is a command; its status decides. `&&`, `||` and `!` join commands by status, as sh's do.
+A condition is a command - a pipeline too, its redirections its own; its status decides. `&&`, `||` and
+`!` join commands by status, as sh's do.
 
     if grep -q root /etc/passwd { echo there is a root }
+    if echo hello | grep -q ell { echo a pipeline as a condition }
     false || echo the first failed
 
 ## 5. Functions
@@ -112,6 +118,26 @@ A function is a value: `$sq` is the block itself, to pass on. Blocks keep the va
     echo $($next) $($next)
     # 1 2
 
+A function's required words are its parameters, their number checked; optional ones go in a map, named
+at the call. `:with` gives the map its defaults and refuses a key they do not have, so a misspelt option
+is an error, not quietly lost.
+
+    var box {|name opts|
+        var o @($opts :with [width: 1  height: 1])
+        echo "$name: $o[width] by $o[height]"
+    }
+    box door [height: 2]
+    # door: 1 by 2
+
+An object is a map of blocks sharing the variables they close over; `$obj[name] words` calls one.
+
+    var account {|| var total 0; put [add: {|n| set total $(( $total + $n )) }  total: { put $total }] }
+    var acct @(account)
+    $acct[add] 5
+    $acct[add] 7
+    echo $($acct[total])
+    # 12
+
 ## 6. Programs, pipes and captures
 
 Programs and functions mix in one pipeline: between programs flow bytes, between functions values.
@@ -126,7 +152,14 @@ with nothing before it, stdin's lines - `each line { echo $line } < notes.txt` r
 
 `$(cmd)` is the text a command printed; `@(cmd)` its values, one by one. A program whose name a value
 holds runs by the value: `$EDITOR notes.txt`, and `var cc [cc -O2]`, then `$cc main.c` - in a pipeline
-too, streaming as any program's stage does.
+too, streaming as any program's stage does. `&` starts a command without waiting; `$job` is the last one
+started, and `wait $job` waits for it.
+
+    var shout [tr a-z A-Z]
+    echo quiet | $shout
+    # QUIET
+    sleep 0 &
+    wait $job
 
     var today $(date +%Y)
     var lines [@(printf 'a\nb\n')]

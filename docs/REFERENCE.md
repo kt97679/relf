@@ -12,6 +12,10 @@ operations - `$l :co` TAB, `$l :count` - those of the kind the variable holds.
     bin/cm script.cm [args...]      run a script; $args holds the arguments
     bin/cm                          the prompt: a line at a time, variables and functions kept
     #!/usr/bin/env cm               a script that starts so runs as itself, bin/ on PATH
+    bin/cm file.4                   a file not ending .cm, nor starting #!: Forth, in rill3's own image
+
+`make rill3-native` builds the same as one native x86-64 file, `./rill3-native script.cm` - its scripts
+compiled to native code too; lib/ is on `$env[RILL3_PATH]` only by bin/cm.
 
 ## How a command runs
 
@@ -87,7 +91,7 @@ word's first character says what it is - as Forth reads its input:
 | `'` | a text, exactly as written | the next `'` |
 | `"` | a text with `$` values in it, and the escapes `\n` `\t` `\r` `\\` `\"` `\$` `\@` `\[` - any other `\` an error | the next `"` |
 | `$` | a value: `$x`, `$l[0]`, `$m[k][j]`; `$(cmd)` a capture; `$(( ))` arithmetic | the name and its `[...]`, or the `)` |
-| `@` | a spread: `@l`, `@(cmd)`, `@[a b c]` - several words; inside `"..."` an error (`\@` the character) | likewise |
+| `@` | a spread: `@l`, `@(cmd)`, `@[a b c]` - several words; inside `"..."` an `@(` is an error (`\@(` the characters), any other `@` itself | likewise |
 | `[` | a list `[a b c]`, or a map `[k: v  j: w]`, `["a b": v]`, `[:]` empty | the matching `]` |
 | `{` | a block `{ cmds }`, `{|a b| cmds }` | the matching `}` |
 | `#` | a comment | the line's end |
@@ -118,7 +122,7 @@ after a `\` that is a word of its own at a line's end:
     # text number text bool list map block
 
 Numbers are whole, 64-bit - -9223372036854775808 to 9223372036854775807, past which arithmetic is an
-error; wherever one is wanted - `$(( ))`, an index, `range`, `slice`, `exit` - a
+error; wherever one is wanted - `$(( ))`, an index, `range`, `:slice`, `exit` - a
 text that reads as one does, as `$(f)` gives a function's number back. Lists and maps are held by reference: two variables can hold one list.
 `$l[-1]` is a list's last item, `$t[-1]` a text's last character; past either end an index is an error,
 where a slice stops at the ends. An index may follow any value written in one word - a list or map, a
@@ -126,7 +130,7 @@ text, a capture - as it follows a variable; `@(cmd)[k]` is the k-th of cmd's val
 
     echo [a b c][-1] [k: v  j: w][j] $(printf hello)[0] @('a,b,c' :split ,)[2]
 
-`echo`, a value nobody takes, and a value inside `"..."` or joined by `join` all
+`echo`, a value nobody takes, and a value inside `"..."` or joined by `:join` all
 use one printed form - a list as `[a b]`, a map as `[k: v]`, a block as `<block>` - and a list's or a
 map's reads back: pasted into a script, it is an equal value. Inside a list or a map a text is written
 as a script would write it - plain when that reads back as the text, quoted when it is empty, `true` or
@@ -181,7 +185,9 @@ error, `$(( $n == 0 ))` the test. It gives a number or a boolean: one value alon
 operators read theirs - `$(( "7" ))` is the number 7 - a boolean is itself. `-` before a value negates
 it; `/` and `%` round down, as Python's - `$(( -7 / 2 ))` is -4 and `$(( -7 % 2 ))` 1, where sh's
 truncate; a division by zero is an error. Inside it a text is quoted, a variable has its `$`, and a list
-or a map is a variable's - `$l`, not `[a b]`.
+or a map is a variable's - `$l`, not `[a b]`; `true` and `false` are no words there - a boolean comes in
+a `$var` or a comparison. Precedence is C's: `!` and `-` first, then `* / %`, `+ -`, a comparison - one,
+not chained, `1 < 2 == 2 < 3` an error - `&&`, then `||`; the operators of one level go left to right.
 
     echo $(( 7 / 2 )) $(( -7 % 2 )) $(( 2 * (3 + 4) )) $(( 3 > 2 )) $(( "abc" == "abc" && !(1 > 2) ))
     # 3 1 14 true true
@@ -196,12 +202,17 @@ saying - by rule 4 a value is one too: a boolean, as `$(( ))` gives, is its stat
     # i 2
     var n 0
     while $(( $n < 3 )) { set n $(( $n + 1 )) }
+    if echo needle | grep -q need { echo found }    # a pipeline, a condition
 
 `else` and `elif` follow the `}` before them, on its line or starting the next - a newline ends a
 command, but not before them, as a line ending in `|`, `&&` or `||` goes on - and see the
 condition's status in `$status`. A condition that tests `$status` replaces it, as in sh: keep it first,
 `var s $status`, to use it in the branch.
 `&&`, `||` and `!` join commands by their status, as in sh - in a condition too: `if a && ! b { }`.
+A condition's pipes and redirections are its own, as its `&&` and `||` are: `if ls | grep -q x { }`,
+`if cmd 2> /dev/null { }`, `while echo $n | grep -qv 3 { }` - `!` before a pipeline turns the whole of
+it; the `if`'s own come after its blocks, `if c { } > f`, `if c { } | cat` (981: the `|` had split the
+`if` there, and a redirection in a condition been an error).
 
 `case` tests a value's text against patterns - `*`, `?`, `[...]`, as a text's `:match` does - an arm a line, or
 several on one; the first arm one of whose patterns matches runs; none, status 0. A plain word is the
@@ -323,7 +334,9 @@ went: `cm: del is gone (976) - $x :del key: a list's or a map's operation`, `cm:
   as `var x a b` is.
 - `var` and `set` give the status of the last capture in their value, as sh's `x=$(cmd)`; 0 with none.
 - A capture whose command fails, its status untested, stops the script as the command would - in any
-  command's words: `echo $(false)` stops; `var x $(cmd) || echo failed` tests it.
+  command's words, a program's as a function's: `echo $(false)` and `echo $(grep x f)`, grep finding
+  none, stop; `var x $(cmd) || echo failed` tests it (981: a program's capture had gone on, its status
+  lost).
 
         var both [@(pair)]                  # [a b]
         var one @(sq 3)                     # the number 9
@@ -345,7 +358,8 @@ forms, a line each. Programs side by side run together, as sh's; a function's st
 process, to its end, before the stage after it starts - so `yes | f` never ends.
 
 A value's stage - `$cmd | tr a-z A-Z`, `echo x | $up` - is a program's or a function's as its value is when
-the pipeline starts: a text's or a list's runs with the programs beside it, a block's in the shell (979:
+the pipeline starts: a text's or a list's runs with the programs beside it, a block's in the shell - a
+first word with a `$( )` in it as a function's, run to its end first, its capture run once (979:
 before, every value's stage ran to its end first, as a function's, and `&` refused it - `run $cmd` was the
 program's). `$($cmd)` is what it prints and `@($cmd)` its lines, as a program's.
 
@@ -400,24 +414,26 @@ cat` fails, and `f | cat || echo failed` sees f fail. `&` starts a pipeline of p
 | `each name {..}` | a loop over the input: a stage's values, or stdin's lines - `each line { .. } < file` |
 | `kind v` | text, number, bool, list, map or block |
 | `glob patterns...` | each pattern's paths, sorted, put, the patterns in their order - none, none put |
-| `read name` | a line of stdin into name, as it is - its blanks kept, nothing split; status 1 at the end - `each line {..}` for every line |
+| `read name` | a line of stdin into the variable name, made by `var` first - as it is, its blanks kept, nothing split; status 1 at the end - `each line {..}` for every line |
 | `source file` | another script read in where the line stands, once - a second source of it does nothing; its path from this file's directory; a name with no `/` not there, from the directories of `$env[RILL3_PATH]`; at the prompt, a later line's source reloads |
-| `forth words values...` | Forth run in rill3's own image: the values onto its stack (a number a cell, `true` and `false` -1 and 0, a text its address and length), the words run, what they leave put as numbers |
+| `forth 'words' values...` | Forth run in rill3's own image: the values onto its stack (a number a cell, `true` and `false` -1 and 0, a text its address and length), then the first word's text run as Forth - quoted when it has blanks, `forth 'DUP *' 7` puts 49 - what it leaves put as numbers; inside `$( )` what it types is the text |
 | `source json.cm`, `source args.cm` | rill3's own library, written in rill3, in `lib/` - `bin/cm` puts it last on `$env[RILL3_PATH]`: `to-json value`, `from-json text`; `parse-args spec argv` (a map of option defaults: a boolean a flag, else a value; `--help` lists them), `usage spec` |
 | `wait`, `wait $job` | wait for every job `&` started, the status the last ended with - or for that one job, its status; with none, 0 |
 | `cd [dir]`, `exit [n]` | as sh's: `cd` with none to `$env[HOME]`; `exit` with none the last status, n taken modulo 256 |
+| `append`, `del`, `run` | gone (976, 979), their names kept: first in a command each says where it went - `$l :append x`, `$m :del k`, a value first - and no function takes one |
 | `trap { block } [EXIT INT TERM HUP]` | the block run when the script ends - at its end, by `exit`, by an error, or by a signal named, which then ends it with status 128 + the signal; `$status` in it the status the script ends with; a later trap replaces it |
 
 ## The prompt
 
-`bin/cm` with no script is the prompt, `cm> `. A line is read - more lines while a bracket or a quote is
-open, a here-document's lines are still to come, or the line ends in `|`, `&&` or `||` - and run in one
-session: the variables and functions a line makes, the next sees. A value nobody takes is printed, as in
-a script. An error is said and the prompt comes back - a failing command does not end it; `^C` ends what
-runs; the input's end, `^D` on an empty line, ends the prompt with the last status, as `exit` does. A
-`source` there reads the file again each time. At a terminal the line editor is relfsh's
-(docs/INTERACTIVE.md): the arrows, `^A` `^E` `^K` `^U` `^T` edit, up and down walk the session's
-history, `^R` searches it; TAB completes, as the top of this page says.
+`bin/cm` with no script is the prompt, `cm> `. A line is read - more lines, each after `...> `, while a
+bracket or a quote is open, a here-document's lines are still to come, or the line ends in `|`, `&&` or
+`||` - and run in one session: the variables and functions a line makes, the next sees. A value nobody
+takes is printed, as in a script. An error is said and the prompt comes back - a failing command does
+not end it; `^C` ends what runs; the input's end, `^D` on an empty line, ends the prompt with the last
+status, as `exit` does. A `source` there reads the file again each time. At a terminal the line editor
+is relfsh's (docs/INTERACTIVE.md): the arrows, `^A` `^E` `^K` `^U` `^T` edit, up and down walk the
+session's history - kept for the session only, in no file - `^R` searches it; TAB completes, as the top
+of this page says.
 
 ## Errors
 
@@ -425,7 +441,8 @@ An error found when the script is read stops it before anything runs; one found 
 there. Both say the message, then where: `cm: index 2 past a list of 2 (line 4)` - in a sourced file,
 that file's name and line. Either ends the script with status 2. A command that fails untested ends it
 with that command's status, saying so: `cm: status 1 - the script stops (line 3)`. A program not found
-is status 127, as sh's; a signal a trap names, 128 + the signal.
+is status 127, as sh's, and one that cannot run - not executable - 126; a signal a trap names, 128 + the
+signal.
 Recursion is bounded by the engine's return stack, 1 MB: about 40,000 calls deep, 15,000 through `$( )`, 5,000
 to 12,000 in a function that uses `return` - past it, `recursion too deep for the stacks`. A value may nest
 as deep as memory allows, though printing or comparing one nested past about 20,000 levels says the same.
@@ -433,6 +450,7 @@ as deep as memory allows, though printing or comparing one nested past about 20,
 ## For sh users
 
 - Values are never split or globbed: `"$x"` and `$x` are the same word. Quote to join: `"$dir/file"`.
+- `~` is no home directory, a text as any: `$env[HOME]`, `"$env[HOME]/notes"`; `cd` alone goes there.
 - A command that fails stops the script, as `set -e` would - tested ones aside (`if`, `while`, `&&`, `||`,
   `!`). `cmd || true` lets one fail: `var n $(grep -c x f || true)`.
 - sh's forms are errors that name this language's way, when the script is read: `x=5`; `$1`, `$?`,
@@ -441,7 +459,8 @@ as deep as memory allows, though printing or comparing one nested past about 20,
   backticks; `echo -n`; `read -r`; `<<END`, `<<-` and `<<<`. A program not found says `cm: name: no
   such program`.
 - `/` and `%` round down: `$(( -7 / 2 ))` is -4, where sh's is -3.
-- Redirections are `>` `>>` `<` `2>` `2>>` `&>` `2>&1` `>&2`: no `1>` (it is `>`), no `&>>` (`>> f 2>&1`).
+- Redirections are `>` `>>` `<` `2>` `2>>` `&>` `2>&1` `>&2` (or `1>&2`): no `1>` (it is `>`), no `&>>`
+  (`>> f 2>&1`).
 - `${x}` only inside `"..."`; `$x` everywhere else. No `$1`: `$args[0]`.
 - In `"..."`, a `\` before a character that is no escape is an error, where sh keeps the `\`: a regex
   goes in `'...'` - `grep '\d+'`, `sed 's/\./,/'` - or doubles it, `"\\d+"`.

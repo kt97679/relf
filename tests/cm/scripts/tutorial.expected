@@ -1,6 +1,7 @@
 hello world
 single: $x stays double: 5
 Ada Lovelace knows [forth sh], born in London
+0 arguments
 42 true
 4 3 5 [1 2]
 a is 1
@@ -12,13 +13,17 @@ x 1
 x 3
 a text file
 there is a root
+a pipeline as a condition
 the first failed
 hello world
 81
 81
 1 2
+door: 1 by 2
+12
 4
 2
+QUIET
 2 lines
 Dear Ada Lovelace,
 you know 2 languages.

@@ -150,7 +150,7 @@ this README are in `docs/`.
 | `GOALS.md` | the direction: what is open, what was decided and why, what was tried and rejected, the conventions |
 | `PROGRESS.md` | the log's entry point: how it is kept, its Index, and its volumes - `docs/progress/`, a hundred iterations each, oldest first; read an entry through the Index |
 | `asks/` | prompts for other models, one per question (prompts/28), and what came back, checked |
-| `REFERENCE.md` | the command model's language, for writing scripts: words, values, control, captures, pipes, every builtin - each example run by its suite |
+| `REFERENCE.md` | rill3, the command model's language, for writing scripts: how a command runs, words, values, operations, control, functions and objects, captures, pipes, every builtin, the prompt, errors, sh users' notes - each example run by its suite |
 | `COMMAND-MODEL.md` | how that language came to be (850-): the idea, its rules, what each iteration changed and why |
 | `QUESTIONS.md` | every question waiting on the user, with options and a recommendation; answered ones kept |
 | `CHECKING.md` | what to run after pulling, what each suite is for, and what its failures mean |

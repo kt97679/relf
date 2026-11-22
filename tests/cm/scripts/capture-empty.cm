@@ -4,5 +4,5 @@ var y $(printf "\n\n")
 echo "<$x><$y>" $($x :count) $($y :count)
 var l [@(printf "")]
 echo $($l :count)
-for w @(cat < /no/such/file) { echo never }
+for w @(cat < /no/such/file || true) { echo never }   # failing untested, it would stop the script (981)
 echo after

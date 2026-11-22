@@ -33,7 +33,7 @@ VARIABLE TB  VARIABLE TB#  VARIABLE TB-CAP
   K-TEXT = IF CELL+ @ R-T@ U-COUNT ELSE S" cm: count takes a list, a map or a text - count of a number's digits is count of its text" R-FAIL THEN THEN THEN  D-NUM PUT ;
 : RANGE-OF ( args --- )   DUP #ARGS 1 <> IF S" cm: range takes one number" R-FAIL THEN
   0 ARGN D>N 0 MAX 0 ?DO I D-NUM PUT LOOP ;   \ none for a negative, as for 0 (966: ?DO ran -1 times round, for ever)
-: MERGE-OF ( args --- )   \ $a merge $b: a new map, a's entries, b's over them - the top level copied
+: MERGE-OF ( args --- )   \ $a :merge $b: a new map, a's entries, b's over them - the top level copied
   DUP #ARGS 2 <> IF S" cm: merge takes one map - $m :merge $m2" R-FAIL THEN
   R-NEW-RECORD K-REC R-BOX  SWAP
   2 0 DO  DUP I ARGN  DUP ENV-BOX = IF DROP ENV>MAP THEN  DUP D-KIND K-REC <> IF S" cm: merge takes a map - $m :merge $m2" R-FAIL THEN
@@ -63,14 +63,14 @@ VARIABLE TB  VARIABLE TB#  VARIABLE TB-CAP
 \ merge, each above; most a value's operations since 967. Texts' other work - trimming, replacing - is sed's, cut's.
 VARIABLE SPL-A  VARIABLE SPL-U  VARIABLE SPL-S  VARIABLE SPL-N
 : SPL-AT ( i --- f )   SPL-A @ + SPL-N @ SPL-S @ SPL-N @ COMPARE 0= ;
-: SPLIT-OF ( args --- )   \ $text split sep: each part put
+: SPLIT-OF ( args --- )   \ $text :split sep: each part put
   DUP #ARGS 2 <> IF S" cm: split takes one separator - $t :split ','" R-FAIL THEN
   DUP 1 ARGN D-TEXT R-T@ SPL-N ! SPL-S !  0 ARGN D-TEXT R-T@ SPL-U ! SPL-A !
   SPL-N @ 0= IF S" cm: split's separator is empty" R-FAIL THEN
   0 0 BEGIN DUP SPL-N @ + SPL-U @ > 0= WHILE
     DUP SPL-AT IF  2DUP SWAP - >R OVER SPL-A @ + R> TXT PUT  SPL-N @ + NIP DUP  ELSE 1+ THEN
   REPEAT DROP  SPL-A @ OVER + SPL-U @ ROT - TXT PUT ;
-: KEYS-OF ( args --- )   \ $map keys: each key put
+: KEYS-OF ( args --- )   \ $map :keys: each key put
   DUP #ARGS 1 <> IF S" cm: keys takes no words after it - $m :keys" R-FAIL THEN  0 ARGN D-REC R-KEYS  DUP R-LEN 0 ?DO DUP I R-AT PUT LOOP DROP ;
 4096 BUFFER: GE-BUF
 : GLOB-ESC ( item --- text )   \ a value in a glob's pattern: its * ? [ and \ escaped, matched as they are (881)
@@ -107,7 +107,7 @@ VARIABLE RDK-CAP  RDK-MAX RDK-CAP !   ' RDK >BODY START @ - CONSTANT RDK'   \ gr
   D-KIND K-LIST = IF S" cm: a list is no condition - [ ] makes a list here; test -f x tests a file" R-FAIL THEN
   S" cm: a condition is a command, true or false - $(( $n != 0 )) makes one of a number" R-FAIL ;   \ (965: it had pointed
   \ at if $(( $n )), a number too)
-: MATCH-OF ( args --- )   \ $text match pattern: status 0 if the whole text matches - * ? [...], as a glob's (877)
+: MATCH-OF ( args --- )   \ $text :match pattern: status 0 if the whole text matches - * ? [...], as a glob's (877)
   DUP #ARGS 2 <> IF S" cm: match takes one pattern - quote it, or it is globbed" R-FAIL THEN
   DUP 0 ARGN D-TEXT SWAP 1 ARGN D-TEXT R-GLOB? 0= 1 AND STATUS ! ;
 : STDIN-LINE ( --- item )   \ read name: a line of stdin, a byte at a time, so what comes after it is left for the
@@ -122,7 +122,7 @@ VARIABLE RDK-CAP  RDK-MAX RDK-CAP !   ' RDK >BODY START @ - CONSTANT RDK'   \ gr
 : SLICE-AB ( args n --- a b )   \ slice's start and end, held to 0..n and the end not before the start
   OVER 1 ARGN D-NUMERIC D>N OVER SLICE-IDX >R  OVER #ARGS 3 = IF SWAP 2 ARGN D-NUMERIC D>N SWAP SLICE-IDX ELSE NIP THEN
   R> SWAP 2DUP > IF DROP DUP THEN ;
-: SLICE-OF ( args --- )   \ $v slice start [end]: a list's items from start up to end, not it, put one by one - [@($l slice ..)]
+: SLICE-OF ( args --- )   \ $v :slice start [end]: a list's items from start up to end, not it, put one by one - [@($l :slice ..)]
   \ a new list - or a text's characters, one text; negative from the end, held to the length; no end, to the end (909)
   DUP #ARGS DUP 2 < SWAP 3 > OR IF DROP S" cm: slice takes a start, and an end or none - $v :slice 1 3" R-FAIL THEN
   DUP 0 ARGN  DUP D-KIND K-TEXT = IF
@@ -163,8 +163,8 @@ VARIABLE DONE  VARIABLE DONE#  VARIABLE DONE-CAP   \ jobs a plain wait reaped: [
 : EXIT-OF ( args --- )   \ exit [n]: the script ends - or the prompt - with n, else the last status (873)
   DUP #ARGS DUP 1 > IF S" cm: exit takes one status" R-FAIL THEN
   IF 0 ARGN D-NUMERIC D>N ELSE DROP STATUS @ THEN  R-EXIT ;
-: HAS-OF ( args --- )   \ $m has key, $l has value: status 0 if the map has the key, the list the value (865) - a
-  \ status, as match's, since $( ) is text (896): `if $m has $k { }`, not `if $($m has $k) { }`
+: HAS-OF ( args --- )   \ $m :has key, $l :has value: status 0 if the map has the key, the list the value (865) - a
+  \ status, as match's, since $( ) is text (896): `if $m :has $k { }`, not `if $($m :has $k) { }`
   DUP #ARGS 2 <> IF S" cm: has takes one value - $m :has key, $l :has v" R-FAIL THEN  DUP 1 ARGN SWAP 0 ARGN D-IN D-TRUE? 0= 1 AND STATUS ! ;
 : FOR-ONE ( args --- args )   \ for x $l: one value, a list - @ spreads it
   DUP #ARGS 1 = IF DUP 0 ARGN D-KIND K-LIST = IF S" cm: for over one list - @ spreads it" R-FAIL THEN THEN ;
@@ -184,8 +184,10 @@ CREATE CALLING 2 CELLS ALLOT                      \ the def a call with @ binds,
 : ?FAIL ( --- )   \ a statement's command failed, its status untested: the script ends there, with it (927)
   FAIL-ON @ 0= TESTING @ OR IF EXIT THEN
   STATUS @ R-STATUS !  R-ERR> ." cm: status " STATUS @ . ." - the script stops" R-ERR-NL  -4000 THROW ;
-\ ---- a value's operations (967): $v op words - the value the command, the operation its subcommand, as a
-\ program's: git commit. A list's, a map's, a text's; a block runs, a bool is its status, a number has none
+: ?FAILED ( --- )   STATUS @ IF ?FAIL THEN ;   \ a program's capture's (981): one token - the five written out had
+                                              \ cost echo $(printf a) 1,653 dispatches, this 520
+\ ---- a value's operations (967; :name since 979): $v :op words - the value first, the operation marked, its words
+\ after. A list's, a map's, a text's; a value first without one is invoked - a block, a text, a list - a number none
 : OP-NAMES ( --- c-addr u )   S" count has slice join keys merge split upper lower match get set append del with" ;
 15 CONSTANT OPS#   \ set append del (976): an element changed in place - set name[k] v, append name, del name[k] had been
 1 K-TEXT LSHIFT CONSTANT B-T   1 K-LIST LSHIFT CONSTANT B-L   1 K-REC LSHIFT CONSTANT B-M
@@ -211,8 +213,8 @@ CREATE OP-MASKS   \ the kinds each is for, a bit each
 : ARG0! ( item args --- )   CELL+ @ R-ITEMS ! ;
 DEFER OP-RUN ( args i --- )   \ the operation's word: below, once they all are
 : OP-DO ( args i --- )   \ the operation, args[0] its value - of a kind it is for; the status 0, has's and match's theirs
-  OVER 0 ARGN ENV-BOX = IF  DUP 11 = OVER 13 = OR IF 0 STATUS ! OP-RUN EXIT THEN   \ $env set NAME v, $env del NAME:
-    ENV>MAP 2 PICK ARG0!  THEN                       \ the environment itself (976); $env count: a map's (969)
+  OVER 0 ARGN ENV-BOX = IF  DUP 11 = OVER 13 = OR IF 0 STATUS ! OP-RUN EXIT THEN   \ $env :set NAME v, $env :del NAME:
+    ENV>MAP 2 PICK ARG0!  THEN                       \ the environment itself (976); $env :count: a map's (969)
   OVER 0 ARGN D-KIND  1 OVER LSHIFT  2 PICK OP-MASK AND 0= IF  SWAP OP-NAME NO-OP  THEN DROP
   0 STATUS !  OP-RUN ;
 : OP-HINT ( c-addr u --- )   \ count, has... as a program: a value's operations - said so (967)
@@ -325,19 +327,19 @@ VARIABLE CASE-T
 : CASE-ARG ( args --- c-addr u )   DUP #ARGS 1 <> IF DROP S" cm: upper and lower take no words after them - $t :upper" R-FAIL THEN  0 ARGN D-TEXT R-T@ ;
 : UPPER-OF ( args --- )   CASE-ARG CASE-UP CASE-MAP PUT ;
 : LOWER-OF ( args --- )   CASE-ARG CASE-LO CASE-MAP PUT ;
-: JOIN-M ( args --- )   \ $l join sep: one text, sep between the list's items' texts - in one buffer (917)
+: JOIN-M ( args --- )   \ $l :join sep: one text, sep between the list's items' texts - in one buffer (917)
   DUP #ARGS 2 <> IF S" cm: join takes one separator - $l :join ', '" R-FAIL THEN
   DUP 0 ARGN D-LIST  TXT(
   DUP R-LEN 0 ?DO  I IF OVER 1 ARGN D-TEXT R-T@ TXT+ THEN  DUP I R-AT D-TEXT R-T@ TXT+  LOOP  2DROP  )TXT PUT ;
-: SET-OF ( args --- )   \ $l set i x, $m set k x (976): the item, the key's value, x - in place
+: SET-OF ( args --- )   \ $l :set i x, $m :set k x (976): the item, the key's value, x - in place
   DUP #ARGS 3 <> IF S" cm: set takes a key and a value - $l :set 0 x, $m :set k x" R-FAIL THEN
   DUP 0 ARGN OVER 1 ARGN ROT 2 ARGN CM-SET ;
-: APPEND-OF ( args --- )   \ $l append values (976): onto its end, in place
+: APPEND-OF ( args --- )   \ $l :append values (976): onto its end, in place
   DUP 0 ARGN D-LIST SWAP  DUP #ARGS 1 ?DO  DUP I ARGN  2 PICK R-PUSH  LOOP 2DROP ;
-: DEL-OF ( args --- )   \ $l del i, $m del k (976): the item, the key, taken out - in place; $env del NAME unsets
+: DEL-OF ( args --- )   \ $l :del i, $m :del k (976): the item, the key, taken out - in place; $env :del NAME unsets
   DUP #ARGS 2 <> IF S" cm: del takes a key - $l :del 0, $m :del k" R-FAIL THEN
   DUP 0 ARGN SWAP 1 ARGN CM-DEL ;
-: GET-OF ( args --- )   \ $m get key default (969): the key's value, or the default when the map has no such key
+: GET-OF ( args --- )   \ $m :get key default (969): the key's value, or the default when the map has no such key
   DUP #ARGS 3 <> IF S" cm: get takes a key and a default - $m :get k 0" R-FAIL THEN
   DUP 1 ARGN OVER 0 ARGN D-IN D-TRUE? IF DUP 0 ARGN SWAP 1 ARGN CM-AT ELSE 2 ARGN THEN PUT ;
 CREATE OP-XTS  OPS# CELLS ALLOT   \ each operation's word, in OP-NAMES' order - as offsets (!XT): the image is reloaded
@@ -347,11 +349,11 @@ CREATE OP-XTS  OPS# CELLS ALLOT   \ each operation's word, in OP-NAMES' order - 
 ' SET-OF 11 OP-XT!  ' APPEND-OF 12 OP-XT!  ' DEL-OF 13 OP-XT!  ' WITH-OF 14 OP-XT!
 : OP-RUN' ( args i --- )   CELLS OP-XTS + @XT EXECUTE ;   ' OP-RUN' IS OP-RUN
 : NO-PROG ( c-addr u --- )   2DUP R-NO-PROG' OP-HINT ;   ' NO-PROG IS R-NO-PROG
-: CALL-METHOD ( args i --- )   \ $v op words, op a bare word naming an operation: args[0] the value, then the words -
+: CALL-METHOD ( args i --- )   \ $v :op words, :op naming an operation: args[0] the value, then the words -
   OVER CELL+ @ R-ITEMS @ D-KIND  1 OVER LSHIFT  2 PICK OP-MASK AND IF  DROP 0 STATUS ! OP-RUN' EXIT THEN   \ its kind's, run
   DROP OP-DO ;   \ else the error - a block's too: it has none (979: given the operation's name, called with it)
 \ set, append, del with their words known when the script is read, none a spread (976): the value and the words
-\ on the stack, no args list made - as set m[k] v had been; another kind's value goes the way $v op words goes
+\ on the stack, no args list made - as set m[k] v had been; another kind's value goes the way $v :op words goes
 : LM? ( item --- f )   DUP ENV-BOX = SWAP D-KIND DUP K-LIST = SWAP K-REC = OR OR ;
 : SET-ITEM ( c k v --- )   2 PICK LM? IF CM-SET 0 STATUS ! EXIT THEN  >R >R ARGL SWAP ARG R> ARG R> ARG 11 CALL-METHOD ;
 : DEL-ITEM ( c k --- )   OVER LM? IF CM-DEL 0 STATUS ! EXIT THEN  >R ARGL SWAP ARG R> ARG 13 CALL-METHOD ;
