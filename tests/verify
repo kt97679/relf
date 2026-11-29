@@ -326,7 +326,7 @@ echo "== the assembly engine =="
 # Every row this section emits on x86-64, emitted as skipped elsewhere. A
 # row missing here is MISSING on any other machine: asm:forthfuzz (597),
 # then native:str, native:fold and native:inline (644-646, found at 655).
-# The second time is a check (prompts/15): verify:skip-rows below names
+# The second time is a check (prompts/24): verify:skip-rows below names
 # any row the section emitted that this list lacks.
 SKIP_ROWS="asm:kernels asm:shell-image asm:core asm:diff:failed asm:shell
 asm:interactive:failed asm:fixpoint asm:fuzz-mismatches
@@ -341,7 +341,7 @@ size:asm-shell native:str native:locals native:cmpbr native:memop native:slit na
 native:rill3 native:rill3-bytes selfhost:sh selfhost:relfsh
 verify:skip-rows"
 SKIP_FROM=$(wc -l < "$OUT")
-# The native kernel's comparison rows (Iteration 656, prompts/15): a
+# The native kernel's comparison rows (Iteration 656, prompts/24): a
 # test's own code failing - a word the bare kernel lacks (647: NIP; 651:
 # 0>), a print word mistyped (654), a line longer than the 256 bytes the
 # kernel reads (655) - fails alike on every engine, and a comparison of
@@ -676,7 +676,7 @@ emit size:image-rill3        "$([ -f kernel64-cm.img ] && wc -c < kernel64-cm.im
 # reports from a real checkout found faults here that no suite watched.
 # The native sources' lint (Iteration 632): words defined inside a word
 # list section and named in source, and words used above their
-# definition - each slip made more than once (prompts/15-repeat-slip) -
+# definition - each slip made more than once (prompts/24-repeat-slip) -
 # and its negative controls, the four slips rebuilt, each to be caught.
 emit native:lint "$(python3 tools/native-lint.py 2>/dev/null | tail -1 | awk '{print $2}')"
 emit native:lint-self-test "$(python3 tools/native-lint.py --self-test 2>/dev/null | tail -1 | awk '{print $3"/"$5}')"

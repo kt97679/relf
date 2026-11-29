@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tools/rill-forth-lint.py [FILE.4 ...] - Rill's Forth sources, for the slips that came back (Iteration 742).
 
-prompts/15-repeat-slip: a slip fixed by care three times gets a
+prompts/24-repeat-slip: a slip fixed by care three times gets a
 mechanical guard. Checked in every colon definition of rill/*.4:
 
 - R@ (or R>) inside a DO loop, reading what was put on the return stack

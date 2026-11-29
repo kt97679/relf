@@ -196,12 +196,12 @@ structural gene moves a few hundred bytes to about 1.5 KB; the whole syntax-depe
    L1); and compile time in dispatches. Run time is not an objective: the gate makes it the same.
 6. **The search.** IBEA rather than NSGA-II for four or more objectives (Sayyad and others);
    exhaustive over any subspace small enough; held-out scripts - the six tasks of 851, the repo's
-   own shell scripts rewritten - never selected on (prompts/26).
+   own shell scripts rewritten - never selected on (prompts/18).
 7. **What it hands the owner:** a front - for each size, the shortest and least hazardous syntaxes
    that reach it - and the owner reads the candidates. Readability is not in the fitness; a placebo
    (Randomo's idea: random spellings for the lexical genes) belongs in any trial with readers.
 
-## Premortem (prompts/24)
+## Premortem (prompts/16)
 
 Suppose it was built and failed. Most likely, in order:
 

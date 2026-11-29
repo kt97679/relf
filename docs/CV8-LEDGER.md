@@ -16,7 +16,7 @@ ratio under 1 is faster), each engine on bench/langs/bench.4's seven
 kernels (best of 3 a round, alternated; their geometric mean), the
 engines', shells' and images' bytes, and the asm engine's shell as times
 the native shell. A fury pack confirms a batch, as for the native back
-end (prompts/19): VM ratios choose, fury's report claims.
+end (prompts/28): VM ratios choose, fury's report claims.
 
 **The noise floor (679):** the unchanged tree against itself, 5 rounds -
 the asm shell 0.997-1.046, the C shell 0.939-1.075, bench.4 0.97-1.06. A

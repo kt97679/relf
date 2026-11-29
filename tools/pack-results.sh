@@ -1,7 +1,7 @@
 #!/bin/sh
 # tools/pack-results.sh - one command on the user's machine, one file back
-# (Iterations 657, 664; prompts/19-round-trip.md, whose template,
-# prompts/19-round-trip.sh, this follows). From the repository's top:
+# (Iterations 657, 664; prompts/28-round-trip.md, whose template,
+# prompts/28-round-trip.sh, this follows). From the repository's top:
 #     sh tools/pack-results.sh               apply, clean, measure, pack
 #     sh tools/pack-results.sh --no-apply    leave the checkout's commit as it is
 #     sh tools/pack-results.sh --no-clean    keep every untracked file

@@ -253,7 +253,7 @@ def main():
     # Every forward local label must land in its own routine, or in the
     # subroutine that follows it in the engine's order, laid next here too
     # (ru_ms into ru_ms_sys): else the next n L: anywhere resolves it - 648
-    # found SYSTEM's 4 F so. Checked, not trusted (prompts/15).
+    # found SYSTEM's 4 F so. Checked, not trusted (prompts/24).
     for i, l in enumerate(subs + [lab for _, lab in ported]):
         left = unresolved(labels[l])
         if left:

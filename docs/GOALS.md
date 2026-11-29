@@ -22,7 +22,7 @@ https://github.com/kt97679/relf) working toward:
    words and suckless's: each thing does one job and does it well; what
    crosses to a person or another program is text that reads back; less
    code, its size a budget; nothing added that something already does.
-   prompts/30 is the table that checks it before anything is added
+   prompts/32 is the table that checks it before anything is added
    (Iteration 982, at the owner's word).
 
 ## How this file is kept
@@ -765,14 +765,14 @@ here as the evidence for it.
 - One feature per test case. Here: a case exercising two attributes
   the fault to whichever one you were thinking about (147).
 - A session that picks up the work starts with
-  `prompts/18-session-start.md`: the baseline verify first, the
+  `prompts/27-session-start.md`: the baseline verify first, the
   environment's gaps found by looking, the start message reconciled with
   the repository, and what only the message held committed (656). A
   start message points at `prompts/INDEX.md`, not the directory: the
   library is fetched when a prompt fires.
 - What only the user's machine can give comes back through one script,
-  `tools/pack-results.sh` (`prompts/19-round-trip.md`; its template,
-  `prompts/19-round-trip.sh`, for other projects): it applies the newest
+  `tools/pack-results.sh` (`prompts/28-round-trip.md`; its template,
+  `prompts/28-round-trip.sh`, for other projects): it applies the newest
   bundle from ~/Downloads by fast-forward, runs itself again if that
   changed it, cleans into a trash kept one run, measures, verifies, and
   packs one file. A question for that machine becomes a step in it (664).
@@ -961,7 +961,7 @@ where the value fits, and says so.
   commits are made as Claude; a "push" is a new bundle in
   /mnt/user-data/outputs/ (`sh tools/make-bundle.sh /mnt/user-data/outputs`),
   never GitHub unless the owner asks. A session starts as
-  prompts/18-session-start.md says: build, the verify detached, then read.
+  prompts/27-session-start.md says: build, the verify detached, then read.
 
 - **`FORTH-STYLE.md` is the coding-practice reference.** Read it
   before writing Forth here. Every rule in it is paired with the

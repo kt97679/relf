@@ -1,6 +1,6 @@
 #!/bin/sh
 # verify-procs.sh - tests/verify's runs, found by their exact arguments.
-# prompts/17 step 5 and prompts/15 (Iteration 638): a stale run was twice
+# prompts/26 step 5 and prompts/24 (Iteration 638): a stale run was twice
 # stopped by a pattern the stopping command's own line contained, and the
 # command killed itself. A run is `/bin/sh tests/verify ...`, or the
 # detached wrapper `sh -c cd DIR; tests/verify ...` - matched field by

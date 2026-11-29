@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """native-lint.py - two slips the native compiler's sources have made, checked.
 
-prompts/15-repeat-slip: on the second occurrence of a mistake, mechanise
+prompts/24-repeat-slip: on the second occurrence of a mistake, mechanise
 the check. Both of these occurred more than once (docs/PROGRESS.md):
 
 1. A word defined inside a word-list section - between a line
@@ -137,7 +137,7 @@ def main(files):
 def self_test():
     """The negative controls: the four slips, rebuilt in copies of today's
     sources by moving the very definitions back where they once wrongly
-    sat; each must be caught (prompts/16-fail-before-fix). A move that
+    sat; each must be caught (prompts/25-fail-before-fix). A move that
     finds nothing to move - the sources changed - is reported, not passed."""
     import io, os, shutil, tempfile, contextlib
     nat = open('forth/native.4').read(); cross = open('forth/native-cross.4').read()
