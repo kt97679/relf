@@ -106,3 +106,7 @@ native-os.4
 relfsh-native
 rill3-native
 native-kernel.map
+# The notebook and the kit (Iteration 986): the branches private and shared, checked out here
+# by the maintainers, never part of this tree.
+/notebook/
+/kit/

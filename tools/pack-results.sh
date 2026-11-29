@@ -17,6 +17,9 @@
 #    by fast-forward: not over changed tracked files, not when master has
 #    commits the bundle lacks, not off master. If applying it changed this
 #    script, the new one runs, from the start, with the same arguments.
+#    A checkout with kit/ (the maintainers', since Iteration 986) applies
+#    it by kit/tools/pull-bundle.sh: master, notebook/ and kit/ together,
+#    each by its own rule, all checked before any moves.
 # 2. The clean: every untracked path, ignored or not - build products,
 #    caches, files of older layouts - moved to .clean-trash/, which keeps
 #    one run's worth. Kept where they are: what came from elsewhere - a
@@ -231,10 +234,13 @@ apply_bundle() {
     fi
     old=$(git rev-parse HEAD)
     before=$(git hash-object "$self")
-    if ! git fetch -q "$best" master 2> /dev/null || ! git merge -q --ff-only FETCH_HEAD > /dev/null 2>&1; then
+    if [ -f kit/tools/pull-bundle.sh ]; then
+        if ! sh kit/tools/pull-bundle.sh "$best" >&2; then
+            echo "pack-results: kit/tools/pull-bundle.sh did not apply $b - its log says why" >&2; return 1
+        fi
+    elif ! git fetch -q "$best" master 2> /dev/null || ! git merge -q --ff-only FETCH_HEAD > /dev/null 2>&1; then
         echo "pack-results: $b does not fast-forward master (master has commits it lacks?) - not applied" >&2; return 1
     fi
-    git fetch -q "$best" article-2026:article-2026 2> /dev/null    # its other branch, where it fast-forwards
     applied="$b applied: $(git rev-parse --short "$old") -> $(git rev-parse --short HEAD)"
     echo "== $applied ==" >&2
     [ "$(git hash-object "$self")" = "$before" ] || changed=1

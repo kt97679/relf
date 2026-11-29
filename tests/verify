@@ -680,31 +680,11 @@ emit size:image-rill3        "$([ -f kernel64-cm.img ] && wc -c < kernel64-cm.im
 # and its negative controls, the four slips rebuilt, each to be caught.
 emit native:lint "$(python3 tools/native-lint.py 2>/dev/null | tail -1 | awk '{print $2}')"
 emit native:lint-self-test "$(python3 tools/native-lint.py --self-test 2>/dev/null | tail -1 | awk '{print $3"/"$5}')"
-# The log's closed volumes (Iteration 631): docs/progress/, a hundred
-# iterations each; every volume but the newest is closed and never
-# changes - a wrong entry is corrected forward, in the current volume. A
-# new row when a volume closes is the one expected change.
-# The prompts library's own consistency (Iteration 983): each prompt in one
-# group's page and README's list, INDEX.md's ids its groups', every link and
-# reference resolving, INDEX.md - read by every session - within its budget;
-# and its planted faults, each to be caught (prompts/23).
-emit prompts:problems "$(python3 prompts/check.py 2>/dev/null | tail -1 | awk '{print $2}')"
-emit prompts:self-test "$(python3 prompts/check.py --self-test 2>/dev/null | tail -1 | awk '{print $4"/"$6}')"
-# The library's scripts (Iteration 984): the handoff check's planted faults
-# each caught, the detached run's behaviours each shown - "all", as their
-# counts may differ by machine (no timeout, no -t case).
-emit handoff:self-test "$(sh prompts/07-handoff-check.sh --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
-emit detach:self-test "$(sh prompts/17-detach.sh --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
-# Iteration 985's three: a test run without the fix and with it, faults
-# planted and put back, an edit found by its text - each one's own cases.
-emit fail-before-fix:self-test "$(sh prompts/16-fail-before-fix.sh --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
-emit plant-faults:self-test "$(python3 prompts/23-plant-faults.py --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
-emit edit-by-name:self-test "$(python3 prompts/27-edit-by-name.py --self-test 2>/dev/null | tail -1 | awk '{print ($4 == $6) ? "all" : $4"/"$6}')"
-newest=$(ls docs/progress/*.md 2>/dev/null | sort | tail -1)
-for v in $(ls docs/progress/*.md 2>/dev/null | sort); do
-    [ "$v" = "$newest" ] && continue
-    emit "progress:$(basename "$v" .md)" "$(cksum < "$v" | awk '{print $1, $2}')"
-done
+# The log's closed volumes (631) and the prompt library's checks (983-985)
+# were rows here until Iteration 986: the log and the library's history are
+# the notebook's now (the branch private, notebook/), the library the kit's
+# (kit/) - their checks run there, by notebook/tools/check.sh. A public
+# checkout has neither, and this suite needs neither.
 echo "== the scaffolding ==" >&2
 PORTABILITY_QUICK=1 sh tests/portability > /tmp/verify-portability.log 2>&1 || true
 emit portability:problems "$(awk '/^portability:/ {print $4+0}' /tmp/verify-portability.log)"
