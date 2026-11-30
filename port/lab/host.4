@@ -34,6 +34,10 @@ CREATE NOT-NAMED 1 C, 63 C,                     \ "?"
     ELSE DROP THEN
   LOOP NIP  DUP 0= IF DROP NOT-NAMED THEN ;
 
+\ kernel.4's NAME>STRING (rill3's IR., since relf's names were packed at its
+\ Iteration 949): a design's name is as written, after the count byte.
+: NAME>STRING ( nfa --- c-addr u )  COUNT 31 AND ;
+
 \ ---- extend.4's search order, on the design's word list ---------------
 \ The design's word list is relf's of before the link cell: [count][heads],
 \ the wid being the count's address, the heads absolute (COLD relocates
