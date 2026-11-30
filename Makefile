@@ -163,6 +163,14 @@ ENGINE_LDFLAGS ?= -s -Wl,-z,noseparate-code -Wl,--build-id=none
 # offset", A32 and Thumb-2 alike, GCC 13 and the owner's Tegra's GCC 16 -
 # so from 947 until Iteration 998 relf did not build on ARMv7.
 ENGINE_ALIGN ?= $(shell echo | $(CC) -dM -E - 2>/dev/null | grep -q '__arm__' || { $(CC) -Werror -falign-labels=16 -c -x c /dev/null -o /dev/null 2>/dev/null && echo -falign-labels=16; })
+# Thumb-2 on 32-bit ARM (Iteration 999): on the owner's Tegra (Cortex-A15,
+# GCC 16) the engine in Thumb-2 is 13.6 % smaller than in A32 and 12.2 %
+# faster - the five shell workloads 10-13 % each, five sessions, +/- 0.02 %;
+# start the same; the same output. So where the compiler has Thumb-2 (ACLE's
+# __ARM_ARCH_ISA_THUMB 2, ARMv6T2 on - not ARMv6's Thumb-1) and is 32-bit ARM,
+# the engine is built in it. Given before CFLAGS, so a -marm there wins;
+# ENGINE_THUMB= turns it off.
+ENGINE_THUMB ?= $(shell echo | $(CC) -dM -E - 2>/dev/null | grep -cE '^.define (__arm__ 1|__ARM_ARCH_ISA_THUMB 2)$$' | grep -qx 2 && echo -mthumb)
 
 .PHONY: force-arch-check
 .relf-arch: force-arch-check
@@ -186,12 +194,12 @@ relf64 kernel64-shell.img relfsh64:
 	@echo "$@: an 8-byte-cell build cannot run on this 32-bit host" >&2; exit 1
 else
 relf64: engine/cv8.c engine/cv8-ops.h engine/rt-linux.c .relf-arch
-	$(CC) $(CFLAGS) $(ENGINE_ALIGN) $(RT_CFLAGS) $(ENGINE_LDFLAGS) -o $@ $< $(RT_SRC) $(RT_LIBS)
+	$(CC) $(ENGINE_THUMB) $(CFLAGS) $(ENGINE_ALIGN) $(RT_CFLAGS) $(ENGINE_LDFLAGS) -o $@ $< $(RT_SRC) $(RT_LIBS)
 endif
 
 ifeq ($(HOSTBITS),32)
 relf32: engine/cv8.c engine/cv8-ops.h engine/rt-linux.c .relf-arch
-	$(CC) $(CFLAGS) $(ENGINE_ALIGN) $(RT_CFLAGS32) $(ENGINE_LDFLAGS) -o $@ $< $(RT_SRC) $(RT_LIBS)
+	$(CC) $(ENGINE_THUMB) $(CFLAGS) $(ENGINE_ALIGN) $(RT_CFLAGS32) $(ENGINE_LDFLAGS) -o $@ $< $(RT_SRC) $(RT_LIBS)
 else
 relf32: engine/cv8.c engine/cv8-ops.h engine/rt-linux.c .relf-arch
 	$(CC) $(CFLAGS32) $(ENGINE_ALIGN) $(RT_CFLAGS32) $(ENGINE_LDFLAGS) -o $@ $< $(RT_SRC) $(RT_LIBS)

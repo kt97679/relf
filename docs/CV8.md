@@ -441,6 +441,11 @@ geomean 0.963 (0.81-1.10), the shell's 0.99, rill3's 0.98. Not on 32-bit
 ARM (Iteration 998): GCC's ARM back end places its literal pools without
 counting the padding, and the assembler finds loads out of reach - A32 and
 Thumb-2, GCC 13 and 16 - so relf did not build on ARMv7 from 947 until then.
+There the engine is Thumb-2 instead (Iteration 999, `ENGINE_THUMB`): on the
+owner's Tegra 13.6 % smaller than in A32 and 12.2 % faster over the shell's
+five workloads (each 10-13 %, five sessions, +/- 0.02 %), starting as fast,
+with the same output; a compiler with Thumb-2 gets `-mthumb`, before CFLAGS,
+so a `-marm` there still builds A32.
 
 ### 5.4 Cells are host pointers
 
