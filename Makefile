@@ -157,7 +157,12 @@ ENGINE_LDFLAGS ?= -s -Wl,-z,noseparate-code -Wl,--build-id=none
 # any handler added cost 1-3 %, 946's ten the lab's sieve 17 % - and aligned
 # it no longer does, for 4 KB of engine. GCC's flag; a compiler that
 # ignores it (Clang warns) builds without it. ENGINE_ALIGN= turns it off.
-ENGINE_ALIGN ?= $(shell $(CC) -Werror -falign-labels=16 -c -x c /dev/null -o /dev/null 2>/dev/null && echo -falign-labels=16)
+# Not for 32-bit ARM (a compiler that defines __arm__; AArch64 does not):
+# there GCC places its literal pools without counting the padding, and the
+# assembler finds loads out of reach in cv8.c - "bad immediate value for
+# offset", A32 and Thumb-2 alike, GCC 13 and the owner's Tegra's GCC 16 -
+# so from 947 until Iteration 998 relf did not build on ARMv7.
+ENGINE_ALIGN ?= $(shell echo | $(CC) -dM -E - 2>/dev/null | grep -q '__arm__' || { $(CC) -Werror -falign-labels=16 -c -x c /dev/null -o /dev/null 2>/dev/null && echo -falign-labels=16; })
 
 .PHONY: force-arch-check
 .relf-arch: force-arch-check

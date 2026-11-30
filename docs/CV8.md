@@ -437,7 +437,10 @@ bytes (`-falign-labels=16`, `ENGINE_ALIGN`): 936 measured that any handler
 added moved the engine's speed by its layout, 1-3 % - 946's ten made the
 lab's sieve 17 % slower - and aligned the spread is narrower and the mean
 better, for 4 KB of engine: against the unaligned build, the Forth programs'
-geomean 0.963 (0.81-1.10), the shell's 0.99, rill3's 0.98.
+geomean 0.963 (0.81-1.10), the shell's 0.99, rill3's 0.98. Not on 32-bit
+ARM (Iteration 998): GCC's ARM back end places its literal pools without
+counting the padding, and the assembler finds loads out of reach - A32 and
+Thumb-2, GCC 13 and 16 - so relf did not build on ARMv7 from 947 until then.
 
 ### 5.4 Cells are host pointers
 
