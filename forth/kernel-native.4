@@ -467,7 +467,7 @@ VARIABLE GRP-END    \ HERE when it was laid: the next slot extends it only there
   187 C, ,4 ;                                             \ mov ebx,u
 : S"  ( "ccc<quote>" --- )
   STATE @ IF 34 PARSE SLIT,
-          ELSE 34 PARSE POCKET PLACE POCKET COUNT THEN ; IMMEDIATE
+          ELSE 34 PARSE ?LEN POCKET PLACE POCKET COUNT THEN ; IMMEDIATE
 : DOES> ( --- )   ?COMP  POSTPONE (;CODE) ; IMMEDIATE
 : POSTPONE ( "name" --- )
   ?COMP  BL WORD FIND  ?DUP 0= ABORT" not found"

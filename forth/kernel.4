@@ -1043,6 +1043,15 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
   IF 1 >IN +! THEN
   OVER - DUP >IN +! ;
 
+: ?LEN ( u --- u )
+\ Refuse a length that a counted string's count byte cannot hold
+\ (Iteration 1006, from forth-vm-evolution's 777): it was cut to a byte,
+\ so a word of 256 characters was an empty line, one of 259 that began
+\ with DUP ran DUP, and a compiled S" of 256 ran its text as code. In a
+\ line of 256 characters only the first can happen; an EVALUATE - the
+\ shell's forth command - has no such limit.
+  DUP 255 > ABORT" longer than 255 characters" ;
+
 : PLACE ( addr len c-addr --- )
 \ Place the string starting at addr with length len at c-addr as
 \ a counted string.
@@ -1053,7 +1062,7 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
 \ counted string at HERE, followed by a blank.
   >R SOURCE SWAP >IN @ + SWAP >IN @ -   ( a n )
   R@ SKIP DROP SOURCE DROP - >IN !
-  R> PARSE HERE PLACE HERE BL HERE COUNT + C! ;
+  R> PARSE ?LEN HERE PLACE HERE BL HERE COUNT + C! ;
 
 \ PART 8: INTERPRETER HELPER WORDS
 
@@ -2048,7 +2057,7 @@ VARIABLE POCKET ( --- a-addr )
 : STRING, ( c-addr u --- )
 \ A counted string in the code, unpadded: the code is bytes, and the
 \ runtimes return to the byte after it (Iteration 258).
-  DUP C, HERE OVER ALLOT SWAP MOVE ;
+  ?LEN DUP C, HERE OVER ALLOT SWAP MOVE ;
 
 : ."  ( "ccc<quote>" --- )
 \ Parse a string delimited by " and compile the following runtime semantics.
@@ -2060,7 +2069,7 @@ VARIABLE POCKET ( --- a-addr )
 \ Parse a string delimited by " and compile the following runtime semantics.
 \ Runtime: ( --- c-addr u) Return start address and length of that string.
   STATE @ IF POSTPONE (S") 34 PARSE STRING,
-             ELSE 34 PARSE POCKET PLACE POCKET COUNT THEN ; IMMEDIATE
+             ELSE 34 PARSE ?LEN POCKET PLACE POCKET COUNT THEN ; IMMEDIATE
 
 : ABORT"  ( "ccc<quote>" --- )
 \ Parse a string delimited by " and compile the following runtime semantics.

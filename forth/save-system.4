@@ -123,7 +123,8 @@ CREATE SS-MAGIC 8 ALLOT
   \ before anything reads it, and every one of them either holds an
   \ absolute address (so it differs every run) or holds leftover text
   \ from whatever the builder was doing.
-  TIB             1 CELLS 80 +  SS-BLANK   \ terminal input buffer
+  TIB             1 CELLS 256 + SS-BLANK   \ terminal input buffer (all of it
+      \ since 1006: it was 80 characters till 514, and that much was blanked)
   NAMEBUF         1 CELLS 60 +  SS-BLANK   \ FIND's name scratch
   NAME-OUT        1 CELLS 28 +  SS-BLANK   \ NAME>STRING's (949)
   PK-ACC SS-CELL  PK-NB SS-CELL  PK-N SS-CELL   \ and the packer's

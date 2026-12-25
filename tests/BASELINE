@@ -5,7 +5,7 @@ asm:forthfuzz:failures 0
 asm:fuzz-mismatches 0
 asm:interactive:failed 0
 asm:intrfuzz:failures 0
-asm:io 64 passed, 0 failed
+asm:io 68 passed, 0 failed
 asm:kernels reproduces
 asm:shell 1
 asm:shell-image reproduces
@@ -28,8 +28,8 @@ ext:4byte 1
 ext:8byte 1
 forthfuzz:failures 0
 i386:utf8:failed 0
-image-sum:kernel32-shell.img 2565746634/110347
-image-sum:kernel64-shell.img 527643766/119147
+image-sum:kernel32-shell.img 520801243/110395
+image-sum:kernel64-shell.img 2106213634/119195
 image:4byte-fixpoint reproduces
 image:8byte-fixpoint reproduces
 image:narrow-host reproduces
@@ -61,7 +61,7 @@ native:inl same
 native:inline same
 native:interactive:failed 0
 native:intrfuzz:failures 0
-native:io 64 passed, 0 failed
+native:io 66 passed, 0 failed
 native:kernel-bytes 59584
 native:kernel-cut same
 native:lint 0
@@ -103,19 +103,19 @@ selfhost:relfsh 10_of_10
 selfhost:sh 10_of_10
 shell:4byte 1
 shell:8byte 1
-shell:assertions 1190
+shell:assertions 1198
 shell:dead-words 0
 shell:files 95
 shell:host-sh-tests 0
 size:asm-engine 18512
-size:asm-shell 137675
+size:asm-shell 137723
 size:engine-code-i386 31489
 size:engine-code-x86_64 30290
-size:i386 143547
-size:image-i386 110347
-size:image-rill3 91079
-size:image-x86_64 119147
-size:x86_64 152707
+size:i386 143595
+size:image-i386 110395
+size:image-rill3 91119
+size:image-x86_64 119195
+size:x86_64 152755
 toolchain:cc cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
 toolchain:cflags <unset>
 verify:skip-rows complete

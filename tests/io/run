@@ -135,6 +135,22 @@ printf '\\ %s 6 .\n8 .\n' "$L256" > "$T/l262"
 said "a file's line of 256 characters is read whole" "1 8 OK|" "S\" $T/l256\" INCLUDED"
 said "a file's line of 257 is refused" "Line too long INCLUDED|7 OK|" "S\" $T/l257\" INCLUDED" '7 .'
 said "a file's long comment is refused, not cut in two" "Line too long INCLUDED|7 OK|" "S\" $T/l262\" INCLUDED" '7 .'
+said "a word of 256 characters is refused, not an empty line" "longer than 255 characters|6 OK|" \
+     "$(printf '%256s' '' | tr ' ' X)" '6 .'
+out=$(printf '%s\n' "$(printf '%255s' '' | tr ' ' X)" | timeout 10 "$E" "$I" 2>&1)
+check "a word of 255 is only undefined" "Undefined word XXXX" "$out"
+# (1006) an image saved after a long line held the end of it: SS-SCRUB
+# blanked 80 characters of a 256-character TIB. Not on the native kernel,
+# whose images are saved otherwise (native-image.4).
+case $E in *native*) ;; *)
+    Q=$(printf '%230s' '' | tr ' ' '~')
+    { for f in extend safety pool shadow save-system; do echo "S\" forth/$f.4\" INCLUDED"; done
+      echo ': MAIN BYE ;'; echo "\\ $Q"; echo "S\" $Q\" 2DROP"; printf '\\ %s\n' "$Q" > "$T/q.4"
+      echo "S\" $T/q.4\" INCLUDED"; echo "' MAIN SET-BOOT"; echo "S\" $T/saved\" SAVE-SYSTEM"; echo BYE
+    } | timeout 60 "$E" "$I" > "$T/save.log" 2>&1
+    check "a saved image is written" "saved" "$(ls "$T" | grep '^saved$')"
+    check "and holds nothing of the builder's lines" "left=0" "left=$(LC_ALL=C grep -a -c '~~~~~~~~' "$T/saved")" ;;
+esac
 ICS="Incomplete control structure"
 said "THEN with no IF" "$ICS THEN|7 OK|" ': X THEN ;' '7 .'
 said "THEN of a number that is no address" "$ICS THEN|7 OK|" ': X [ 5 ] THEN ;' '7 .'

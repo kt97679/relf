@@ -190,6 +190,31 @@ printf '%s\n' ": INC S\" $t/good.4\" INCLUDED ;" 'S" INC" EVALUATE GOODWORD .' >
 out=$(run "forth 'S\" $t/ev.4\" INCLUDED'; echo s=\$?")
 assert_output_contains "an INCLUDED from an EVALUATE leaves the including line whole" "11 s=0" "$out"
 
+# A length over 255 (Iteration 1006): counted strings keep it in a byte,
+# so 259 characters beginning DUP ran DUP, S" gave the wrong length, 700
+# overwrote what follows POCKET, and a compiled one ran as code.
+z() { printf "%$1s" '' | tr ' ' "$2"; }
+out=$(run "forth '1 2 DUP$(z 256 Z) . . .'; echo s=\$?; forth 'DEPTH . CR'")
+assert_output_contains "a word of 259 characters is not its first three" "longer than 255 characters" "$out"
+assert_output_contains "and fails its command only" "s=1
+0 " "$out"
+out=$(run "forth 'S\" $(z 255 a)\" . DROP'; echo; forth ': T S\" $(z 255 a)\" . DROP ; T'")
+assert_output_equals "S\" of 255 characters, interpreted and compiled" "255 
+255 " "$out"
+out=$(run "forth 'S\" $(z 700 a)\" . DROP'; echo s=\$?; forth '1 DROP DEPTH . CR'")
+assert_output_contains "S\" of 700 interpreted is refused" "longer than 255 characters" "$out"
+assert_output_contains "and the dictionary whole after it" "s=1
+0 " "$out"
+out=$(run "forth ': T S\" $(z 300 a)\" . DROP ; T'; echo s=\$?")
+case $out in    # the native compiler's S\" keeps no count byte
+    "300 s=0") assert_output_equals "S\" of 300 compiled: whole, or refused" "300 s=0" "$out" ;;
+    *) assert_output_contains "S\" of 300 compiled: whole, or refused" "longer than 255 characters" "$out" ;;
+esac
+out=$(run "forth ': T .\" $(z 300 a)\" ; T'; echo s=\$?; forth ': T 1 ABORT\" $(z 300 a)\" ; T'; echo s=\$?")
+assert_output_contains ".\" and ABORT\" of 300 are refused" "longer than 255 characters" "$out"
+case $out in *aaaa*) z=printed ;; *) z=none ;; esac
+assert_output_equals "and print none of it" "none" "$z"
+
 # A recursion through the shell (Iteration 602): Forth runs shell text
 # that runs forth again, without end. Each forth command's 16 KB gap was
 # taken in one jump, which cleared the data stack's 4 KB guard page after
