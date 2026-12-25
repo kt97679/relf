@@ -584,9 +584,10 @@ VARIABLE DPL ( --- a-addr)
 \ Output a space to the terminal.
   BL EMIT ;
 
-: SPACES ( u --- )
-\ Output u spaces to the terminal.
-  BEGIN DUP WHILE SPACE 1- REPEAT DROP ;
+: SPACES ( n --- )
+\ Output n spaces to the terminal; none when n is not above 0 (Iteration
+\ 1005: -1 SPACES never ended).
+  BEGIN DUP 0 > WHILE SPACE 1- REPEAT DROP ;
 
 : HERE ( --- c-addr )
 \ The address of the dictionary pointer. New space is allocated here.
@@ -754,6 +755,15 @@ VARIABLE SRC  ( --- addr)
 VARIABLE #SRC ( --- addr)
 \ This variable holds the length of the current input source.
 
+VARIABLE INCLUDE-BUFFER ( --- a-addr)
+\ This is the buffer where the lines of included files are stored, each
+\ nested file's after the line that included it: 256 characters of those
+\ lines, then the 257 REFILL reads.
+512 ALLOT-T
+
+VARIABLE INCLUDE-POINTER ( --- a-addr)
+\ The first free place in it, where an included file's lines go. REFILL
+\ keeps it past the line it read (Iteration 1005).
 
 : READ-SOME ( c-addr u fd --- n )
 \ One read(2), retried when a signal interrupted it (EINTR, 4): n bytes,
@@ -887,8 +897,9 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
   BEGIN 2DUP -1 FD-POLL DUP -4 = WHILE DROP REPEAT
   >R 2DROP R> 0 MAX ;
 
-: KEY ( --- c )
-\ Receive one character from the terminal.
+: (KEY) ( --- c true | 0 )
+\ One character from the terminal, or 0 at the end of input; KEY and
+\ ACCEPT are this.
 \
 \ One byte, unbuffered, straight off descriptor 0 - which is what
 \ gforth, SPF and lbForth all do, and what dash does for its `read`
@@ -899,12 +910,8 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
 \ tests/shell/run-read. Reading into the cell the 0 just pushed, via
 \ SP@, for the same reason EMIT does.
 \
-\ End of input exits, which is not decoration: without it a shell
-\ reading a script off stdin spun on read(0,"",1)=0 forever (GOALS.md's
-\ Bug 3).
-\
 \ A failed read WAITS, once, for descriptor 0 to become readable, then
-\ tries again; a second failure exits. That covers a non-blocking
+\ tries again; a second failure is the end of input. That covers a non-blocking
 \ descriptor with nothing typed yet (EAGAIN, where ANS KEY must wait
 \ and this used to exit), without knowing EAGAIN's value, which is 11
 \ on Linux and 35 on the BSDs. A real error - stdin a directory, a
@@ -915,11 +922,17 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
   0                                    ( waited? )
   BEGIN
     0 SP@ 1 0 READ-SOME                ( waited? c n )
-    DUP 1 = IF DROP SWAP DROP EXIT THEN
-    0= ROT OR IF BYE THEN              ( c )
-    DROP 0 1 FD-WAIT 1 AND 0= IF BYE THEN
+    DUP 1 = IF ROT DROP EXIT THEN      ( c 1 )
+    0= ROT OR IF DROP 0 EXIT THEN      ( c )
+    DROP 0 1 FD-WAIT 1 AND 0= IF 0 EXIT THEN
     -1
   0 UNTIL ;
+
+: KEY ( --- c )
+\ Receive one character from the terminal. End of input exits, which is
+\ not decoration: without it a shell reading a script off stdin spun on
+\ read(0,"",1)=0 forever (GOALS.md's Bug 3).
+  (KEY) 0= IF BYE THEN ;
 
 : KEY? ( --- flag )
 \ Is a character available from the terminal, now? Also true at end of
@@ -938,6 +951,9 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
 \ n2 is the number of characters read. Backspace and DEL erase one
 \ character if there is one, CR and LF end the line and are not
 \ stored, and a character that would overflow the buffer is dropped.
+\ The end of input ends a line too, if it has any characters; with none
+\ it exits, as KEY does (Iteration 1005: a last line with no newline -
+\ `printf '1 2 + .' | relf kernel64.img` - was read and never run).
 \
 \ ANS requires this to WAIT for a line terminator, which is why it
 \ cannot be the non-blocking read; that is READ-STDIN, and the standard's
@@ -945,7 +961,8 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
 \ does not have yet.
   >R 0
   BEGIN
-   KEY DUP 8 = OVER 127 = OR
+   (KEY) 0= IF DUP 0= IF BYE THEN 10 THEN
+   DUP 8 = OVER 127 = OR
    IF
      DROP DUP IF 1- THEN
    ELSE
@@ -965,7 +982,7 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
 
 : QUERY ( --- )
 \ Read a line from the terminal into the terminal input buffer.
-  TIB 256 ACCEPT #TIB ! ;
+  TIB 257 ACCEPT #TIB ! ;   \ 256, and one more to say it was longer
 
 : SOURCE ( --- addr len)
 \ Return the address and length of the current input source.
@@ -978,20 +995,25 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
 
 : REFILL ( --- f)
 \ Refill the current input source when it is exhausted. f is
-\ true if it was successfully refilled.
+\ true if it was successfully refilled. A line longer than 256
+\ characters is refused (Iteration 1005; 257 are read, to know): a
+\ file's was cut there, its rest interpreted as a line of its own - the
+\ end of a long comment as code - and the terminal's rest was dropped,
+\ silently.
   SOURCE-ID -1 = IF
    0 \ Not refillable for EVALUATE
   ELSE
    SOURCE-ID IF
-    SRC @ 256 SOURCE-ID READ-LINE ABORT" Error reading file"
+    SRC @ 257 SOURCE-ID READ-LINE ABORT" Error reading file"
     SWAP #SRC ! 0 >IN !
-    #SRC @ IF SOURCE OVER + SWAP 
-    BEGIN 2DUP - WHILE DUP C@ 9 = IF BL OVER C! THEN 1+ REPEAT 2DROP THEN
+    SOURCE OVER + DUP INCLUDE-POINTER ! SWAP
+    BEGIN 2DUP - WHILE DUP C@ 9 = IF BL OVER C! THEN 1+ REPEAT 2DROP
     \ Change tabs to space.
     \ flag from READ-LINE is returned (no success at EOF)
    ELSE
     QUERY #TIB @ #SRC ! 0 >IN ! -1 \ Always successful from terminal.
    THEN
+   #SRC @ 256 > ABORT" Line too long"
   THEN
 ;
 
@@ -1380,8 +1402,12 @@ VARIABLE ECHAR-BUF ( --- a-addr )
 
 : (ABORT") ( f --- )
 \ Runtime part of ABORT": the message and the word being read, to
-\ standard error; then -2 THROW - to a CATCH if there is one.
-           IF R> COUNT ETYPE 32 ECHAR HERE COUNT ETYPE 10 ECHAR -2 (THROW)
+\ standard error; then -2 THROW - to a CATCH if there is one. The word
+\ is at HERE only while nothing has been laid there since WORD put it:
+\ the blank WORD leaves after it says so (Iteration 1005: `: X IF ;`
+\ typed 59 NULs, the ; it had read taken for a length).
+           IF R> COUNT ETYPE 32 ECHAR
+              HERE COUNT 2DUP + C@ BL = AND ETYPE 10 ECHAR -2 (THROW)
            ELSE R> COUNT + >R THEN ;
 
 
@@ -1812,9 +1838,18 @@ VARIABLE 'LEAVE ( --- a-addr)
 \ Store current stack pointer in CSP.
    SP@ CSP ! ;
 
+: ?CTL ( f --- )
+  ABORT" Incomplete control structure" ;
+
 : ?CSP ( --- )
 \ Check that stack pointer is equal to value contained in CSP.
-   SP@ CSP @ - ABORT" Incomplete control structure" ;
+   SP@ CSP @ - ?CTL ;
+
+: ?DEST ( a-addr --- a-addr )
+\ Refuse to resolve a branch, or to branch back, to an address outside
+\ the definition being compiled: a THEN with no IF patched whatever its
+\ number pointed at, a segmentation fault as a rule (Iteration 1005).
+   HERE LAST @ - OVER LAST @ - U< ?CTL ;
 
 : ?COMP ( --- )
 \ Refuse a word that lays down code, outside a definition (Iteration 552).
@@ -1827,7 +1862,7 @@ VARIABLE 'LEAVE ( --- a-addr)
 \ Finish the current definition by adding a return to it, make it
 \ visible and leave compilation mode.
   ?COMP
-  EXIT, [ ?CSP REVEAL ; IMMEDIATE
+  [ ?CSP EXIT, REVEAL ; IMMEDIATE
 
 : CREATE ( "ccc" --- )
 \ Create a definition that returns its parameter field address when
@@ -1868,13 +1903,13 @@ VARIABLE 'LEAVE ( --- a-addr)
 
 : >RESOLVE ( a-addr --- )
 \ Patch the operand at a-addr so its branch lands on HERE.
-  NO-PEEP HERE OVER - SWAP 2DUP C! 1+ SWAP 8 RSHIFT SWAP C! ;
+  NO-PEEP ?DEST HERE OVER - SWAP 2DUP C! 1+ SWAP 8 RSHIFT SWAP C! ;
 
 : BACK, ( dest op16 op8 --- )
 \ Compile a backward branch to dest. Its distance is known, so it takes
 \ the one-byte-offset form when that reaches - nine backward branches
 \ in ten (Iteration 258). Both offsets count from the operand.
-  NO-PEEP ROT HERE 1+ -                 ( op16 op8 off )
+  NO-PEEP ROT ?DEST HERE 1+ -           ( op16 op8 off )
   DUP -128 < IF
     SWAP DROP SWAP OP, W,
   ELSE
@@ -1992,7 +2027,7 @@ VARIABLE POCKET ( --- a-addr )
   ?COMP
   \ (946) (LOOP) and the branch back as one opcode where the branch reaches
   \ in a byte; else (LOOP), then BRANCH and two bytes - BACK,'s forms
-  NO-PEEP HERE 1+ -  DUP -128 < IF
+  NO-PEEP ?DEST HERE 1+ -  DUP -128 < IF
     POSTPONE (LOOP) 1- [OP] BRANCH OP, W,
   ELSE  LOOPB8-TOK OP, C,  THEN
   RESOLVE-LEAVE 'LEAVE ! NO-PEEP ; IMMEDIATE
@@ -2150,19 +2185,17 @@ VARIABLE CO-LIST ( --- a-addr )
   #SRC ! SRC ! 0 >IN ! -1 SID ! INTERPRET
   R> >IN ! R> #SRC ! R> SRC ! R> SID ! ;
 
-VARIABLE INCLUDE-BUFFER ( --- a-addr)
-\ This is the buffer where the lines of included files are stored.
-508 ALLOT-T
-
-VARIABLE INCLUDE-POINTER ( --- a-addr)
-\ This variable holds the address where the included line is stored.
-
 : INCLUDE-FILE ( fid --- )
 \ Read lines from the file identified by fid and interpret them.
-\ INCLUDE and EVALUATE nest in arbitrary order.
-  INCLUDE-POINTER @ >R SID @ >R SRC @ >R #SRC @ >R >IN @ >R
-  #SRC @ INCLUDE-POINTER +! INCLUDE-POINTER @ SRC !
-  SID !
+\ INCLUDE and EVALUATE nest in arbitrary order, as deep as the lines
+\ including one another leave room in INCLUDE-BUFFER for one line more.
+\ Until Iteration 1005 nothing asked, and thirteen files deep - or a file
+\ that includes itself - the lines ran over the kernel; and each file's
+\ lines went #SRC on from the last's, which in an EVALUATE is the
+\ string's length: they overwrote the rest of the including line.
+  INCLUDE-POINTER @ INCLUDE-BUFFER - 256 > ABORT" includes nested too deep"
+  INCLUDE-POINTER @ DUP >R SID @ >R SRC @ >R #SRC @ >R >IN @ >R
+  SRC ! SID !
   BEGIN
    REFILL
   WHILE

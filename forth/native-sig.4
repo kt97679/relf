@@ -60,4 +60,5 @@ n_trap_code L:                           \ r9: the code; rdx: the ucontext
   rcx N-RFLOOR 1024 + # mov,  [ rdx 160 ] rcx mov,
   rcx trap_entry ORG @ - N-START @ + # mov,  [ rdx 168 ] rcx mov,
   ret,
-  2 L:  edi 70 # mov,  eax 60 # mov,  syscall,
+  2 L:  term_restore call,                 \ (1005) as the engines: raw mode does not outlive a fault
+  edi 70 # mov,  eax 60 # mov,  syscall,

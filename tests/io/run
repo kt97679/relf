@@ -109,5 +109,61 @@ check "a forked child exiting leaves the parent's terminal raw" "81" "$out"
 out=$(printf '0 -1 RAW-MODE . CR BYE\n' | timeout 10 "$E" "$I" 2>&1)
 check "RAW-MODE on a pipe is an error (ENOTTY)" "-25" "$out"
 
+# 8. What a source may do wrong, and the end of one (Iteration 1005:
+# forth-vm-evolution's note 776, whose kernels have relf's as ancestor).
+# Each used to print nothing, never end, end the session, or crash; now it
+# is its message, the next line runs, and the session ends at its end.
+said() {   # said DESCRIPTION EXPECTED INPUT...: all the output, OK lines and all
+    d=$1 want=$2; shift 2
+    out=$(printf '%s\n' "$@" | (ulimit -f 2048; timeout 10 "$E" "$I") 2>&1 | tr '\000' '~' | tr -d '\r' | sed '1d; s/ *$//' | tr '\n' '|')
+    if [ "$out" = "$want" ]; then pass=$((pass + 1))
+    else fail=$((fail + 1)); echo "FAIL: $d"; echo "      expected: $want"; echo "      got:      $(printf '%s' "$out" | cut -c1-200)"; fi
+}
+out=$(printf '1 .\n S" L:" TYPE 1 2 + .' | timeout 10 "$E" "$I" 2>&1); st=$?
+check "a last line without a newline runs" "L:3 OK" "$out"
+check "and the session ends there, with status 0" "st=0" "st=$st"
+out=$(printf ': W PAD 9 ACCEPT . PAD 3 TYPE ;\nS" A:" TYPE W\nabc' | timeout 10 "$E" "$I" 2>&1)
+check "ACCEPT gives the characters it holds at the end of input" "A:3 abc" "$out"
+said "SPACES of a negative count is none" "[]OK|7 OK|" 'S" [" TYPE -1 SPACES S" ]" TYPE' '7 .'
+said "SPACES of 3 is 3" "[   ]OK|" 'S" [" TYPE 3 SPACES S" ]" TYPE'
+L256=$(printf '%253s1 .' ''); L257=" $L256"
+said "a line of 256 characters is read whole" "1 OK|" "$L256"
+said "a line of 257 is refused, and the next one runs" "Line too long|7 OK|" "$L257" '7 .'
+said "a line of 1,028 is one error" "Line too long|7 OK|" "$L257$L257$L257$L257" '7 .'
+printf '%s\n8 .\n' "$L256" > "$T/l256"; printf '%s\n8 .\n' "$L257" > "$T/l257"
+printf '\\ %s 6 .\n8 .\n' "$L256" > "$T/l262"
+said "a file's line of 256 characters is read whole" "1 8 OK|" "S\" $T/l256\" INCLUDED"
+said "a file's line of 257 is refused" "Line too long INCLUDED|7 OK|" "S\" $T/l257\" INCLUDED" '7 .'
+said "a file's long comment is refused, not cut in two" "Line too long INCLUDED|7 OK|" "S\" $T/l262\" INCLUDED" '7 .'
+ICS="Incomplete control structure"
+said "THEN with no IF" "$ICS THEN|7 OK|" ': X THEN ;' '7 .'
+said "THEN of a number that is no address" "$ICS THEN|7 OK|" ': X [ 5 ] THEN ;' '7 .'
+for w in ELSE UNTIL AGAIN REPEAT LOOP +LOOP; do   # with the word named where nothing was laid yet
+    out=$(printf ': X %s ;\n7 .\n' "$w" | timeout 10 "$E" "$I" 2>&1); st=$?
+    check "$w with nothing before it is refused" "$ICS" "$out"
+    check "and the session goes on after it" "7 OK" "$out"
+done
+for w in IF BEGIN DO; do said "$w alone: the message, the word and nothing after" "$ICS ;|7 OK|" ": X $w ;" '7 .'; done
+said "a word too long to define is still named" \
+     "Undefined word A-WORD-LONGER-THAN-THIRTY-ONE-CHARACTERS|" 'A-WORD-LONGER-THAN-THIRTY-ONE-CHARACTERS'
+said "control structures as they were" "0 1 2 -1 5 OK|" \
+     ': X 3 0 DO I . LOOP 0 IF 9 ELSE -1 THEN . 0 BEGIN 1+ DUP 5 = UNTIL . ; X'
+# included files, one in another: twelve short lines deep, then lines of 100
+i=1; while [ $i -le 12 ]; do n=$((i + 1))
+    { if [ $i = 12 ]; then echo '12 .'; else echo "S\" n$n\" INCLUDED $i ."; fi; } > "$T/n$i"
+    { if [ $i = 12 ]; then echo '12 .'; else printf 'S" w%s" INCLUDED %s . %100s\n' $n $i '\'; fi; } > "$T/w$i"; i=$n; done
+echo 'S" self" INCLUDED' > "$T/self"
+printf '12 .%80s\n' '' > "$T/wide"
+printf ': INC S" wide" INCLUDED ;\nS" INC" EVALUATE 1 . 2 . 3 .\n' > "$T/ev"
+printf 'S" wide" INCLUDED 9 .%235s\n' '' > "$T/full"
+printf 'S" n12" INCLUDED 1 . S" n12" INCLUDED 2 .\n' > "$T/twice"
+cd "$T"
+said "files included twelve deep" "12 11 10 9 8 7 6 5 4 3 2 1 OK|" 'S" n1" INCLUDED'
+said "deeper than their lines have room: refused" "includes nested too deep INCLUDED|7 OK|" 'S" w1" INCLUDED' '7 .'
+said "a file that includes itself" "includes nested too deep INCLUDED|12 OK|" 'S" self" INCLUDED' 'S" n12" INCLUDED'
+said "an include in an EVALUATE in a file leaves the file's line" "12 1 2 3 OK|" 'S" ev" INCLUDED'
+said "a file included from a line of 256 characters" "12 9 OK|" 'S" full" INCLUDED'
+said "an include leaves the rest of its line, twice" "12 1 12 2 OK|" 'S" twice" INCLUDED'
+
 echo "== $pass passed, $fail failed =="
 [ "$fail" = 0 ]

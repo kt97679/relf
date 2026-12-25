@@ -241,9 +241,9 @@ VARIABLE SH-MOVED   \ what the last >RESOLVE moved the code back by: 0, 3 or 4
   MARK-TARGET  0 LIT-AT !  0 CMP-AT !  0 CMP2-AT !  0 DUP-AT !
   0 LAST-XT !  0 LAST-END !  0 DUP-LAID !  0 OVER-LAID !  0 LOAD-AT !  0 LOAD-END ! ;
 : >RESOLVE ( a-addr --- )
-  0 SH-MOVED !  DUP SHORT-OK? IF SHORTEN EXIT THEN
+  ?DEST  0 SH-MOVED !  DUP SHORT-OK? IF SHORTEN EXIT THEN
   MARK-TARGET  DUP HERE 4 RT+  HERE OVER 4 + - SWAP !4 ;
-: BACK, ( addr --- )   REL, ;
+: BACK, ( addr --- )   ?DEST REL, ;
 
 : JCC-NOT ( setcc --- jcc )   \ the jump taken when the comparison is false
   DUP 148 = IF DROP 133 EXIT THEN          \ sete -> jne
@@ -437,7 +437,7 @@ VARIABLE GRP-END    \ HERE when it was laid: the next slot extends it only there
     >R  BODY-AT @ DUP 3 + R@ MOVE  3 ALLOT
     235 BODY-AT @ C!  1 BODY-AT @ 1+ C!  R> BODY-AT @ 2 + C!
   ELSE DROP THEN ;
-: ;  ( --- )   ?COMP  INLINE-MARK  EXIT, [ ?CSP REVEAL  RT-DONE ; IMMEDIATE
+: ;  ( --- )   ?COMP  [ ?CSP  INLINE-MARK  EXIT, REVEAL  RT-DONE ; IMMEDIATE
 : RECURSE ( --- )   ?COMP  LAST @ NAME> CALL, ; IMMEDIATE
 : CREATE ( "name" --- )   \ the 17-byte stub (698); the data in data's region (672)
   \ push, mov ebx,data (5 bytes, zero-extended: data's region is below

@@ -21,12 +21,12 @@ self-hosting (docs/GOALS.md). What it is today:
   `edit.4` - with job control, a line editor with history, and `$'...'`
   and `set -o pipefail` from POSIX.1-2024. On yash's and busybox's test
   suites it passes more cases than dash does (docs/DASH.md). The whole
-  shell is one static file of 137,643 bytes on the assembly engine, and
+  shell is one static file of 137,675 bytes on the assembly engine, and
   `forth` drops from it into the live system it is written in: every
   word, compiler included, is there to extend it.
 - **A native back end** (docs/NATIVE.md): the same Forth compiled to
   x86-64 code rather than bytecode. `make relfsh-native` builds the
-  shell that way, one static file of 409,184 bytes compiled to x86-64,
+  shell that way, one static file of 409,176 bytes compiled to x86-64,
   which does the shell's own work about nine times as fast as on the
   bytecode engines.
 - **A shell language of its own, rill3** (the command model; docs/TUTORIAL.md, then docs/REFERENCE.md) - `bin/cm script.cm`,

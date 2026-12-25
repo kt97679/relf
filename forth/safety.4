@@ -55,21 +55,13 @@
 \ saved image loads elsewhere - as DO-FORTH found at 571, and this at
 \ its first try, when every include ended in a segmentation fault.
 \
-\ And the buffer's bound (Iteration 593, the eleventh review). The
-\ kernel moves INCLUDE-POINTER on by #SRC - the current source's length
-\ - so that a nested file's lines go after the line that included it,
-\ with no bound: REFILL reads up to 256 bytes wherever the pointer is.
-\ A file that includes itself, ten ordinary levels, or one include
-\ from a forth command longer than 260 characters - #SRC is then the
-\ command's length, not a line in this buffer - ran past INCLUDE-BUFFER
-\ as before. And after an EVALUATE inside a file, #SRC is the string's
-\ length, so a file included from it wrote over the including file's
-\ live line. INCLUDE-LINE# is the innermost file's current line length,
-\ 0 outside any file: the pointer moves on by that, and a file that
-\ would not have 256 bytes left fails with "includes nested too deep".
-\ The fid is still on the stack there, so INCLUDED closes it. The
-\ review found the cause and wrote the fix; its limit: the enclosing
-\ lines' lengths may add up to 260 bytes (256 on a 4-byte build).
+\ And the buffer's bound (Iteration 593, the eleventh review; the
+\ kernel's own since 1005, when its REFILL began to keep INCLUDE-POINTER
+\ past the line it read, and INCLUDE-LINE#, which did that here, went):
+\ a file that would not have 257 bytes left for its lines fails with
+\ "includes nested too deep". The fid is still on the stack there, so
+\ INCLUDED closes it. The limit: the enclosing lines' lengths may add up
+\ to 256 bytes.
 \ ^C held between the open and the CATCH (Iteration 617). Since 606 a ^C
 \ throws from a forth command's start - so it could land between OPEN-FILE's
 \ return and INCLUDED's CATCH, which owns the file, and unwind past it:
@@ -79,20 +71,16 @@
 \ CATCH. Offsets, as @XT reads them; 0 is no hook (the build, a bare Forth).
 VARIABLE INC-HOLD-XT   VARIABLE INC-TAKE-XT
 : INC-HOOK ( a-addr --- )  DUP @ IF @XT EXECUTE ELSE DROP THEN ;
-VARIABLE INCLUDE-LINE#
 : INCLUDE-LINES ( --- )
-  BEGIN REFILL WHILE #SRC @ INCLUDE-LINE# ! INTERPRET REPEAT ;
+  BEGIN REFILL WHILE INTERPRET REPEAT ;
 VARIABLE INCLUDE-LINES-XT   ' INCLUDE-LINES INCLUDE-LINES-XT !XT
 : INCLUDE-FILE ( fid --- )
   INC-TAKE-XT INC-HOOK            \ first: nothing may throw while ^C is held
-  INCLUDE-POINTER @ INCLUDE-LINE# @ + 256 +
-  INCLUDE-BUFFER 1 CELLS 508 + + U> ABORT" includes nested too deep"
-  INCLUDE-POINTER @ >R INCLUDE-LINE# @ >R
-  SID @ >R SRC @ >R #SRC @ >R >IN @ >R
-  INCLUDE-LINE# @ INCLUDE-POINTER +! INCLUDE-POINTER @ SRC !
-  0 INCLUDE-LINE# !  SID !
+  INCLUDE-POINTER @ INCLUDE-BUFFER - 256 > ABORT" includes nested too deep"
+  INCLUDE-POINTER @ DUP >R SID @ >R SRC @ >R #SRC @ >R >IN @ >R
+  SRC !  SID !
   INCLUDE-LINES-XT @XT CATCH
-  R> >IN ! R> #SRC ! R> SRC ! R> SID ! R> INCLUDE-LINE# ! R> INCLUDE-POINTER !
+  R> >IN ! R> #SRC ! R> SRC ! R> SID ! R> INCLUDE-POINTER !
   THROW ;
 VARIABLE INCLUDE-FILE-XT   ' INCLUDE-FILE INCLUDE-FILE-XT !XT
 : INCLUDED ( c-addr u --- )

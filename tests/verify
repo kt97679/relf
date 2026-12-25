@@ -328,11 +328,11 @@ echo "== the assembly engine =="
 # then native:str, native:fold and native:inline (644-646, found at 655).
 # The second time is a check (prompts/24): verify:skip-rows below names
 # any row the section emitted that this list lacks.
-SKIP_ROWS="asm:kernels asm:shell-image asm:core asm:diff:failed asm:shell
+SKIP_ROWS="asm:kernels asm:shell-image asm:core asm:io asm:diff:failed asm:shell
 asm:interactive:failed asm:fixpoint asm:fuzz-mismatches
 asm:forthfuzz:failures asm:intrfuzz:failures docs:sizes native:n1a
 native:prims native:headers native:kernel-cut native:compiler
-native:core native:kernel-bytes native:os native:os-ported
+native:core native:io native:kernel-bytes native:os native:os-ported
 native:signals native:shell-run native:shell-diff:failed
 native:shell-forth-errors:failed native:shell-bytes native:shell
 native:interactive:failed native:mrsh:failed native:posix:failed
@@ -398,6 +398,8 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
     if cmp -s /tmp/verify-asm-core.out /tmp/verify-c-core.out
     then emit asm:core identical
     else emit asm:core DIFFERS; fi
+    # (Iteration 1005) the terminal, the end of input and a source's errors
+    emit asm:io "$(bash tests/io/run relfasm64 forth/kernel64.img 2>&1 | tail -1 | tr -d '=' | sed 's/^ *//; s/ *$//')"
     rm -f /tmp/verify-asm-core.out /tmp/verify-c-core.out
     AD=$(THIS_SH="$PWD/relfshasm64" timeout 300 tests/diff/run-all 2>&1 | tail -1)
     emit asm:diff:failed "$(echo "$AD" | sed -n 's/.*, \([0-9]*\) failed.*/\1/p')"
@@ -480,6 +482,9 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
         cv=$({ cat tests/tester.fr; echo BYE; } | timeout 60 ./relf64 forth/kernel64.img 2>&1 | tr -d '\r')
         na=$({ cat tests/tester.fr; echo BYE; } | timeout 60 ./native-kernel 2>&1 | tr -d '\r')
         if [ -n "$cv" ] && [ "$cv" = "$na" ]; then emit native:core same; else emit native:core differ; fi
+        # (Iteration 1005) the I/O suite there - it has its own THEN and its own
+        # trap handler; the image named is not read
+        emit native:io "$(bash tests/io/run native-kernel forth/kernel64.img 2>&1 | tail -1 | tr -d '=' | sed 's/^ *//; s/ *$//')"
         emit native:kernel-bytes "$(wc -c < native-kernel | tr -d ' ')"
         # (Iteration 670) N4: the native kernel built by itself - its own build
         # script hosted by the native kernel - the same, byte for byte, as CV8 builds it
@@ -556,7 +561,7 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
             rm -f /tmp/verify-rill3-native.log
             emit native:rill3-bytes "$(wc -c < rill3-native | tr -d ' ')"
         else emit native:rill3 "not built"; emit native:rill3-bytes "not built"; fi
-    else emit native:core "not built"; emit native:kernel-bytes "not built"
+    else emit native:core "not built"; emit native:io "not built"; emit native:kernel-bytes "not built"
          emit native:rill3 "not built"; emit native:rill3-bytes "not built"
          emit native:os "not built"; emit native:os-ported "not built"; emit native:signals "not built"; emit native:str "not built"; emit native:locals "not built"; emit native:cmpbr "not built"; emit native:memop "not built"; emit native:slit "not built"; emit native:peep "not built"; emit native:data "not built"; emit native:ctab "not built"; emit native:inl "not built"; emit native:short "not built"; emit native:self-built "not built"; emit native:fold "not built"; emit native:inline "not built"; emit native:shell-run "not built"
          emit native:shell-diff:failed "not built"; emit native:shell-forth-errors:failed "not built"; emit native:shell-bytes "not built"; emit native:shell "not built"
