@@ -63,4 +63,25 @@ for pair in '::|()()' 'a:b:|(a)(b)' 'a:b::|(a)(b::)' 'a:b:c:|(a)(b:c:)' \
 done
 got=$(printf '%s\n' 'a:b\:' | "$THIS_SH" -c 'IFS=: read x y; printf "(%s)(%s)" "$x" "$y"')
 assert_output_equals "an escaped delimiter is text, and stays" "(a)(b:)" "$got"
+
+# A carriage return before the newline is the line's, as any character is: in every shell, and in POSIX. It was dropped
+# until 1010 - by read, and from a script on standard input - because the kernel's READ-LINE takes CRLF for a line's end.
+bytes() { od -An -c | tr -s ' \n' ' ' | sed 's/ $//'; }
+for how in pipe file; do
+    printf 'a\r\n\r\n b c\r\nd\r' > "$t/cr.txt"
+    cmd='read x; read -r y; read z w; read v; echo "$?"; printf "%s|" "$x" "$y" "$z" "$w" "$v"'
+    case $how in pipe) out=$(cat "$t/cr.txt" | "$THIS_SH" -c "$cmd" | bytes) ;; file) out=$("$THIS_SH" -c "$cmd" < "$t/cr.txt" | bytes) ;; esac
+    assert_output_equals "read keeps a CR ($how)" ' 1 \n a \r | \r | b | c \r | d \r |' "$out"
+done
+printf 'cat <<E\nl1\r\nE\nx="a\r\nb"; printf "%%s" "$x"\necho c\r\n' > "$t/cr.sh"
+want=' l 1 \r \n a \r \n b c \r \n'
+assert_output_equals "a script's CR, from a file" "$want" "$("$THIS_SH" "$t/cr.sh" | bytes)"
+assert_output_equals "a script's CR, from standard input" "$want" "$("$THIS_SH" < "$t/cr.sh" | bytes)"
+
+# A line longer than the first room for it, cut into fields and escapes by runs of characters (1010)
+"$THIS_SH" -c 'x=0123456789abcdef; x=$x$x$x$x$x$x$x$x; x=$x$x$x$x$x$x$x$x; x=$x$x$x$x$x$x$x$x; printf "%s\\q %s z\n" "$x" "$x"' > "$t/long.txt"
+out=$("$THIS_SH" -c 'read a b < "$1"; echo ${#a} ${#b}; read -r a b < "$1"; echo ${#a} ${#b}; IFS= read a < "$1"; echo ${#a}' sh "$t/long.txt")
+assert_output_equals "read: fields of 8192 characters" "8193 8194
+8194 8194
+16388" "$out"
 report

@@ -21,7 +21,7 @@ CREATE TRUE-BOX K-BOOL , -1 ,   CREATE FALSE-BOX K-BOOL , 0 ,      \ outside the
 : D-TEXT ( item --- t )   ?DUP IF D-BOXED R-ANY>TEXT ELSE S" none" R-TEXT THEN ;
 : D-STR ( item --- text )   DUP D-KIND K-TEXT = IF EXIT THEN  D-TEXT K-TEXT R-BOX ;
 : D-LIST ( item --- l )   DUP D-KIND K-LIST <> IF S" cm: a list was wanted" D-ERR THEN CELL+ @ ;
-: D-REC ( item --- r )   DUP D-KIND K-REC <> IF S" cm: a map was wanted" D-ERR THEN CELL+ @ ;
+: D-REC ( item --- r )   DUP D-KIND K-REC <> IF S" cm: a map was wanted" D-ERR THEN CELL+ @ R-LIVE ;   \ to go through (1010)
 : BOTH# ( a b --- a b f )   2DUP AND 1 AND ;
 : NUMERIC? ( item --- f )   \ a text that reads as a whole number: -?[0-9]+
   DUP D-KIND K-TEXT <> IF DROP 0 EXIT THEN  D-TEXT R-T@  OVER C@ [CHAR] - = IF 1 /STRING THEN
@@ -89,7 +89,7 @@ DEFER D-ENV-MAP ( --- item )   \ ENV>MAP, below: $env compared as the map it is 
   OVER ENV-BOX = IF SWAP DROP D-ENV-MAP SWAP THEN  DUP ENV-BOX = IF DROP D-ENV-MAP THEN
   OVER D-CLASS OVER D-CLASS <> IF 2DROP FALSE-BOX EXIT THEN
   DUP D-KIND K-BOOL = IF CELL+ @ SWAP CELL+ @ = D-BOOL EXIT THEN
-  DUP D-KIND K-REC = IF  R-DEEP?  CELL+ @ SWAP CELL+ @          \ maps entry by entry (973): the same keys, each one's
+  DUP D-KIND K-REC = IF  R-DEEP?  D-REC SWAP D-REC          \ maps entry by entry (973): the same keys, each one's
     OVER R-KEYS R-LEN OVER R-KEYS R-LEN <> IF 2DROP FALSE-BOX EXIT THEN   \ values equal as == takes them, in any
     DUP R-KEYS R-LEN 0 ?DO                                                 \ order - a map had equalled only itself
       DUP R-KEYS I R-AT CELL+ @  2 PICK R-FIND  DUP 0< IF DROP 2DROP FALSE-BOX UNLOOP EXIT THEN
@@ -101,13 +101,21 @@ DEFER D-ENV-MAP ( --- item )   \ ENV>MAP, below: $env compared as the map it is 
   D-BOXED SWAP D-BOXED SWAP R-CMP 0= D-BOOL ;   \ numbers for boxes, and [1 2] == [1 2] faulted
 : D!= ( a b --- c )   D== D-TRUE? 0= D-BOOL ;
 : D-IN ( x c --- f )   \ x in c: a list's item, a record's key, a text's part (835)
-  DUP D-KIND K-REC = IF D-REC SWAP D-TEXT SWAP R-HAS D-BOOL EXIT THEN
+  DUP D-KIND K-REC = IF CELL+ @ SWAP D-TEXT SWAP R-HAS D-BOOL EXIT THEN
   DUP D-KIND K-TEXT = IF D-TEXT SWAP D-TEXT R-CONTAINS D-BOOL EXIT THEN
   D-LIST DUP R-LEN 0 ?DO 2DUP I R-AT D-ITEM D== D-TRUE? IF 2DROP TRUE-BOX UNLOOP EXIT THEN LOOP  2DROP FALSE-BOX ;
 : T-IDX ( n count --- n' )   \ a text's character n: from the end when negative; past either end an error, as a list's
   OVER DUP 0< IF OVER + THEN  DUP 0< OVER 3 PICK < 0= OR IF   \ (966: "" had come back)
     DROP R-ERR> ." cm: index " SWAP . ." past a text of " R-.N ."  characters" R-ERR-NL -4002 THROW THEN  NIP NIP ;
-: U-COUNT0 ( c-addr u --- n )   0 ROT ROT OVER + SWAP ?DO I C@ CONT? 0= - LOOP ;   \ a text's characters, UTF-8 (879)
+\ A text's characters, UTF-8 (879): its bytes but for those that go on a character, 10xxxxxx - counted a cell at a time,
+\ each byte's answer in its lowest bit and the bits summed by a multiplication: :count of a text that grows had been
+\ 95 % of a program's time (1010)
+-1 0 255 UM/MOD NIP CONSTANT U-ONES   1 CELLS 1- 8 * CONSTANT U-SUM   \ a 1 in every byte; where their sum comes out
+: U-COUNT0 ( c-addr u --- n )
+  DUP ROT ROT  OVER + SWAP                                          ( n end p )
+  BEGIN 2DUP - 1 CELLS < 0= WHILE
+    DUP @ DUP 7 RSHIFT SWAP 6 RSHIFT INVERT AND U-ONES AND  U-ONES * U-SUM RSHIFT  >R ROT R> - ROT ROT  CELL+
+  REPEAT ?DO I C@ CONT? + LOOP ;
 : U-FROM ( c-addr u off k --- off' )   \ from byte off, a character's start, k characters on: where the next starts, or u
   >R BEGIN DUP 2 PICK < WHILE
     2 PICK OVER + C@ CONT? 0= IF R@ 0= IF NIP NIP R> DROP EXIT THEN R> 1- >R THEN  1+
@@ -127,15 +135,15 @@ VARIABLE UC-A  VARIABLE UC-U  VARIABLE UC-N  VARIABLE UC-I  VARIABLE UC-B  VARIA
   UC-B @ R@ UC-I @ - U-FROM  DUP UC-B !  R> UC-I ! ;
 : T-CHAR ( t i --- t2 )   >R DUP R-T@ R@ U-START  OVER R-T@ R> 1+ U-START  R-TSLICE ;   \ character i, its bytes
 : D-AT ( a i --- item )   \ a list's item, a text's character, a record's value
-  OVER D-KIND K-REC = IF D-TEXT SWAP D-REC R-GET D-ITEM EXIT THEN
+  OVER D-KIND K-REC = IF D-TEXT SWAP CELL+ @ R-GET D-ITEM EXIT THEN
   OVER D-KIND K-TEXT = IF D>N SWAP D-TEXT DUP R-T@ U-COUNT ROT SWAP T-IDX T-CHAR K-TEXT R-BOX EXIT THEN
   D>N SWAP D-LIST SWAP R-AT D-ITEM ;   \ R-AT counts a negative from the end, once (966: twice - [a b c][-4] was c)
 : D-DEL ( x i --- )   \ del x[i]: a list's item, a map's key, taken out in place (905)
-  OVER D-KIND K-REC = IF D-TEXT SWAP D-REC R-REC-DEL EXIT THEN
+  OVER D-KIND K-REC = IF D-TEXT SWAP CELL+ @ R-REC-DEL EXIT THEN
   OVER D-KIND K-LIST = IF D>N SWAP D-LIST SWAP R-DEL EXIT THEN
   2DROP S" cm: del takes an item of a list or a map" R-FAIL ;
 : D-SET ( x i v --- )   \ x[i] = v
-  D-BOXED ROT  DUP D-KIND K-REC = IF D-REC ROT D-TEXT SWAP R-PUT EXIT THEN
+  D-BOXED ROT  DUP D-KIND K-REC = IF CELL+ @ ROT D-TEXT SWAP R-PUT EXIT THEN
   D-LIST ROT D>N R-SET ;
 \ $env a map (969): the process's environment, made a map each time a map's operation, a print or merge wants it.
 \ Its $env[NAME] reads the name alone, as it did

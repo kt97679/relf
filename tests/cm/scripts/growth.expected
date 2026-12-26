@@ -14,4 +14,21 @@ the same
 500 2000
 $ ¢ € 𐍈 àé 3 6
 equal equal not equal not equal not equal equal not not equal not not not not 
+14 [k0: 0  k3: 3  k6: 6  k9: 9  k12: 12  k15: 15  k18: 18  k21: 21  k24: 24  k27: 27  k30: 30  k33: 33  k36: 36  k39: 39]
+13 k3 k6 k9 k12 k15 k18 k21 k24 k27 k30 k33 k36 k0
+k3 is gone
+other 12 false
+true none
+[:] 0
+[k1: 1]
+0 1 7 8 9 7 9 9
+true
+short
+3
+last
+at the end: ''
+13390
+5
+3
+4
 status 0

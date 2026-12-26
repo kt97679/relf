@@ -34,19 +34,15 @@ CREATE QMASK -2882295145812721665 , -5188146765764755456 ,   \ a bit each, 0 to 
   DUP @ @ 0 ?DO  I IF BL OUT-EMIT BL OUT-EMIT THEN                                                 \ kernel's would miss $( )'s text (896)
     DUP @ R-ITEMS I CELLS + @ SHOW-KEY  S" : " OUT-TYPE  DUP CELL+ @ R-ITEMS I CELLS + @ SHOW-IN  LOOP DROP
   [CHAR] ] OUT-EMIT ;
-24 BUFFER: NB
-: N-TYPE ( n --- )   \ a whole number's digits, no text made (898): # and #S divide double cells, and R-NUM made a text
-  DUP 0< IF  DUP ABS 0< IF R-NUM R-T@ OUT-TYPE EXIT THEN  [CHAR] - OUT-EMIT ABS  THEN
-  NB 24 + SWAP  BEGIN  0 10 UM/MOD >R  [CHAR] 0 + SWAP 1- TUCK C!  R> ?DUP 0= UNTIL   \ UM/MOD: one primitive; /MOD was SM/REM, FM/MOD, DABS
-  NB 24 + OVER - OUT-TYPE ;
-: CT-FLUSH' ( --- )   CT-HELD @  0 CT-HELD !  D>N R-NUM R-T@ CT+  10 SP@ 1 CT+ DROP ;   \ printed where held - not by
+: N-TYPE ( n --- )   N-DIGITS OUT-TYPE ;   \ no text made (898)
+: CT-FLUSH' ( --- )   CT-HELD @  0 CT-HELD !  D>N DUP ABS 0 <# #S ROT SIGN #> CT+  10 SP@ 1 CT+ DROP ;   \ printed where held - not by
   \ N-TYPE, whose buffer may hold the number whose printing flushes it: put 1; put 2 had made 1 and 1
 ' CT-FLUSH' IS CT-FLUSH
 : CT-OWN ( --- )   CT-HELD @ IF CT-FLUSH THEN ;   \ before a text of its own is made after it in CT-BUF
 : SHOW-IMPL ( item --- )
   DUP 0= IF DROP S" none" OUT-TYPE EXIT THEN  DUP ENV-BOX = IF DROP ENV>MAP THEN   \ $env, a map (969: it recursed)
   DUP D-KIND  DUP K-LIST = IF DROP CELL+ @ SHOW-LIST EXIT THEN
-  DUP K-REC = IF DROP CELL+ @ SHOW-MAP EXIT THEN
+  DUP K-REC = IF DROP D-REC SHOW-MAP EXIT THEN
   DUP K-BLOCK = IF 2DROP S" <block>" OUT-TYPE EXIT THEN
   DUP K-NUM = IF DROP D>N N-TYPE EXIT THEN
   K-UPV = IF UPV@ RECURSE EXIT THEN

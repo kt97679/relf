@@ -28,8 +28,8 @@ ext:4byte 1
 ext:8byte 1
 forthfuzz:failures 0
 i386:utf8:failed 0
-image-sum:kernel32-shell.img 139208887/93907
-image-sum:kernel64-shell.img 761795276/100947
+image-sum:kernel32-shell.img 2887706391/93971
+image-sum:kernel64-shell.img 418332854/101003
 image:4byte-fixpoint reproduces
 image:8byte-fixpoint reproduces
 image:narrow-host reproduces
@@ -76,7 +76,7 @@ native:peep same
 native:posix:failed 0
 native:prims same
 native:rill3 258/258
-native:rill3-bytes 302808
+native:rill3-bytes 302824
 native:self-built same
 native:shell 1
 native:shell-bytes 345432
@@ -103,19 +103,19 @@ selfhost:relfsh 10_of_10
 selfhost:sh 10_of_10
 shell:4byte 1
 shell:8byte 1
-shell:assertions 2385
+shell:assertions 2390
 shell:dead-words 0
 shell:files 96
 shell:host-sh-tests 0
 size:asm-engine 18552
-size:asm-shell 119515
+size:asm-shell 119571
 size:engine-code-i386 31585
 size:engine-code-x86_64 30354
-size:i386 127107
-size:image-i386 93907
-size:image-rill3 88903
-size:image-x86_64 100947
-size:x86_64 134507
+size:i386 127171
+size:image-i386 93971
+size:image-rill3 89159
+size:image-x86_64 101003
+size:x86_64 134563
 toolchain:cc cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
 toolchain:cflags <unset>
 verify:skip-rows complete

@@ -29,7 +29,7 @@ VARIABLE TB  VARIABLE TB#  VARIABLE TB-CAP
 : ECHO ( args --- )   DUP #ARGS 0 ?DO  I IF BL OUT-EMIT THEN  DUP I ARGN SHOW  LOOP DROP R-NL ;   \ a newline, no carriage return (882): files and pipes get lines
 : PUTS ( args --- )   DUP #ARGS 0 ?DO  DUP I ARGN PUT  LOOP DROP ;
 : COUNT-OF ( args --- )   DUP #ARGS 1 <> IF S" cm: count takes no words after it - $v :count" R-FAIL THEN  0 ARGN
-  DUP D-KIND DUP K-LIST = IF DROP CELL+ @ @ ELSE DUP K-REC = IF DROP CELL+ @ @ @ ELSE
+  DUP D-KIND DUP K-LIST = IF DROP CELL+ @ @ ELSE DUP K-REC = IF DROP D-REC @ @ ELSE
   K-TEXT = IF CELL+ @ R-T@ U-COUNT ELSE S" cm: count takes a list, a map or a text - count of a number's digits is count of its text" R-FAIL THEN THEN THEN  D-NUM PUT ;
 : RANGE-OF ( args --- )   DUP #ARGS 1 <> IF S" cm: range takes one number" R-FAIL THEN
   0 ARGN D>N 0 MAX 0 ?DO I D-NUM PUT LOOP ;   \ none for a negative, as for 0 (966: ?DO ran -1 times round, for ever)
@@ -37,16 +37,16 @@ VARIABLE TB  VARIABLE TB#  VARIABLE TB-CAP
   DUP #ARGS 2 <> IF S" cm: merge takes one map - $m :merge $m2" R-FAIL THEN
   R-NEW-RECORD K-REC R-BOX  SWAP
   2 0 DO  DUP I ARGN  DUP ENV-BOX = IF DROP ENV>MAP THEN  DUP D-KIND K-REC <> IF S" cm: merge takes a map - $m :merge $m2" R-FAIL THEN
-    CELL+ @  DUP @ @ 0 ?DO  DUP @ R-ITEMS I CELLS + @  OVER CELL+ @ R-ITEMS I CELLS + @
+    D-REC  DUP @ @ 0 ?DO  DUP @ R-ITEMS I CELLS + @  OVER CELL+ @ R-ITEMS I CELLS + @
       4 PICK ROT ROT D-SET  LOOP DROP  LOOP DROP PUT ;
 : WITH-MAP ( item --- item )   DUP ENV-BOX = IF DROP ENV>MAP THEN
   DUP D-KIND K-REC <> IF S" cm: with takes a map of defaults - $opts :with [width: 1]" R-FAIL THEN ;
 : WITH-NO ( defs r k --- )   \ a key the defaults have not: it and theirs said
   NIP R-ERR> ." cm: no key " CELL+ @ R-T@ TYPE ."  in :with's defaults - its keys:"
-  CELL+ @ DUP @ @ 0 ?DO  SPACE DUP @ R-ITEMS I CELLS + @ CELL+ @ R-T@ TYPE  LOOP DROP  R-ERR-NL -4004 THROW ;
+  D-REC DUP @ @ 0 ?DO  SPACE DUP @ R-ITEMS I CELLS + @ CELL+ @ R-T@ TYPE  LOOP DROP  R-ERR-NL -4004 THROW ;
 : WITH-OF ( args --- )   \ $opts with $defaults (980): a new map, the defaults with the options over them - each
   DUP #ARGS 2 <> IF S" cm: with takes a map of defaults - $opts :with [width: 1]" R-FAIL THEN   \ option's key one
-  DUP 0 ARGN WITH-MAP  OVER 1 ARGN WITH-MAP  OVER CELL+ @             \ of theirs: a misspelt name an error, not a
+  DUP 0 ARGN WITH-MAP  OVER 1 ARGN WITH-MAP  OVER D-REC             \ of theirs: a misspelt name an error, not a
   DUP @ @ 0 ?DO  DUP @ R-ITEMS I CELLS + @  DUP 3 PICK D-IN D-TRUE? 0= IF WITH-NO THEN DROP  LOOP DROP   \ key added
   ARGL SWAP ARG SWAP ARG NIP MERGE-OF ;
 \ ---- an element of a list or a map (865): a list keeps its items as they are - not boxed, as rill2's
@@ -110,11 +110,13 @@ VARIABLE RDK-CAP  RDK-MAX RDK-CAP !   ' RDK >BODY START @ - CONSTANT RDK'   \ gr
 : MATCH-OF ( args --- )   \ $text :match pattern: status 0 if the whole text matches - * ? [...], as a glob's (877)
   DUP #ARGS 2 <> IF S" cm: match takes one pattern - quote it, or it is globbed" R-FAIL THEN
   DUP 0 ARGN D-TEXT SWAP 1 ARGN D-TEXT R-GLOB? 0= 1 AND STATUS ! ;
-: STDIN-LINE ( --- item )   \ read name: a line of stdin, a byte at a time, so what comes after it is left for the
-  PAD 0 1 WRITE DROP  0                             \ next reader - status 0, or 1 at the end with nothing read (886)
-  BEGIN  DUP 4096 = IF S" cm: read: a line too long" R-FAIL THEN
-    DUP GE-BUF + 1 0 READ 1 = WHILE  DUP GE-BUF + C@ 10 = IF GE-BUF SWAP R-TEXT K-TEXT R-BOX 0 STATUS ! EXIT THEN  1+
-  REPEAT  DUP 0= 1 AND STATUS !  GE-BUF SWAP R-TEXT K-TEXT R-BOX ;
+: LINE-IN ( --- item -1 | 0 )   \ a line of stdin, any length, and none of what follows it, which is the next reader's:
+  PAD 0 1 WRITE DROP  TXT(                          \ a program's in the body, a second read's. None at the end (977)
+  BEGIN  4096 TB-ROOM  TB @ TB# @ + 4096 0 READ-RAW-LINE DROP          ( u any )
+    OVER TB# +!  SWAP 4096 = OVER AND WHILE DROP REPEAT              \ a line longer than that: go on
+  TB# @ OR IF )TXT -1 ELSE 0 THEN ;
+: STDIN-LINE ( --- item )   \ read name: a line of stdin - status 0, or 1 at the end with nothing read (886)
+  LINE-IN IF 0 ELSE S" " TXT 1 THEN STATUS ! ;
 : GLOB-OF ( args --- )   \ glob pattern...: each path a pattern matches, sorted, put - none, none put (899): a pattern
   \ made with values, as "$dir/*.cm", since a plain word has no $ in it - and a plain word with * or ? globs still
   DUP #ARGS 0 ?DO  DUP I ARGN D-TEXT R-GLOB  DUP R-LEN 0 ?DO  DUP R-ITEMS I CELLS + @ PUT  LOOP DROP  LOOP DROP ;   \ its items boxed already

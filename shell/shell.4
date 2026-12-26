@@ -248,7 +248,7 @@ LINE-MAX BUFFER: DRAIN-BUF
 : DRAIN-LINE ( fid --- )
 \ Read and discard up to and including the next newline.
   BEGIN
-    DRAIN-BUF LINE-MAX 2 PICK READ-LINE DROP   ( fid u flag )
+    DRAIN-BUF LINE-MAX 2 PICK READ-RAW-LINE DROP   ( fid u flag )
     SWAP LINE-MAX = AND 0=
   UNTIL DROP ;
 
@@ -270,14 +270,14 @@ VARIABLE GL-ANY
 : READ-LINE-INTO ( off body fid --- u flag )
 \ Read one line from fid into the growing buffer described at body,
 \ starting at offset off. u excludes the newline; flag is false only at
-\ end of file. READ-LINE never reads past the newline, so when a read
+\ end of file. READ-RAW-LINE never reads past the newline, so when a read
 \ fills the room it was given, the rest of the line is still waiting:
 \ grow and read again. A read that fills it exactly is followed by one
 \ that returns just the newline.
   SHADOW{ GL-OFF GL-BODY GL-FID | GL-N GL-K GL-ANY }
   0 LONG-LINE? !
   BEGIN
-    GL-ROOM DUP GL-K ! GL-FID @ READ-LINE DROP   ( u flag )
+    GL-ROOM DUP GL-K ! GL-FID @ READ-RAW-LINE DROP   ( u flag )
     GL-ANY @ OR GL-ANY !
     DUP GL-N @ + GL-N !
     GL-K @ =                                     ( full? )
@@ -3185,9 +3185,9 @@ VARIABLE RD-RAW?
 VARIABLE RD-EOF?
 VARIABLE RD-POS
 VARIABLE RD-VI
-: RD-EMIT ( c --- )   \ a character of the field being built
-  RD-FLEN @ 2 + ENSURE-BUFFER READ-FIELD
-  READ-FIELD RD-FLEN @ + C!  1 RD-FLEN +! ;
+: RD-TAKE ( u --- )   \ that many characters, as they stand, into the field being built
+  RD-FLEN @ OVER + 2 + ENSURE-BUFFER READ-FIELD
+  READ-BUF RD-POS @ +  READ-FIELD RD-FLEN @ +  2 PICK MOVE  DUP RD-FLEN +!  RD-POS +! ;
 
 : RD-ESCAPED? ( --- f )   \ is the character at RD-POS quoted by a backslash
   RD-RAW? @ IF 0 EXIT THEN
@@ -3235,31 +3235,24 @@ VARIABLE RD-VI
 
 VARIABLE RD-LAST-ESC   \ where the last escaped character landed, or -1
 
+: RD-PLAIN ( last? --- u )   \ from RD-POS on, how many characters stand for themselves
+  \ Up to a backslash, and in any field but the last up to an IFS character. A backslash escapes what follows it
+  \ even when it is in IFS itself: with `IFS='\'`, `a\b` is the one field `ab` in dash and bash (Iteration 460)
+  READ-BUF RD-POS @ +  RD-LEN @ RD-POS @ -                          ( last? c-addr n )
+  ROT IF  RD-RAW? @ IF NIP EXIT THEN  TUCK 92 SCAN NIP - EXIT THEN
+  OVER + OVER                                                       ( from end p )
+  BEGIN 2DUP - WHILE
+    DUP C@ DUP 92 = RD-RAW? @ 0= AND SWAP IFS-CHAR? OR 0=
+  WHILE 1+ REPEAT THEN  NIP SWAP - ;
+
 : RD-FIELD ( last? --- )   \ one field from RD-POS, escapes removed
   0 RD-FLEN !  -1 RD-LAST-ESC !
   BEGIN
-    RD-POS @ RD-LEN @ < IF
-      \ A backslash escapes what follows it even when the backslash is
-      \ itself an IFS character - it never delimits: with `IFS='\'`,
-      \ `a\b` is the one field `ab` in dash and bash, and the IFS test
-      \ came first here, so it split (Iteration 460, yash
-      \ read-p.tst:185).
-      DUP IF -1 ELSE
-        RD-ESCAPED? IF -1 ELSE READ-BUF RD-POS @ + C@ IFS-CHAR? 0= THEN
-      THEN
-    ELSE 0 THEN
+    DUP RD-PLAIN RD-TAKE
+    RD-POS @ RD-LEN @ < IF RD-ESCAPED? ELSE 0 THEN
   WHILE
-    RD-ESCAPED? IF
-      1 RD-POS +!
-      RD-POS @ RD-LEN @ < IF
-        RD-FLEN @ RD-LAST-ESC !
-        READ-BUF RD-POS @ + C@ RD-EMIT  1 RD-POS +!
-      THEN
-    ELSE
-      READ-BUF RD-POS @ + C@ RD-EMIT  1 RD-POS +!
-    THEN
-  REPEAT
-  DROP ;
+    1 RD-POS +!  RD-POS @ RD-LEN @ < IF RD-FLEN @ RD-LAST-ESC !  1 RD-TAKE THEN
+  REPEAT DROP ;
 
 : RD-TRIM-WS ( n --- n' )   \ n, less READ-FIELD's trailing IFS whitespace
   BEGIN DUP 0 > IF DUP 1- READ-FIELD + C@ RD-IFS-WS? ELSE 0 THEN WHILE 1- REPEAT ;

@@ -67,19 +67,11 @@ BASE @  DECIMAL
 
 VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
 : RL-END ( c-addr p nl? flag ior --- u2 flag ior )
-\ READ-LINE's result from its end pointer p. When the line ended at a
-\ newline (nl?), a CR just before it is part of the terminator: CRLF
-\ files read as plain lines. A line cut short by the buffer keeps a
-\ trailing CR, because nothing says it is the end: stripping it made a
-\ full buffer look one short, and a caller growing its buffer took the
-\ line for finished (Iteration 249).
-  >R >R >R OVER -
-  R> DUP RL-NEWLINE? !                   \ the shell's `read` needs this
-  IF DUP IF 2DUP + 1- C@ 13 = IF 1- THEN THEN THEN
-  SWAP DROP R> R> ;
+\ READ-RAW-LINE's result from its end pointer p.
+  >R >R RL-NEWLINE? !  SWAP -  R> R> ;
 
 : RL-BYTES ( c-addr u1 fid --- u2 flag ior )
-\ READ-LINE a byte at a time, for a descriptor that cannot seek: a
+\ READ-RAW-LINE a byte at a time, for a descriptor that cannot seek: a
 \ byte read past the newline could not be given back, and a pipe or a
 \ terminal is shared with whatever runs next.
   >R OVER + OVER                         ( c-addr end p  R: fid )
@@ -99,7 +91,7 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
   REPEAT
   SWAP DROP 0 -1 0 R> DROP RL-END ;
 
-: READ-LINE ( c-addr u1 fid --- u2 flag ior )
+: READ-RAW-LINE ( c-addr u1 fid --- u2 flag ior )
 \ Read a line of at most u1 characters; the newline ends it and is not
 \ stored. flag is false only at end of file.
 \
@@ -126,6 +118,17 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
     R> R> R> 2DROP DROP 0                ( c-addr nl? i 0 )
   THEN
   >R ROT DUP ROT + ROT -1 R> RL-END ;
+
+: READ-LINE ( c-addr u1 fid --- u2 flag ior )
+\ READ-RAW-LINE, for a text read by its lines: a CR before the newline is
+\ part of the terminator, so CRLF files read as plain lines. The shell's
+\ `read` had its lines from here, and lost a CR that was the data's
+\ (Iteration 1010). One that ends a line the buffer cut short stays:
+\ nothing says that is the end (249).
+  2 PICK >R  READ-RAW-LINE                 ( u flag ior  R: c-addr )
+  RL-NEWLINE? @ IF
+    2 PICK ?DUP IF R@ + 1- C@ 13 = IF ROT 1- ROT ROT THEN THEN
+  THEN  R> DROP ;
 
 : W! ( w a-addr --- )
 \ Store the low 16 bits of w at a-addr, little-endian.

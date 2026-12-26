@@ -23,7 +23,7 @@ self-hosting (docs/GOALS.md). What it is today:
   `read -d`, `trap -p`, `cd -e` and `test`'s `<` `>` `-nt` `-ot` `-ef`.
   On yash's and busybox's test suites it passes more cases than dash
   does, and all of yash's that dash passes (docs/DASH.md). The whole
-  shell is one static file of 119,515 bytes on the assembly engine, and
+  shell is one static file of 119,571 bytes on the assembly engine, and
   `forth` drops from it into the live system it is written in: every
   word, compiler included, is there to extend it.
 - **A native back end** (docs/NATIVE.md): the same Forth compiled to
@@ -35,6 +35,8 @@ self-hosting (docs/GOALS.md). What it is today:
   or its prompt (`make rill3-native` builds it as one native x86-64 file): commands whose arguments and pipes carry values (texts,
   numbers, lists, maps, blocks) as well as bytes, words read as Forth reads
   them. docs/REFERENCE.md is the language; `sh tests/cm/run` its suite.
+  As native code it takes one to six times Python's time on small programs
+  (`python3 tools/cm-langs.py`), and starts in a third of a millisecond.
 
 The Forth passes the CORE tests (John Hayes' core.fr, as adapted in
 tests/tester.fr) on both engines and both cell widths; beyond CORE it

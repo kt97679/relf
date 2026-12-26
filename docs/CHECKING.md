@@ -328,6 +328,7 @@ does it by itself.
     python3 tools/dup-scan.py             # logic repeated across definitions (510)
     python3 tools/coverage.py             # which words the suites never enter
     python3 tools/cm-bench.py             # rill3: dispatches and time of its scripts
+    python3 tools/cm-langs.py             # rill3 beside Python on eight small programs (1010)
     python3 tools/cm-code-diff.py OLD.img # rill3: what each script compiles to,
                                           # against another image's - unchanged?
 

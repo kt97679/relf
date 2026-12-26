@@ -44,7 +44,11 @@ DEFER R-FULL   \ the arena full: R-FULL-IMPL below says why, and where (791)
 : R-TEXT ( c-addr u --- t )   DUP CELL+ R-ALLOT >R  DUP R@ !  R@ CELL+ SWAP MOVE  R> ;
 : R-T@ ( t --- c-addr u )   DUP CELL+ SWAP @ ;
 
-: R-NUM ( n --- t )   DUP ABS 0 <# #S ROT SIGN #> R-TEXT ;
+24 BUFFER: NB
+: N-DIGITS ( n --- c-addr u )   \ as it is written, in NB: # and #S divide double cells, with a call for each part (898)
+  DUP ABS  NB 24 + SWAP  BEGIN  0 10 UM/MOD >R  48 + SWAP 1- TUCK C!  R> ?DUP 0= UNTIL
+  SWAP 0< IF 1- 45 OVER C! THEN  NB 24 + OVER - ;
+: R-NUM ( n --- t )   N-DIGITS R-TEXT ;
 VARIABLE RC-N   VARIABLE RC-T   VARIABLE RC-P
 : R-CONCAT ( t1 .. tn n --- t )   \ n texts joined, the deepest first
   RC-N !  0  RC-N @ 0 ?DO  I 1+ PICK @ +  LOOP
@@ -176,8 +180,13 @@ DEFER R-CONT>TEXT-D   \ a list's or a record's text: R-CONT>TEXT, below (793)
 VARIABLE RK-A  VARIABLE RK-U   \ a key's bytes, while it is looked for (775)
 
 \ records
-: R-NEW-RECORD ( --- r )   \ keys, values, and a hash table and its size (0 0: none yet; gene rechash, 750)
-  4 CELLS R-ALLOT  R-NEW-LIST OVER !  R-NEW-LIST OVER CELL+ !  0 OVER 2 CELLS + !  0 OVER 3 CELLS + ! ;
+: R-NEW-RECORD ( --- r )   \ keys, values, a hash table and its size (0 0: none yet; gene rechash, 750), how many dead (1010)
+  5 CELLS R-ALLOT  R-NEW-LIST OVER !  R-NEW-LIST OVER CELL+ !  0 OVER 2 CELLS + !  0 OVER 3 CELLS + !  0 OVER 4 CELLS + ! ;
+\ A key deleted from a map that has a table stays in its place, dead - this box for it and for its value: a text of -1
+\ bytes, which no key looked for is - until half are, or until its entries are gone through in order (R-LIVE). To take
+\ it out at once had moved every entry after it and hashed every key again: 16,000 deleted one by one, 15 s (1010)
+CREATE R-DEAD  K-TEXT , 0 ,   CREATE R-DEAD-T  -1 ,
+: R-DEAD# ( r --- a )   4 CELLS + ;
 : R-KEYS ( r --- l )   @ ;
 : R-VALS ( r --- l )   CELL+ @ ;
 : R-HASH ( t --- h )   R-T@ OVER + SWAP 2166136261 ROT ROT ?DO I C@ XOR 16777619 * LOOP ;   \ FNV-1a: its low 32 bits the same, no mask per byte (775)
@@ -196,7 +205,7 @@ VARIABLE RH-R  VARIABLE RH-K
 : RH-POW2 ( n --- p )   1 BEGIN 2DUP > WHILE 2* REPEAT NIP ;
 : RH-FILL ( r --- )   \ every key r has, into its table
   DUP RH-TABLE OVER RH-CAP CELLS ERASE
-  DUP @ R-LEN 0 ?DO  DUP @ I R-AT R-UNBOX DROP OVER RH-PROBE  I 1+ SWAP !  LOOP DROP ;
+  DUP @ R-LEN 0 ?DO  DUP @ I R-AT DUP R-DEAD = IF DROP ELSE CELL+ @ OVER RH-PROBE  I 1+ SWAP ! THEN  LOOP DROP ;
 : RH-BUILD ( r cap --- )   \ a table of cap slots
   OVER 3 CELLS + !  DUP RH-CAP CELLS R-ALLOT OVER 2 CELLS + !  RH-FILL ;
 : RH-MAINTAIN ( r --- )   \ a key was added: past G-RECHASH keys a table, kept at most half full
@@ -223,11 +232,18 @@ VARIABLE RH-R  VARIABLE RH-K
 : R-DEL ( l i --- )   \ the item at i taken out, those after it moved down: in place (905)
   OVER @ OVER U> 0= IF R-INDEX THEN
   >R DUP R-ITEMS R@ 1+ CELLS +  OVER R-ITEMS R@ CELLS +  2 PICK @ R> - 1- CELLS MOVE  -1 SWAP +! ;
-: R-REC-DEL ( key r --- )   \ a key and its value taken out; its table, if it has one, filled again (905) -
-  \ in place: a new one a key had been 512 KB each of a map of 16,000 (1008)
+: R-SQUASH ( l --- )   \ a list without its dead
+  DUP R-ITEMS DUP  2 PICK @ 0 ?DO                              ( l from to )
+    OVER @ DUP R-DEAD = IF DROP ELSE OVER ! CELL+ THEN  SWAP CELL+ SWAP  LOOP
+  NIP OVER R-ITEMS - 1 CELLS / SWAP ! ;
+: R-LIVE ( r --- r )   \ a map whose entries are about to be gone through: none of them dead
+  DUP R-DEAD# @ IF  DUP @ R-SQUASH  DUP R-VALS R-SQUASH  0 OVER R-DEAD# !  DUP RH-FILL  THEN ;
+: R-REC-DEL ( key r --- )   \ a key and its value taken out (905)
   2DUP R-FIND DUP 0< IF DROP DROP R-ERR> ." cm: no key " R-TYPE R-ERR-NL -4003 THROW THEN
-  ROT DROP  2DUP SWAP R-KEYS SWAP R-DEL  OVER R-VALS SWAP R-DEL
-  DUP RH-TABLE IF RH-FILL ELSE DROP THEN ;
+  ROT DROP                                                     ( r i )
+  OVER RH-TABLE 0= IF  2DUP SWAP R-KEYS SWAP R-DEL  SWAP R-VALS SWAP R-DEL  EXIT THEN
+  R-DEAD-T R-DEAD CELL+ !  2DUP SWAP R-KEYS SWAP R-DEAD ROT ROT R-SET  OVER R-VALS SWAP R-DEAD ROT ROT R-SET
+  1 OVER R-DEAD# +!  DUP R-DEAD# @ 2* OVER @ R-LEN > IF R-LIVE THEN DROP ;
 
 CREATE RN-T 40 ALLOT
 : RN-UPPER ( a u --- a' u )   \ hex digits in capitals: the kernel's >NUMBER knows no others (782)
@@ -684,7 +700,7 @@ VARIABLE G-RLOW  VARIABLE GW  VARIABLE GW#  VARIABLE GW-CAP
   DUP @ 0 ?DO  DUP 2 CELLS + @ I CELLS +  DUP @ G-BOX SWAP !  LOOP ;
 : G-REC ( r --- r' )   \ a record: its keys and values, and its hash table as it is (indices, no pointers)
   DUP G-IN? 0= IF EXIT THEN  DUP G-FWD? IF @ EXIT THEN
-  4 CELLS G-MOVE
+  5 CELLS G-MOVE
   DUP @ G-LIST OVER !  DUP CELL+ @ G-LIST OVER CELL+ !
   DUP 2 CELLS + @ IF  DUP 2 CELLS + @  OVER 3 CELLS + @ CELLS  DUP G-ALLOT  DUP >R SWAP MOVE  R> OVER 2 CELLS + !  THEN ;
 : G-COPY-IMPL ( a kind --- a' )

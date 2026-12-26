@@ -85,13 +85,16 @@ times dash's time - 25 to 120 at Iteration 491, more than half of the
 difference made at 1008 and 1009 (PERFORMANCE.md); the native shell takes
 one to four times dash's, and whatever starts a process costs the same
 everywhere. Dearer than that: a name that is not set, looked for in the
-environment too every time, and an assignment before a builtin.
+environment too every time, and an assignment before a builtin. Cheaper:
+`while read -r line` over a file of 100,000 lines takes dash 1.3 s, a
+call for each byte; relfsh 0.95 and relfsh-native 0.20, reading a block
+and seeking back to where the line ended (1010).
 
 ### Size and startup
 
     dash                              129,648 bytes, with the C library outside it
-    relfshasm64, the assembly engine  119,515
-    relfsh64, the C engine            134,523
+    relfshasm64, the assembly engine  119,571
+    relfsh64, the C engine            134,579
     relfsh-native                     345,432
 
     startup, -c :     dash 1.43 ms   relfsh64 0.41   relfsh-native 0.32   bash 2.12

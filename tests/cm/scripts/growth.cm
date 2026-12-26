@@ -54,3 +54,27 @@ for p @[[1 '1'] [1 '01'] [1 1.0] ['a' 'a'] ['' 0] [[1 2] [1 2]] [[1 2] [2 1]] [[
     if $(( $p[0] == $p[1] )) { printf 'equal ' } else { printf 'not ' }
 }
 echo
+# keys deleted from a map that has a table stay in it, dead, until half are or the map is gone through (1010)
+var d [:]
+for i @(range 40) { $d :set "k$i" $i }
+for i @(range 40) { if $(( $i % 3 != 0 )) { $d :del "k$i" } }
+echo $($d :count) $d
+$d :del k0; $d :set k0 again; $d :del k39
+echo $($d :count) @($d :keys)
+$d :del k3
+$d :has k3 || echo k3 is gone
+var e @($d :merge [k6: other]); $d :del k6; $d :del k9
+echo $e[k6] $($e :count) $(( $e == $d ))
+$e :del k6; $e :del k9
+echo $(( $e == $d )) $($d :get k6 none)
+for k @($d :keys) { $d :del $k }
+echo $d $($d :count); $d :set k1 1; echo $d
+# a text's characters, counted eight bytes at a time and what is over one by one
+echo $('' :count) $('é' :count) $('1234567' :count) $('12345678' :count) $('123456789' :count) $('жжжжжжж' :count) $('€2345678€' :count) $('abcdefg😀h' :count)
+# a line of any length, by read as by each
+var long ""; for i @(range 500) { set long "$long$i, a line of any length; " }
+echo $long > /tmp/cm-long.txt; echo short >> /tmp/cm-long.txt; printf 'cr\r\nlast' >> /tmp/cm-long.txt
+var x ""
+{ read x; echo $(( $x == $long )); read x; echo $x; read x; echo $($x :count); read x; echo $x; read x || echo "at the end: '$x'" } < /tmp/cm-long.txt
+each l { echo $($l :count) } < /tmp/cm-long.txt
+rm /tmp/cm-long.txt
