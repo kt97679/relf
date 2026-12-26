@@ -6,35 +6,38 @@ construct matrix and both corpora compare with it, alongside bash. This
 file is where the comparison stands (§1), how dash runs a script, read
 from its source (§2), and what was taken from it and what was not (§3).
 
-## 1. Where this shell stands (measured at Iteration 491)
+## 1. Where this shell stands (measured at Iteration 1009)
 
 ### Correctness
 
 | suite | this shell | dash |
 |---|---|---|
-| yash 2.56.1's POSIX tests | **1752 passed**, 23 failed | 1650 passed, 125 failed |
-| busybox's ash tests | **255 passed**, 102 failed | 231 passed, 126 failed |
-| differential cases (against bash and dash) | 131 of 131 | - |
+| yash 2.56.1's POSIX tests | **1761 passed**, 14 failed | 1650 passed, 125 failed |
+| busybox's ash tests | **259 passed**, 98 failed | 233 passed, 124 failed |
+| differential cases (against bash and dash) | 132 of 132 | - |
 | construct matrix | 421 passed, 1 inconclusive | - |
-| POSIX, mrsh | 46 and 21, none failed | - |
+| POSIX, mrsh | 47 and 20, none failed | - |
 
-Of the cases dash passes, this shell fails two of yash's - alias torture
-tests - and two of busybox's: a timing race in `signal1`, and
-`var_leaks`, a deliberate choice (below). Neither corpus shows a crash
-or a hang.
+Every case of yash's that dash passes, this shell passes. Three of
+busybox's it does not: `signal1`, a race; `var_leaks`, a deliberate
+choice (below); and `subshell`, where `(trap)` lists the traps the parent
+has, as XCU trap has it since POSIX.1-2024, and as bash and yash do;
+busybox does that in `$(trap)` alone, dash nowhere. Neither corpus shows
+a crash or a hang.
 
 ### Features
 
-All 31 POSIX special and regular builtins, including `fg` and `bg` with
+All the POSIX special and regular builtins, including `fg` and `bg` with
 real job control. Of dash's `set -o` options this shell has `allexport
-errexit monitor notify noclobber noexec noglob nounset verbose xtrace`,
-and not `ignoreeof`, `vi`, `emacs`, `privileged`, `nolog` or `debug`
+errexit ignoreeof monitor notify noclobber noexec noglob nounset verbose
+xtrace`, and not `vi`, `emacs`, `privileged`, `nolog` or `debug`
 (`interactive` and `stdin` are invocation flags in dash's list).
 
-Three things this shell has that dash 0.5.12 does not: `$'...'` and
-`set -o pipefail` from POSIX.1-2024 (Iterations 473-474); a line editor
-with history, prompts with `\j` and `\D{format}`; and `forth`, which
-drops into the system the shell is written in.
+What it has that dash 0.5.12 does not: from POSIX.1-2024 `$'...'`, `set
+-o pipefail` (Iterations 473-474), `;&`, `read -d`, `trap -p`, `cd -e`
+and `test`'s `<` `>` (1008); a line editor with history, prompts with
+`\j` and `\D{format}`; and `forth`, which drops into the system the shell
+is written in.
 
 Where it follows bash rather than dash, deliberately - each is recorded
 in GOALS.md with its reason:
@@ -53,66 +56,61 @@ document.
 
 ### Speed
 
-`tools/op-bench.py`: each operation in a loop, CPU time of the shell and
-its children, per operation, the empty loop subtracted from the rest.
+`tools/op-bench.py 5`, and `tools/op-bench.py 5 relfsh-native`: each
+operation in a loop, CPU time of the shell and its children, per
+operation, the empty loop subtracted from the rest.
 
-| operation | dash µs | this shell µs | ratio |
+| operation | dash µs | bytecode (relfsh) µs | native (relfsh-native) µs |
 |---|---|---|---|
-| an empty loop iteration | 1.36 | 61.0 | 45 |
-| `x=abc` | 0.03 | 0.63 | 25 |
-| `y=$x$x` | 0.10 | 11.8 | 122 |
-| `y=$((i*3+7))` | 0.25 | 21.1 | 84 |
-| `y=${PWD#/}` | 0.18 | 15.9 | 90 |
-| a function call | 0.14 | 5.2 | 36 |
-| `true` | 1.06 | 0.84 | 0.8 |
-| `echo hello > /dev/null` | 3.23 | 12.5 | 3.9 |
-| `/usr/bin/true` | 689 | 794 | 1.2 |
-| `y=$(echo x)` | 99 | 182 | 1.8 |
-| `y=$(/bin/true)` | 778 | 866 | 1.1 |
-| `/bin/true \| /bin/true` | 1,527 | 1,662 | 1.1 |
+| an empty loop iteration | 1.65 | 19.1 | 1.82 |
+| `x=abc` | 0.05 | 0.50 | - |
+| `y=$x$x`, x unset | 0.07 | 4.4 | 0.98 |
+| `y=$((i*3+7))` | 0.26 | 7.6 | 0.79 |
+| `y=${PWD#/}` | 0.16 | 5.2 | 0.44 |
+| a function call | 0.20 | 3.3 | 0.40 |
+| `true` | 1.64 | 0.72 | 0.69 |
+| `echo hello > /dev/null` | 5.9 | 9.4 | 5.6 |
+| `/usr/bin/true` | 1,159 | 1,253 | 1,250 |
+| `y=$(echo x)` | 288 | 250 | 209 |
+| `y=$(/bin/true)` | 1,350 | 1,331 | 1,274 |
+| `/bin/true \| /bin/true` | 2,677 | 2,594 | 2,525 |
 
-Three classes, as there were at Iteration 268: in-process work is 25 to
-120 times dash's - interpretation, all of it; builtins are at parity or
-near it; anything that starts a process is within 1.1-1.8x, because
-process creation dominates both.
+("-": too small for the subtraction to show.) `tests/bench-vm/realistic.sh`, a
+script of the ordinary kind - functions, `case`, parameters trimmed -
+takes dash 3.5 ms, relfsh 28 (68 at Iteration 1007), relfsh-native
+3.2, bash 11.8.
 
-**In-process work has got slower.** Iteration 268 measured the empty
-loop iteration at 34.5 µs, and dash at 1.38 - the same as dash measures
-today on this machine. So the 61 µs is this shell's own drift, about
-1.8x over two hundred iterations of correctness work, and it has not
-been profiled. It belongs to PERFORMANCE.md's question, not to any one
-change.
+On the bytecode engines, then, what a shell does itself takes 10 to 30
+times dash's time - 25 to 120 at Iteration 491, more than half of the
+difference made at 1008 and 1009 (PERFORMANCE.md); the native shell takes
+one to four times dash's, and whatever starts a process costs the same
+everywhere. Dearer than that: a name that is not set, looked for in the
+environment too every time, and an assignment before a builtin.
 
 ### Size and startup
 
-    dash binary                129,784 bytes (stripped)
-    this engine, stripped       39,128
-      + the 64-bit shell image 118,840   = 157,968
+    dash                              129,648 bytes, with the C library outside it
+    relfshasm64, the assembly engine  119,515
+    relfsh64, the C engine            134,523
+    relfsh-native                     345,432
 
-    startup, -c :       dash 1.14 ms   this engine 1.05 ms   bash 1.17 ms
+    startup, -c :     dash 1.43 ms   relfsh64 0.41   relfsh-native 0.32   bash 2.12
+    dirty memory, waiting in `read`:   152 KB         216                  108         388
 
-The engine was timed as the `relfsh` wrapper finally ran it; the
-wrapper, a shell script, added about 2 ms of its own. Since Iteration
-506 `relfsh` is a binary with the image inside it, and starts in the
-engine's own time: on a later run, relfsh 1.01 ms against the engine
-with an image file 1.00, dash 0.72 and bash 1.06.
+All three of this project's are static files that need nothing else.
 
 ### What that adds up to
 
-- **Interactive use**: the speed is invisible. What a person waits for
-  here takes microseconds.
-- **Scripts that mostly run programs** - build wrappers, init scripts,
-  `configure`: close to dash. Starting a process costs about the same.
+- **Interactive use, and scripts that mostly run programs** - build
+  wrappers, init scripts, `configure`: no difference to see.
 - **Scripts that do heavy work in the shell itself** - long `while
-  read` loops, parsing in pure shell: this is where 25-120x lives, and
-  no tuning at this level will hide it. Native compilation, GOALS.md's
-  end state, is what would close it.
-- **As /bin/sh for a distribution**: no. dash exists because boot time
-  and package scripts add up.
+  read` loops, parsing in pure shell: the bytecode shell is 10 to 30
+  times slower than dash there, and the native one is its equal or up to
+  four times slower.
 
-Where it is competitive is not throughput but being a shell you can
-open: the whole implementation is readable Forth that rebuilds itself
-from its own image, and `forth` drops into it live.
+Beyond that, what this shell offers is being one you can open: the whole
+implementation is readable Forth that rebuilds itself from its own image,
+and `forth` drops into it live.
 
 ## 2. How dash runs a script
 
@@ -193,12 +191,8 @@ every evaluation - not cached.
 `shift`, `test`, `times`, `trap`, `true`, `type`, `ulimit`, `umask`,
 `unalias`, `unset`, `wait`.
 
-This shell has 23: `:`, `[`, `alias`, `break`, `cd`, `command`,
-`continue`, `eval`, `exit`, `export`, `forth`, `getopts`, `pwd`, `read`,
-`readonly`, `return`, `set`, `shift`, `test`, `ulimit`, `unalias`,
-`unset`, `wait`. Missing, of dash's: **`echo`, `printf`, `true`,
-`false`**, `.`, `exec`, `kill`, `local`, `trap`, `type`, `hash`,
-`times`, `umask`, `jobs`, `fg`, `bg`.
+At this reading, Iteration 268, this shell had 23 of them; it has them
+all now.
 
 ## 3. What was taken from dash, and what was not
 
@@ -215,7 +209,10 @@ for effort. Five were taken:
 4. **A hashed variable table** (272).
 5. **Words encoded at parse time and expanded in one pass** (273-283):
    the lexer records quoting, references and substitutions, and the
-   expander copies literal runs in bulk.
+   expander copies literal runs in bulk. Since 1009 words are expanded
+   straight from the tree's nodes, as `expandarg` does it, and a character
+   that came from an expansion is known by a byte beside it, where dash
+   has regions.
 
 Not taken: **`vfork` or `posix_spawn`**, about 75 µs per external
 command. A Forth VM cannot safely run in a vfork child, so it would be

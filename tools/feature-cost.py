@@ -7,7 +7,7 @@ measures per feature:
 
   code      lines of code (not comments, not blank) in the colon
             definitions of shell/shell.4, shell/tree.4 and shell/edit.4 that implement it;
-  trouble   how many PROGRESS.md iterations name it in their title - a
+  trouble   how many of the log's iterations name it in their title - a
             proxy for how hard it was to get right, not just to have.
 
 Words are assigned to features by the rules below, in order, first match
@@ -15,7 +15,7 @@ wins - FORTH-STYLE.md's per-feature prefixes make the names carry it.
 The rules are the judgement in this measurement; they are here to be
 read and argued with. Words no rule claims are reported as such.
 """
-import os, re, collections
+import glob, os, re, collections
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -35,12 +35,12 @@ RULES = [
     ('job control',                      True,  r'^(JOB|\.JOB|FG|BG|DO-FG|DO-BG|DO-JOBS|DO-WAIT|WAIT|EXEC-BG|TCSET|NOTICE|REAP)|FOREGROUND'),
     ('aliases',                          True,  r'^(AL-|ALIAS|SET-ALIAS|FIND-ALIAS|TRY-ALIAS|DO-ALIAS|DO-UNALIAS)'),
     ('here-documents',                   True,  r'^(HD|HEREDOC|PREPARE-.*HEREDOC)|HEREDOC'),
-    ('pathname expansion and patterns',  True,  r'GLOB|MAGIC|^(SORT-MATCHES|FPM-|UNESCAPE-TO-PATH|CLOSED-BRACKET|GP-|GM-|GF-|BRACKET|PATTERN|CC-(IS|ALPHA|DIGIT|MATCH)|MATCH|FIELD-IS-PATTERN|CL-)'),
-    ('field splitting (IFS)',            True,  r'^(IFS|XS-|EMIT-EXPANDED-CHAR|POS-PARAM-BREAK)|SPLIT'),
+    ('pathname expansion and patterns',  True,  r'GLOB|MAGIC|^(SORT-MATCHES|FPM-|UNESCAPE-TO-PATH|CLOSED-BRACKET|GP-|GM-|GF-|BRACKET|PATTERN|CC-(IS|ALPHA|DIGIT|MATCH)|MATCH|FIELD-IS-PATTERN|BUILD-PATTERN)'),
+    ('field splitting (IFS)',            True,  r'^(IFS|FS-)|SPLIT'),
     ('command substitution',             True,  r'(CMDSUB|BACKQUOTE|SUBST)'),
     ('parameter expansion',              True,  r'^(XE-PARAM|POS-|SPECIAL-PARAM|FIND-FWD|FIND-BWD|FIND-TRIM|TRIM|EMIT-ALL-POS|LINENO)|PARAM'),
-    ('quoting, $\'...\', word encoding', True,  r'^(ENC|XQ-|DSQ|STRIP-QUOTES|QUOTE|PRINT-ENC)|SQUOTE|DQUOTE|QUOTE'),
-    ('the expander, in general',         True,  r'^(XE-|EXPAND|EW|EMIT|COPY-LITERAL|GROW|ARGV|ADD-WORD|ADD-MATCH|DROP-ARGV|PASSWD|TILDE|EXPANSION|ALL-LITERAL|JOIN-ARGV|ROOM-FOR-ARG|ARGS-BUFFER|TW-)'),
+    ('quoting, $\'...\', word encoding', True,  r'^(ENC|XQ-|DSQ|DQ-|STRIP-QUOTES|QUOTE|PRINT-ENC)|SQUOTE|DQUOTE|QUOTE'),
+    ('the expander, in general',         True,  r'^(XE-|EXPAND|EMIT|OUT|ATTR|A-|W-|TEXT-END|VALUE-KIND|GROW|ARGV|ADD-MATCH|DROP-ARGV|PASSWD|TILDE|EXPANSION|LITERAL|ROOM-FOR-ARG|ARGS-BUFFER|TW-)'),
     ('lexer and parser',                 True,  r'^(SCAN|PARSE|TOKEN|TOK-|LEX|RESERVED|SYNTAX|SRC-|COPY-SRC|REFILL|SPLICE|PEEK|NEXT|EXPECT|NODE|VEC|WORD|KEYWORD|KW-|DOLLAR|IONUM|TEXT>|I-|PRINT-NODE|TREE-DUMP|LIST-NODE|DUMP|SIMPLE-ITEM|OP>|ONE-SIMPLE|CLOSER|\.OP|AT-END|BLANK|DRAIN|OP-|NAME-TOKEN|VALID-NAME|NAME-TABLE)|CONT'),
     ('redirections',                     True,  r'(REDIR|^RD|APPLY|^FD|NOCLOBBER|DUP-|^OPEN)'),
     ('variables and the environment',    True,  r'(SHVAR|^SET-|EXPORT|UNSET|READONLY|^XP-|^TEMP-|^EWA|ASSIGN|^VAR|ENV|LOCAL|SHIFT|SET-POS|^VALUE-|LOOKUP-VAR)'),
@@ -110,7 +110,9 @@ def main():
         feat = classify(f, name)
         code[feat] += n; nwords[feat] += 1
         if feat == '(no rule)': unclaimed.append((n, name))
-    titles = re.findall(r'^## Iteration \d+\S*: (.*)$', open(os.path.join(ROOT, 'PROGRESS.md')).read(), flags=re.M)
+    # the log is in the notebook since 986, a file a hundred iterations; without one here, no trouble column
+    log = ''.join(open(f, encoding='utf-8').read() for f in sorted(glob.glob(os.path.join(ROOT, 'notebook/progress/*.md'))))
+    titles = re.findall(r'^## Iteration \d+\S*: (.*)$', log, flags=re.M)
     trouble = {feat: sum(1 for t in titles if re.search(rx, t, flags=re.I)) for feat, rx in TROUBLE.items()}
     total = sum(code.values())
     print('%d lines of code in %d definitions (shell/shell.4, shell/tree.4, shell/edit.4); %d iteration titles\n'

@@ -3,6 +3,7 @@ got-usr1
 after-usr1
 trap -- 'echo bye $?' EXIT
 trap -- '' HUP
+trap -- 'echo bye $?' EXIT
 trap -- '' HUP
 in-sub
 sub-body

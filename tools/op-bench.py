@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/op-bench.py [ROUNDS] - what one shell operation costs, here and in dash.
+"""tools/op-bench.py [ROUNDS [SHELL]] - what one shell operation costs, here (or in SHELL, a relfsh-native say) and in dash.
 
 Each operation runs in a `while` loop N times; the CPU time of the shell
 and its children (wait4), best of ROUNDS, is divided by N, and the empty
@@ -10,7 +10,7 @@ import os, sys, tempfile
 
 ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 3
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RELF = [os.path.join(ROOT, 'relf64'), os.path.join(ROOT, 'kernel64-shell.img')]
+RELF = [os.path.abspath(sys.argv[2])] if len(sys.argv) > 2 else [os.path.join(ROOT, 'relf64'), os.path.join(ROOT, 'kernel64-shell.img')]
 DASH = ['/usr/bin/dash']
 
 OPS = [   # name, iterations, loop body

@@ -381,3 +381,6 @@ cd -L /; pwd; cd -P /; pwd; cd -PL /; pwd; cd -LP /; pwd; cd -P -- /; pwd
 mkdir -p r/s; ln -s r/s l; cd l; echo ${PWD##*/}; p=$(pwd -P); echo ${p##*/}; cd ..; echo ${PWD##*/}; cd l; cd -P ..; echo ${PWD##*/}
 command -v cd; command -V cd; command -p echo x; command -pv cd; command -vp cd
 echo x > f; chmod 0 f; [ -s f ]; echo $?; : > g; [ -s g ]; echo $?; [ -s nosuch ]; echo $?; mkfifo p; [ -s p ]; echo $?; [ -s /dev/null ]; echo $?
+trap 'echo x' USR1; a=$(trap); echo "$a"; trap | cat; (trap 'echo y' 0; trap); (trap - INT; trap); trap - USR1; echo "$(trap)"
+trap 'echo x' USR1; trap '' USR2; (trap; kill -s USR2 $$; echo $?); a=$(trap); trap - USR1; eval "$a"; kill -s USR1 $$
+mkdir d; : >f; cd ./f/../d; echo $? ${PWD##*/}; cd ./no/../d; echo $? ${PWD##*/}; cd d/../d; echo $? ${PWD##*/}; cd ../../../../../../../../..; pwd

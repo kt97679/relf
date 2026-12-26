@@ -36,9 +36,9 @@ address was wanted, arguments in the wrong order. Design for that.
   `PARSE-SIMPLE` parses; `EXEC-SIMPLE` runs. A word that both decides
   and acts is a word whose callers cannot reuse the decision.
 - **Prefer many small words to one large one**, even when the small
-  ones have only one caller. The body of `EXPAND-WORDS`' loop became
-  `EW-ENTRY` and its tail `EW-EWA` (Iteration 480) so that the loop
-  could be driven twice and still read as what it does.
+  ones have only one caller: `EXPAND-WORD` is a word's text
+  (`EXPAND-TEXT`), its fields (`SPLIT-FIELDS`) and its matches
+  (`GLOB-FIELDS`), and each of the three is used, or tested, alone.
 
 ## 3. Stack parameters: three is the practical limit
 
@@ -114,14 +114,14 @@ the argument-popping stores.
 
 ## 5. Naming
 
-- `WORD-NAME` — hyphenated, verb-first for actions (`EXPAND-WORDS`,
-  `RUN-EXPANDED`), noun for values (`TOK-OUT`, `ARGC`).
+- `WORD-NAME` — hyphenated, verb-first for actions (`EXPAND-WORD`,
+  `RUN-RESOLVED`), noun for values (`OUT#`, `ARGC`).
 - `NAME?` — a predicate returning a flag. `IFS-CHAR?`, `VALID-NAME?`.
 - `NAME!` / `NAME@` — stores/fetches, matching Forth convention.
 - `(NAME)` — a runtime helper for a compiling word, not called
   directly.
 - **Per-word scratch gets a per-word prefix**: `GM-*` for
-  `GLOB-MATCH`, `EW-*` for `EXPAND-WORDS`. This convention
+  `GLOB-MATCH`, `FS-*` for `SPLIT-FIELDS`. This convention
   exists because there were no locals; **now that there are, prefer a
   local to a new prefixed global.** The prefixes that remain are a
   historical record of the workaround, not a pattern to extend.
@@ -190,12 +190,11 @@ Parallel arrays drift. If a word describes another word, attach it.
 > (Iteration 49). Bash's `WORD_DESC` bundles the flags with the word
 > and makes the whole class unrepresentable.
 
-`ARGV` has several parallel arrays now - quoted, name-quoted,
-descriptor-number, assignment - and the rule is unchanged: **every copy
-carries all the flags**, as `GLOB-FIELDS` and both passes of the
-expansion loop do. Iteration 467 was one more instance: `ARGV-IONUM`,
-not carried through expansion, let a word that merely looked like a
-descriptor number be taken for one.
+By 1008 there were nine such arrays - quoted, name-quoted, descriptor
+number, assignment, target and more - and as many again to copy them
+into. **Iteration 1009 took them all away**, by asking the tree, which
+knew from the parse what each word was, instead of carrying the answers
+along: an array beside another is often a question asked too late.
 
 ## 9. Reentrancy: globals do not survive a recursive call
 
@@ -345,18 +344,19 @@ Audit periodically, not only when touching a feature.
   such script with `/bin/sh` - correct output, wrong shell, and only a
   test that asked WHICH shell caught it (Iteration 433). Read until the
   read returns less, or into a buffer of known size.
-- **Everything bound to a position rewinds with it.** The expander keeps
+- **Everything bound to a position rewinds with it.** The expander kept
   several records that name output offsets - glob marks, split regions,
-  quote records - and `XE-WORD-ASIDE` expands a word into the output and
-  takes it back out. Iteration 371 found the marks left behind and
+  quote records - and `XE-WORD-ASIDE` expanded a word into the output and
+  took it back out. Iteration 371 found the marks left behind and
   rewound them; 431 made literal text in a braced word a REGION, and the
   regions left behind split an arithmetic result that later landed on
   the same offsets (Iteration 440). When a new kind of positional record
   appears, or an old kind is produced somewhere new, look for every place
-  that rewinds positions.
+  that rewinds positions. Better, have no records: since 1009 what a
+  character is stands beside the character (`ATTR`), and goes when it does.
 - **A rule with a fast path and a slow path changes in both.** The
-  expander marks pattern characters per character (`EMIT-EXPANDED-CHAR`)
-  and per region (`XE-MARK-PATTERNS`, for whole expansion values). The
+  expander marked pattern characters per character and per region, for
+  whole expansion values (until 1009, one path now). The
   first fix for backslashes in patterns changed only the first, and made
   things worse - `a\*b` from a variable matched a file `a\b` - because
   variable values take the second (Iteration 428). Before changing how

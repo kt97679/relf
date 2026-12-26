@@ -16,6 +16,13 @@ for f in lines/*.txt; do
     if [ "$f" = lines/wide.txt ] && [ "$wide" != 1099511627776 ]; then continue; fi
     out=/tmp/relf-run-lines-$$
     sh ../each-line "$f" "$THIS_SH" > "$out" 2>&1
+    # what is about reading is read from standard input too, a line at a time
+    if [ "$f" = lines/reading.txt ]; then
+        sh ../each-line -s "$f" "$THIS_SH" > "$out.2" 2>&1
+        TESTS_RUN=$((TESTS_RUN + 1))
+        cmp -s "$out" "$out.2" || { TESTS_FAILED=$((TESTS_FAILED + 1)); echo "FAIL: $f: from standard input:"; diff "$out" "$out.2" | head -20; }
+        rm -f "$out.2"
+    fi
     if [ "${1-}" = --update ]; then cp "$out" "${f%.txt}.expected"; fi
     TESTS_RUN=$((TESTS_RUN + $(grep -vc '^## ' "$f")))
     # each line that differs is a failure: its number of `> ` headings

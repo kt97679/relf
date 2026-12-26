@@ -1,0 +1,219 @@
+> set --; x=; printf '%s.' "$@"$x end; echo
+end.
+status 0
+> set --; printf '%s.' "$@"${x:+a} end; echo
+end.
+status 0
+> set --; printf '%s.' a"$@"b "$@" ''"$@" end; echo
+ab..end.
+status 0
+> set --; printf '%s.' "$@""" "${@}" end; echo
+.end.
+status 0
+> set -- ''; printf '%s.' "$@" end; echo
+.end.
+status 0
+> set -- '' ''; printf '%s.' "$@" end; echo
+..end.
+status 0
+> set -- '' b ''; printf '%s.' $@ end; echo; printf '%s.' ""$@ end; echo; printf '%s.' $@"" end; echo
+b.end.
+.b.end.
+b..end.
+status 0
+> set -- 'a b' c; printf '%s.' x"$@"y x$@y "x$*y"; echo
+xa b.cy.xa.b.cy.xa b cy.
+status 0
+> set -- a:b c; IFS=:; printf '%s.' $* "$*" $@; echo; v=$@; echo "$v"
+a.b.c.a:b:c.a.b.c.
+a:b:c
+status 0
+> set -- a b; IFS=:; cat <<E¶$@ $*¶E
+a:b a:b
+status 0
+> set -- a b; IFS=; cat <<E¶$*¶E
+ab
+status 0
+> x=' a  b '; printf '%s.' $x"" ""$x "$x" x$x$x; echo
+a.b...a.b. a  b .x.a.b.a.b.
+status 0
+> x='a: b :c::d:'; IFS=' :'; printf '%s.' $x; echo; printf '%s.' "x"$x; echo
+a.b.c..d.
+xa.b.c..d.
+status 0
+> x=' : a'; IFS=': '; printf '%s.' $x; echo
+.a.
+status 0
+> printf '%s.' ${u-a 'b c' d} "${u-a 'b c' d}" ${u:-} "${u:-}"; echo
+a.b c.d.a 'b c' d..
+status 0
+> x='*'; printf '%s.' "$x" "a"$x"" '*'; echo
+*.a*.*.
+status 0
+> x='\*'; cd /; echo $x; case '*' in $x) echo y;; esac; case '\*' in "$x") echo z;; esac
+\*
+y
+z
+status 0
+> x=a; IFS=${IFS}a; printf '%s.' b${x}c; echo
+b.c.
+status 0
+> IFS=:; x=a:b; printf '%s.' $x ${IFS:=x} ${x#*:}; echo
+a.b..b.
+status 0
+> unset IFS; x=axb; printf '%s.' ${IFS:=x} $x; echo
+.a.b.
+status 0
+> unset IFS; x=1; printf '%s.' $((IFS=1)) a${x}b; echo
+.a.b.
+status 0
+> unset x; echo "${x-unset}" <<E; echo "$x"¶${x=set}¶E
+unset
+set
+status 0
+> unset x; cat <<E "${x=/dev/stdin}"; echo "$x"¶${x-unset}¶E
+/dev/stdin
+/dev/stdin
+status 0
+> cat </no/such >f; ls f 2>/dev/null; echo $?
+shell: cannot open /no/such
+2
+status 0
+> a=1 </no/such; echo "$? ${a-unset}"
+shell: cannot open /no/such
+1 unset
+status 0
+> a=1 >f; echo "$? $a"; ls f
+0 1
+f
+status 0
+> a=$(ls f 2>/dev/null) >f; echo "$a"
+f
+status 0
+> x=1; x=2 y=$x eval 'echo $x $y'; echo $x ${y-unset}
+2 2
+2 2
+status 0
+> x=1; x=2 y=$x echo $x; echo $x ${y-unset}
+1
+1 unset
+status 0
+> f() { echo $a $b; }; a=1 b=2; a=3 b=$a f; echo $a $b
+3 3
+1 2
+status 0
+> f() { local a=$1; shift; echo $a "$@" $#; }; f 1 '2 3' 4
+1 2 3 4 2
+status 0
+> f() { eval "$1"; echo "$@"; }; f 'g() { echo "$@"; }; g x y; set -- z' w
+x y
+z
+status 0
+> a=1 b=${nosuch?gone} echo x; echo not here
+shell: nosuch: gone
+status 2
+> readonly r=1; r=2 echo x; echo not here
+shell: r: is read only
+status 2
+> set -- a b; for i in "$@" $1$2 c; do set -- $i$i; printf '%s.' "$@"; done; echo
+aa.bb.abab.cc.
+status 0
+> for i in a b; do case $i in $i) for j in 1 2; do echo $i$j; done;; esac; done
+a1
+a2
+b1
+b2
+status 0
+> case $(echo a) in $(echo b)|$(echo a)) echo $(case x in x) echo in;; esac);; esac
+in
+status 0
+> echo x >&nofd; echo $?
+shell: nofd: bad file descriptor
+1
+status 0
+> echo x >&""; echo $?
+shell: : bad file descriptor
+1
+status 0
+> set -x; a=1 b="x y" echo $a; a=2 b=3; set +x
++ a=1 b=x y echo
+
++ a=2 b=3
++ set +x
+status 0
+> PS4='$(echo +) '; set -x; echo a$(echo b)
++ echo b
++ echo ab
+ab
+status 0
+> a=x; set -a; : ${b=y} $((c=5)); a=z; env | grep '^[abc]=' | sort
+a=z
+b=y
+c=5
+status 0
+> echo $- | tr -d hs; set -fu; echo $- | tr -d hs; echo ${-+set} ${#-}
+
+fu
+set 2
+status 0
+> cat <<E¶"$(echo "a b")" '$((1+1))' `echo \$((6*7)) \"q\"` \$x \\ \" \a¶E
+"a b" '2' 42 q $x \ \" \a
+status 0
+> x='a  *'; cat <<E¶$x ${x#a} ${y-"q"} ${y-'q'} "${x}"¶E
+a  *   * q 'q' "a  *"
+status 0
+> cat <<E¶a\¶b¶E
+ab
+status 0
+> cat <<E; echo after¶$(cat <<F¶inner $((2*3))¶F¶)¶outer¶E
+inner 6
+outer
+after
+status 0
+> cat <<A <<B¶first¶A¶second $((1+2))¶B
+second 3
+status 0
+> cat <<A; cat <<'B'¶$(echo one)¶A¶$(echo two)¶B
+one
+$(echo two)
+status 0
+> f() { cat <<E¶$1 ${2:-none}¶E¶}; f a; f b c
+a none
+b c
+status 0
+> for i in 1 2 3; do cat <<E; done¶line $i¶E
+line 1
+line 2
+line 3
+status 0
+> cat <<E¶${x¶E
+shell: syntax error at line 3: unterminated parameter expansion
+status 2
+> cat <<E¶$(echo a¶E
+shell: syntax error at line 3: expected ')' to end a command substitution
+status 2
+> cat <<-E¶	tab $((1))¶	E
+tab 1
+status 0
+> while read l; do echo "[$l]"; done <<E¶a b¶$(printf 'c\nd')¶E
+[a b]
+[c]
+[d]
+status 0
+> cat <<E¶E
+status 0
+> cat <<E | tr a b¶aaa¶E
+bbb
+status 0
+> if cat <<E; then echo ok; fi¶in if¶E
+in if
+ok
+status 0
+> s=; i=0; while [ $i -lt 300 ]; do s="$s\$(echo $i)"; i=$((i+1)); done; eval "x=$s"; echo ${#x}; eval "echo \"$s\"" | cut -c700-
+790
+9270271272273274275276277278279280281282283284285286287288289290291292293294295296297298299
+status 0
+> x=; echo "$(echo ${x:-'a b'})" "$(echo ${x:-"c  d"})" "$(echo ~root)"; echo "${x:-$(echo ${x:-'e'})}"
+a b c  d /root
+e
+status 0

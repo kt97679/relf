@@ -4,7 +4,7 @@
 # any quotes. Also checks that a quoted token matching an operator or
 # builtin name (e.g. '<', '|', 'cd') is treated as a literal argument,
 # not the special syntax it happens to spell out - this is the whole
-# reason ARGV-QUOTED exists (see shell.4). The final few assertions
+# reason ARGV-QUOTED existed, until 1009. The final few assertions
 # adapt the subset of mrsh's (https://github.com/emersion/mrsh)
 # test/conformance/2.2-quoted-characters.sh that overlaps with what
 # shell.4 actually implements - see the comment there for why the

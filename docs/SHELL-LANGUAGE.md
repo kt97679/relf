@@ -67,11 +67,14 @@ passes through tilde, parameter, command and arithmetic expansion, then
 field splitting, pathname expansion and quote removal, and every stage
 has rules that depend on what the stages before it did - whether text
 came from a quote, from an expansion, from an assignment, from a
-redirection target. The expander carries flags for exactly those
-contexts (`XE-NOSPLIT?`, `WORD-IS-ASSIGN?`, `REDIR-TARGET-WORD?`,
-`TOK-WAS-QUOTED?`), and a good part of the log is the story of those
-flags leaking into each other: Iteration 471's three fuzzer bugs were
-all of that one kind.
+redirection target. The expander carried a flag for each of those
+contexts, eleven of them in the end, and a good part of the log is the
+story of those flags leaking into each other: Iteration 471's three
+fuzzer bugs were all of that one kind. Iteration 1009 wrote it again
+around one idea - every character put out has its kind kept beside it:
+the script's own, quoted, or an expansion's - and splitting, patterns and
+empty fields are all read from that at the word's end. It is 60 % of the
+code it replaced, and twice as fast.
 
 **The parser is big but was not where the trouble was** - 2.0 per 100
 lines. Its difficulty is the language's: here-documents that begin on

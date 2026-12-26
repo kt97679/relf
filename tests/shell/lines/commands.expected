@@ -527,7 +527,7 @@ shell: a+=1: command not found
 127
 status 0
 > a=$(printf 'x\0y'); echo "$a" | od -c | head -1; printf 'a\0b' | od -c | head -1
-0000000   x  \n
+0000000   x   y  \n
 0000000   a  \0   b
 status 0
 > if echo a; [ 1 = 2 ]; then echo t; elif [ 1 = 1 ]; then echo e; fi; if ! false; then echo n; fi; while [ "$#" -gt 0 ]; do shift; done; echo $#

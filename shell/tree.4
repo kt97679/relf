@@ -1,6 +1,5 @@
 \ tree.4 - the shell's lexer and parser: a complete command at a time,
-\ into a tree. Stage A of the command-tree plan (Iteration 263; in git at 9513df0): the tree
-\ is built and printed, not yet executed. Loaded after shell.4.
+\ into a tree, which is then executed (Iterations 263, 264). Loaded after shell.4.
 \
 \ Words here are called recursively - `$(...)` is lexed by parsing its
 \ contents - and a syntax error unwinds with THROW (extend.4). So no word
@@ -18,8 +17,8 @@
 1 CONSTANT T-WORD       \ fields: text, flags
 2 CONSTANT T-VEC        \ fields: count, items...
 3 CONSTANT T-LIST       \ fields: vec of (and-or, separator) pairs
-4 CONSTANT T-ANDOR      \ fields: vec of pipeline, op, pipeline, ...
-5 CONSTANT T-PIPE       \ fields: bang, vec of commands
+4 CONSTANT T-ANDOR      \ fields: vec of pipeline, op, pipeline, ... - two at least (1009)
+5 CONSTANT T-PIPE       \ fields: bang, vec of commands - two at least, or a !
 6 CONSTANT T-SIMPLE     \ fields: vec of (tag, node) pairs
 7 CONSTANT T-SUBSHELL   \ fields: redirs, body
 8 CONSTANT T-GROUP      \ fields: redirs, body
@@ -44,24 +43,23 @@
 4 CONSTANT WF-EXPAND     \ contains $ or `
 8 CONSTANT WF-SPECIAL    \ contains ~ * ? or a closed [...] (Iterations 266, 267)
 16 CONSTANT WF-BRACKET   \ scanning: a [ was seen
-32 CONSTANT WF-ENC-SIMPLE \ its encoding holds only what Stage B expands
-64 CONSTANT WF-AT-PARAM   \ it holds $@ or $*, whose fields are its own
 
 256 BUFFER: TREE-BUF
 VARIABLE TREE-TOP
 
 : TREE-RESET ( --- )   0 TREE-BUF !  1 CELLS TREE-TOP ! ;
-: TREE-ALLOT ( n --- off )   \ n bytes, zeroed, at an aligned offset
-  ALIGNED TREE-TOP @ SWAP                   ( off n )
-  2DUP + DUP ENSURE-BUFFER TREE-BUF TREE-TOP !
-  OVER TREE-BUF + SWAP 0 FILL ;
+: TREE-ALLOT ( n --- off )   \ n bytes, at an aligned offset
+  TREE-TOP @ SWAP OVER + ALIGNED                                    ( off top )
+  DUP BUFFER-SIZE TREE-BUF > IF DUP ENSURE-BUFFER TREE-BUF THEN  TREE-TOP ! ;
 : T@ ( off --- x )   TREE-BUF + @ ;
 : T! ( x off --- )   TREE-BUF + ! ;
-: NODE ( type nfields --- off )
-  1+ CELLS TREE-ALLOT  TUCK T! ;
+: NODE ( type nfields --- off )   \ its fields 0
+  1+ CELLS DUP TREE-ALLOT  DUP TREE-BUF + ROT 0 FILL  TUCK T! ;
+: TSTR ( off --- c-addr )   TREE-BUF + ;   \ a string's address, for now
+: TEXT, ( c-addr u --- off )   \ a text, a NUL after it
+  DUP 1+ TREE-ALLOT  DUP >R TSTR  2DUP + 0 SWAP C!  SWAP MOVE  R> ;
 : F@ ( off i --- x )   1+ CELLS + T@ ;
 : F! ( x off i --- )   1+ CELLS + T! ;
-: TSTR ( off --- c-addr )   TREE-BUF + ;   \ a string's address, for now
 
 \ The vector builder: items are pushed on a stack of cells and made into
 \ a T-VEC node in one piece. Builders nest - a vector is built while an
@@ -70,18 +68,13 @@ VARIABLE TREE-TOP
 VARIABLE VEC-TOP
 
 : >VEC ( x --- )
-  VEC-TOP @ 1+ CELLS ENSURE-BUFFER VEC-BUF
-  VEC-BUF VEC-TOP @ CELLS + !  1 VEC-TOP +! ;
+  VEC-TOP @ 1+ CELLS  DUP BUFFER-SIZE VEC-BUF > IF DUP ENSURE-BUFFER VEC-BUF THEN
+  VEC-BUF + 1 CELLS - !  1 VEC-TOP +! ;
 : VEC-MARK ( --- base )   VEC-TOP @ ;
 : VEC> ( base --- off )
-  VEC-TOP @ OVER -                          ( base n )
-  DUP 2 + CELLS TREE-ALLOT                  ( base n off )
-  T-VEC OVER T!  2DUP CELL+ T!              ( base n off )
-  SWAP 0 ?DO                                ( base off )
-    OVER I + CELLS VEC-BUF + @
-    OVER I 2 + CELLS + T!
-  LOOP
-  SWAP VEC-TOP ! ;
+  VEC-TOP @ OVER VEC-TOP !  OVER -                                  ( base n )
+  DUP 2 + CELLS TREE-ALLOT  T-VEC OVER T!  2DUP CELL+ T!            ( base n off )
+  ROT CELLS VEC-BUF +  OVER 2 CELLS + TSTR  3 PICK CELLS MOVE  NIP ;
 : V# ( vec --- n )   CELL+ T@ ;
 : V@ ( vec i --- x )   2 + CELLS + T@ ;
 
@@ -111,12 +104,10 @@ VARIABLE SRC-EOF?       \ ... and it has ended
   LOOP -1 ;
 \ alias state (see TRY-ALIAS)
 VARIABLE RESERVED-HERE?   \ a reserved word would be one in this position
-VARIABLE NO-ALIAS?
-VARIABLE ALIAS-NEXT?     \ a value ended in a blank: the word at ALIAS-NEXT-AT is a candidate
-VARIABLE ALIAS-NEXT-AT
 VARIABLE SRC-SPLICED     \ the heap block a splice copied the source into, or 0
 16 CONSTANT MAX-ALIAS-NEST
-CREATE AL-ACTIVE  MAX-ALIAS-NEST 2* CELLS ALLOT   \ (alias, end offset) pairs
+3 CELLS CONSTANT AL-SIZE   \ an alias being read: which, where its value ends, and whether in a blank
+CREATE AL-ACTIVE  MAX-ALIAS-NEST AL-SIZE * ALLOT
 VARIABLE AL-ACTIVE#
 LINE-MAX BUFFER: STDIN-TEXT
 
@@ -237,27 +228,48 @@ VARIABLE EOFS   \ the ends of input in a row under set -o ignoreeof
 4 CONSTANT K-OP
 5 CONSTANT K-IONUM
 
-1 CONSTANT OP-SEMI       2 CONSTANT OP-AMP        3 CONSTANT OP-PIPE
-4 CONSTANT OP-AND        5 CONSTANT OP-OR         6 CONSTANT OP-DSEMI
-7 CONSTANT OP-LPAREN     8 CONSTANT OP-RPAREN
-9 CONSTANT OP-LESS      10 CONSTANT OP-GREAT     11 CONSTANT OP-DGREAT
-12 CONSTANT OP-LESSAND  13 CONSTANT OP-GREATAND  14 CONSTANT OP-LESSGREAT
-15 CONSTANT OP-DLESS    16 CONSTANT OP-DLESSDASH 17 CONSTANT OP-CLOBBER
-18 CONSTANT OP-SEMIAND  \ ;& - a case item that goes on into the next (POSIX.1-2024; 1008)
+\ The operators, OP-SEMI and on, are in shell.4, whose redirections know them.
 
 VARIABLE TK-KIND
-VARIABLE TK-OP
+VARIABLE TK-OP        \ which operator; 0, none
+VARIABLE TK-KW        \ which reserved word it would be, 0 none; -1, not asked yet
+VARIABLE TK-FD        \ a K-IONUM's number
 VARIABLE TK-START
 VARIABLE TK-END
 VARIABLE TK-FLAGS
 VARIABLE TK-VALID?
 
-: TK-TEXT ( --- c-addr u )   SRC-ADDR @ TK-START @ +  TK-END @ TK-START @ - ;
+: TK-ADDR ( --- c-addr )   SRC-ADDR @ TK-START @ + ;
+: TK-LEN ( --- u )   TK-END @ TK-START @ - ;
+: TK-TEXT ( --- c-addr u )   TK-ADDR TK-LEN ;
+: FLAG! ( flag --- )   TK-FLAGS @ OR TK-FLAGS ! ;
+: IN? ( c c-addr u --- f )   ROT SCAN NIP 0<> ;
 
-: BLANK? ( c --- f )   DUP 32 = SWAP 9 = OR ;
-: OP-CHAR? ( c --- f )
-  DUP 59 = OVER 38 = OR OVER 124 = OR OVER 40 = OR
-  OVER 41 = OR OVER 60 = OR SWAP 62 = OR ;
+\ ---- line continuations ----
+\ A backslash and a newline go before anything else is read (XCU 2.2.1), but in single quotes. Where one stands inside
+\ a token, what has been read of the token is moved over it: the token stays in one piece, two characters further on,
+\ and nothing after this has to know (1010 - it was fifteen places that did).
+VARIABLE ENC-FROM     \ where the token's text not yet encoded begins (below)
+: JOIN-AT ( k --- )   \ a continuation is at the position and k
+  SRC-POS @ + TK-START @ -                                          ( n )
+  TK-ADDR DUP 2 + ROT MOVE  92 TK-ADDR C!  10 TK-ADDR 1+ C!
+  2 TK-START +!  2 ENC-FROM +!  2 SRC-POS +!  1 SRC-LINE +! ;
+: LOOK ( k --- c | -1 )   \ the character k past the position
+  BEGIN DUP SRC-C DUP 92 = IF OVER 1+ SRC-C 10 = ELSE 0 THEN WHILE DROP DUP JOIN-AT REPEAT NIP ;
+: CH ( --- c | -1 )   0 LOOK ;
+: SCAN-TO ( c --- )   \ to the next such character in what is in hand, or its end, the lines counted
+  SRC-ADDR @ SRC-POS @ +  SRC-LEN @ SRC-POS @ -  2DUP 4 PICK SCAN NIP -     ( c c-addr n )
+  DUP SRC-POS +!
+  BEGIN 10 SCAN DUP WHILE 1 SRC-LINE +!  1 /STRING REPEAT 2DROP DROP ;
+: RUN ( class --- )   \ past the characters of that class - a newline is in none, so no line is passed uncounted
+  >R SRC-ADDR @ DUP SRC-POS @ + SWAP SRC-LEN @ + R> CLASS-RUN  SRC-ADDR @ - SRC-POS ! ;
+: RUN-TO ( class --- c | -1 )   \ ... and past continuations among them, and the lines read for it: the first that is not one
+  BEGIN DUP RUN  0 SRC-C                                            ( class c )
+    DUP 92 = IF  1 SRC-C 10 = DUP IF 0 JOIN-AT THEN
+    ELSE  DUP 0< IF 0 ELSE 2DUP CHAR-CLASS + C@ AND THEN THEN
+  WHILE DROP REPEAT NIP ;
+
+: ENDS-WORD? ( c | -1 --- f )   DUP 0< 0= IF CHAR-CLASS + C@ C-END AND 0<> THEN ;
 
 \ ---- here-documents waiting for their bodies ----
 256 BUFFER: HD-PEND
@@ -276,12 +288,10 @@ VARIABLE HD-TEXT#
 DEFER PARSE-SUBLIST   \ for $(...): parse a compound list up to `)`
 
 \ ---- words encoded while they are scanned ----
-\ the expansion plan's Stage A (Iteration 274). The scanners below already
-\ walk every construct with the right rules; each now also writes the
-\ word's encoded form into ENC-BUF, which TOKEN-WORD copies into the
-\ tree. Every control sequence starts with ENC-CTL, so a literal run is
-\ one SCAN and one MOVE for the expander to come; a literal ENC-CTL byte
-\ in the text is written twice.
+\ The scanners below walk every construct with the right rules, and write the word's encoded form into ENC-BUF
+\ (274), which TOKEN-WORD copies into the tree: what is quoted, what is to be expanded, and the text between. Every
+\ control sequence starts with ENC-CTL, so a run of text is one SCAN and one MOVE for the expander; an ENC-CTL byte
+\ in the text itself is written twice.
 129 CONSTANT ENC-CTL
 0 CONSTANT ENC-END        \ ends a run, a name, a word or an expression
 1 CONSTANT ENC-SQ         \ a single-quoted run: nothing inside is special
@@ -315,85 +325,41 @@ DEFER PARSE-SUBLIST   \ for $(...): parse a compound list up to `)`
 
 1024 BUFFER: ENC-BUF
 VARIABLE ENC#
-VARIABLE ENC-MUTE         \ inside a raw region: the codes are not written
-VARIABLE ENC-SUBS         \ command substitutions recorded so far
 VARIABLE ENC-BASE         \ where this word's encoding starts in ENC-BUF
-VARIABLE ENC-COMPLEX?     \ this word holds what Stage B cannot expand yet
-VARIABLE ENC-SUB-BASE     \ ... and its first substitution slot: the words
-                          \ inside a $(...) are lexed too, and append here
 
-: ENC-PUT ( c --- )       \ unconditionally
-  ENC# @ 1+ ENSURE-BUFFER ENC-BUF  ENC-BUF ENC# @ + C!  1 ENC# +! ;
-: ENC-C, ( c --- )        ENC-MUTE @ IF DROP EXIT THEN ENC-PUT ;
-: ENC-CODE, ( code --- )  ENC-MUTE @ IF DROP EXIT THEN ENC-CTL ENC-PUT ENC-PUT ;
-: ENC-LIT, ( c --- )      \ a literal byte of the word's text
-  ENC-MUTE @ IF DROP EXIT THEN
-  DUP ENC-CTL = IF ENC-CTL ENC-PUT THEN ENC-PUT ;
-\ Each command substitution in a word is recorded once - the ones nested
-\ inside another's text belong to it - as the source range of its text,
-\ which TOKEN-WORD copies into the tree.
-VARIABLE SCAN-IN-DQ?   \ the scanner is inside double quotes
-64 BUFFER: ENC-SUB-DQ     \ each substitution: was it inside double quotes?
-64 BUFFER: ENC-SUB-POS    \ (start, end) source positions, a pair each
-256 BUFFER: ENC-SUB-NODES   \ the parsed subtree of each substitution, or 0
-: ENC-SUB-NODE! ( node --- )   \ for the one ENC-SUB-BEGIN just recorded
-  ENC-MUTE @ 1 > IF DROP EXIT THEN           \ nested in another's text
-  ENC-SUBS @ 1+ CELLS ENSURE-BUFFER ENC-SUB-NODES
-  ENC-SUB-NODES ENC-SUBS @ 1- CELLS + ! ;
+: ENC-PUT ( c --- )   ENC# @ 1+ ENSURE-BUFFER ENC-BUF  ENC-BUF ENC# @ + C!  1 ENC# +! ;
+: ENC-RUN ( c-addr u --- )
+  ENC# @ OVER + ENSURE-BUFFER ENC-BUF  TUCK ENC-BUF ENC# @ + SWAP MOVE  ENC# +! ;
+: ENC-TEXT ( c-addr u --- )   \ text: an ENC-CTL byte in it is written twice
+  BEGIN 2DUP ENC-CTL SCAN NIP DUP WHILE                             ( a u rest )
+    OVER SWAP - 1+  2 PICK OVER ENC-RUN  ENC-CTL ENC-PUT  /STRING
+  REPEAT DROP ENC-RUN ;
+\ The word's text is not encoded as it is read, but when something other than text comes: ENC-FROM is where what is
+\ owed begins. A word that is text and nothing else is never encoded (1010).
+: ENC-FLUSH ( --- )
+  SRC-POS @ ENC-FROM @ - DUP IF SRC-ADDR @ ENC-FROM @ + SWAP ENC-TEXT ELSE DROP THEN  SRC-POS @ ENC-FROM ! ;
+: PAST ( n --- )   SRC-SKIP  SRC-POS @ ENC-FROM ! ;   \ n characters that are not the word's text
+: ENC-CODE, ( code --- )   ENC-FLUSH ENC-CTL ENC-PUT ENC-PUT ;
+: ENC-QUOTED ( n --- )   \ the character n further on, as one that is quoted
+  ENC-ESC ENC-CODE,  DUP SRC-C ENC-PUT  1+ PAST ;
 
-: ENC-SUB-BEGIN ( --- )   \ before muting: at the start of the text
-  ENC-MUTE @ IF EXIT THEN
-  -1 ENC-COMPLEX? !
-  ENC-CMDSUB ENC-CODE,  ENC-SUBS @ ENC-SUB-BASE @ - ENC-C,
-  ENC-SUBS @ 1+ 2* CELLS ENSURE-BUFFER ENC-SUB-POS
-  SRC-POS @ ENC-SUB-POS ENC-SUBS @ 2* CELLS + !
-  ENC-SUBS @ 1+ CELLS ENSURE-BUFFER ENC-SUB-NODES
-  0 ENC-SUB-NODES ENC-SUBS @ CELLS + !       \ a backquote has no subtree
-  ENC-SUBS @ 1+ CELLS ENSURE-BUFFER ENC-SUB-DQ
-  SCAN-IN-DQ? @ ENC-SUB-DQ ENC-SUBS @ CELLS + !
-  1 ENC-SUBS +! ;
-: ENC-SUB-END ( --- )     \ after unmuting: past the closing ) or `
-  ENC-MUTE @ IF EXIT THEN
-  SRC-POS @ 1- ENC-SUB-POS ENC-SUBS @ 1- 2* 1+ CELLS + ! ;
-
-: ENC-WORD-ESCAPE ( --- )   \ a backslash outside quotes: it quotes
-  \ whatever follows. Used for the word of a `${...}` when the
-  \ expansion is not itself inside double quotes - that word took the
-  \ double-quote rule before, so `${x:+a\*b}` kept its backslash
-  \ (Iteration 371).
-  1 SRC-C
-  DUP -1 = IF DROP 92 ENC-LIT, 1 SRC-SKIP EXIT THEN
-  DUP 10 = IF DROP 2 SRC-SKIP EXIT THEN                \ a continuation
-  ENC-ESC ENC-CODE, ENC-C,
-  2 SRC-SKIP ;
-
-: ENC-DQ-ESCAPE ( --- )   \ a backslash inside double quotes
-  1 SRC-C
-  DUP -1 = IF DROP 92 ENC-LIT, 1 SRC-SKIP EXIT THEN
-  DUP 10 = IF DROP 2 SRC-SKIP EXIT THEN                \ a continuation
-  DUP 34 = OVER 92 = OR OVER 36 = OR OVER 96 = OR IF
-    ENC-ESC ENC-CODE, ENC-C,
-  ELSE
-    92 ENC-LIT, ENC-LIT,                               \ both stay
-  THEN
-  2 SRC-SKIP ;
+\ A word's command substitutions: each a parsed subtree, or for backquotes a text the child parses
+64 BUFFER: SUBS           \ two cells each: the node, or 0, and the text
+VARIABLE SUB#
+VARIABLE SUB-BASE         \ this word's first: the words inside a $(...) are lexed too, and append here
+: SUB-ADD ( node text --- )
+  ENC-CMDSUB ENC-CODE,  SUB# @ SUB-BASE @ -  DUP 255 AND ENC-PUT  8 RSHIFT ENC-PUT
+  SUB# @ 1+ 2* CELLS ENSURE-BUFFER SUBS
+  SUBS SUB# @ 2* CELLS + SWAP OVER CELL+ ! !  1 SUB# +! ;
 
 \ ---- scanning a word ----
-VARIABLE TILDE-AT-START?   \ the scanner is at a ${} word's first character
-DEFER SCAN-TILDE-CALL   \ SCAN-TILDE-PREFIX, defined after SCAN-BRACE
-VARIABLE BRACE-VALUE-WORD?   \ ... and this ${} word is a value, not a pattern
 DEFER SCAN-DOLLAR
+DEFER SCAN-DQUOTE
 
 : SCAN-SQUOTE ( --- )     \ at ': to past the closing '
-  1 SRC-SKIP
-  ENC-SQ ENC-CODE,
-  BEGIN
-    0 SRC-C DUP -1 = IF DROP S" unterminated single quote" SYNTAX THEN
-    DUP 39 <> IF ENC-LIT, ELSE DROP THEN
-    1 SRC-SKIP
-    -1 SRC-C 39 =
-  UNTIL
-  ENC-END ENC-CODE, ;
+  WF-QUOTED FLAG!  ENC-SQ ENC-CODE, 1 PAST
+  BEGIN 39 SCAN-TO 0 SRC-C DUP 39 <> WHILE  -1 = IF S" unterminated single quote" SYNTAX THEN REPEAT DROP
+  ENC-END ENC-CODE, 1 PAST ;
 
 \ $'...' - POSIX.1-2024's dollar-single-quotes (Iteration 474): a
 \ single-quoted string in which a backslash escape stands for the byte it
@@ -406,7 +372,7 @@ VARIABLE DSQ-N
 : DSQ-EMIT ( c --- )
   DSQ-NUL? @ IF DROP EXIT THEN
   DUP 0= IF DROP -1 DSQ-NUL? ! EXIT THEN
-  ENC-LIT, ;
+  DUP ENC-CTL = IF DUP ENC-PUT THEN ENC-PUT ;
 : DSQ-HEX? ( c --- n | -1 )
   DUP 48 58 WITHIN IF 48 - EXIT THEN
   DUP 97 103 WITHIN IF 87 - EXIT THEN
@@ -445,11 +411,10 @@ VARIABLE DSQ-N
   THEN
   92 DSQ-EMIT DSQ-EMIT ;
 : SCAN-DOLLAR-SQUOTE ( --- )   \ at $': to past the closing '
-  2 SRC-SKIP  0 DSQ-NUL? !
-  ENC-SQ ENC-CODE,
+  WF-QUOTED FLAG!  ENC-SQ ENC-CODE, 2 PAST  0 DSQ-NUL? !
   BEGIN
     0 SRC-C DUP -1 = IF DROP S" unterminated single quote" SYNTAX THEN
-    DUP 39 = IF DROP 1 SRC-SKIP ENC-END ENC-CODE, EXIT THEN
+    DUP 39 = IF DROP 1 PAST ENC-END ENC-CODE, EXIT THEN
     DUP 92 = IF
       DROP 1 SRC-SKIP
       0 SRC-C DUP -1 = IF DROP S" unterminated single quote" SYNTAX THEN
@@ -459,475 +424,183 @@ VARIABLE DSQ-N
     THEN
   AGAIN ;
 
-: SCAN-BACKQUOTE ( --- )  \ at `: to past the closing `
-  1 SRC-SKIP
-  ENC-SUB-BEGIN
-  1 ENC-MUTE +!
-  BEGIN
-    0 SRC-C
-    DUP -1 = IF DROP S" unterminated backquote" SYNTAX THEN
-    DUP 92 = IF DROP 2 SRC-SKIP 0 ELSE
-    96 = IF 1 SRC-SKIP -1 ELSE 1 SRC-SKIP 0 THEN THEN
-  UNTIL
-  -1 ENC-MUTE +!
-  ENC-SUB-END ;
+VARIABLE TT-DST   VARIABLE TT-DQ?
+: TT-C ( c-addr u --- c-addr' u' )   OVER C@ TT-DST @ C!  1 TT-DST +!  1 /STRING ;
+: TICK-TEXT ( c-addr u dq? --- soff )
+  \ Backquotes' text, into the tree: a backslash goes before ` \ or $, and before " where they stand in double quotes,
+  \ and else stays (XCU 2.6.3; 300, 348, 438); one before a newline goes with it
+  TT-DQ? !  DUP 1+ TREE-ALLOT DUP >R TSTR TT-DST !
+  BEGIN DUP WHILE
+    OVER C@ 92 = OVER 1 > AND IF
+      OVER 1+ C@ DUP 10 = IF DROP 2 /STRING ELSE                    ( c-addr u c )
+        DUP S" `\$" IN?  SWAP 34 = TT-DQ? @ AND  OR IF 1 /STRING ELSE TT-C THEN  TT-C THEN
+    ELSE TT-C THEN
+  REPEAT 2DROP  0 TT-DST @ C!  R> ;
 
-: SCAN-DQUOTE ( --- )     \ at ": to past the closing "
-  1 SRC-SKIP
+VARIABLE SCAN-IN-DQ?      \ the scanner is inside double quotes
+: SCAN-BACKQUOTE ( --- )  \ at `: to past the closing `
+  WF-EXPAND FLAG!  ENC-FLUSH 1 PAST  SRC-POS @
+  BEGIN C-TICK RUN 0 SRC-C DUP 96 <> WHILE
+    DUP -1 = IF S" unterminated backquote" SYNTAX THEN  92 = IF 2 ELSE 1 THEN SRC-SKIP
+  REPEAT DROP                                                       ( start )
+  SRC-ADDR @ OVER +  SRC-POS @ ROT -  SCAN-IN-DQ? @ TICK-TEXT  0 PAST 0 SWAP SUB-ADD  1 PAST ;
+
+: DQ-ESCAPE ( --- )   \ a backslash inside double quotes: it quotes these, and else both stay
+  1 SRC-C DUP S" \$`" IN? SWAP 34 = OR IF 1 ENC-QUOTED ELSE 2 SRC-SKIP THEN ;
+: WORD-ESCAPE ( --- )   \ ... outside: it quotes whatever follows; itself, at the very end
+  WF-QUOTED FLAG!  1 SRC-C -1 <> 1 AND ENC-QUOTED ;
+: INNER-CHAR ( c --- )   \ where something may be expanded: what begins an expansion or a quote, or stands for itself
+  CASE  36 OF SCAN-DOLLAR ENDOF  39 OF SCAN-SQUOTE ENDOF  34 OF SCAN-DQUOTE ENDOF  96 OF SCAN-BACKQUOTE ENDOF
+    1 SRC-SKIP  ENDCASE ;
+: DQ-CHAR ( c --- )   \ inside double quotes, where C-DQ's stop
+  DUP 92 = IF DROP DQ-ESCAPE ELSE INNER-CHAR THEN ;
+: SCAN-DQUOTE-IMPL ( --- )     \ at ": to past the closing "
   SCAN-IN-DQ? @ >R  -1 SCAN-IN-DQ? !
-  ENC-DQ ENC-CODE,
-  BEGIN
-    0 SRC-C
-    DUP -1 = IF DROP S" unterminated double quote" SYNTAX THEN
-    DUP 34 = IF DROP 1 SRC-SKIP -1 ELSE
-    DUP 92 = IF DROP ENC-DQ-ESCAPE 0 ELSE
-    DUP 96 = IF DROP SCAN-BACKQUOTE 0 ELSE
-    36 = IF SCAN-DOLLAR 0 ELSE 0 SRC-C ENC-LIT, 1 SRC-SKIP 0
-    THEN THEN THEN THEN
-  UNTIL
-  R> SCAN-IN-DQ? !
-  ENC-END ENC-CODE, ;
+  WF-QUOTED FLAG!  ENC-DQ ENC-CODE, 1 PAST
+  BEGIN C-DQ RUN-TO DUP 34 <> WHILE
+    DUP -1 = IF S" unterminated double quote" SYNTAX THEN  DQ-CHAR
+  REPEAT DROP
+  ENC-END ENC-CODE, 1 PAST
+  R> SCAN-IN-DQ? ! ;
+' SCAN-DQUOTE-IMPL IS SCAN-DQUOTE
+: SCAN-DQ-TEXT ( --- )   \ the whole source, as if in double quotes: a here-document's text, where a " is itself, or a prompt
+  -1 SCAN-IN-DQ? !  ENC-DQ ENC-CODE,
+  BEGIN C-DQ RUN-TO DUP -1 <> WHILE
+    DUP 34 = OVER 92 = 1 SRC-C 34 = AND OR IF 34 = IF 1 ELSE 2 THEN SRC-SKIP ELSE DQ-CHAR THEN
+  REPEAT DROP
+  0 SCAN-IN-DQ? !  ENC-END ENC-CODE, ;
 
 : SCAN-CMDSUB ( --- )     \ at $(: parse the contents, to past the )
-  2 SRC-SKIP
-  ENC-SUB-BEGIN
-  1 ENC-MUTE +!
-  \ The contents are a program: parse it, which is the only way to find
-  \ the right `)` past a case pattern's. The tree it builds is thrown
-  \ away; the token being scanned is saved around it.
-  \ The words inside are lexed too, and each resets the encoding buffer:
-  \ this word's encoding so far is kept across the parse (Iteration 274).
-  ENC# @ >R  ENC-SUBS @ >R  ENC-MUTE @ >R  ENC-BASE @ >R  ENC-SUB-BASE @ >R
-  ENC-COMPLEX? @ >R
-  \ The tree it builds is kept now (Iteration 283): the child runs it
-  \ instead of parsing the text again. TREE-TOP is not wound back.
-  TK-START @ >R  TK-FLAGS @ >R  VEC-TOP @ >R  NO-ALIAS? @ >R
-  \ A here-document still waiting for its body belongs to the command
-  \ AROUND this substitution, not to what is inside it: in
-  \ `cat <<OUTER; echo "$(cat <<INNER` the inner parse reached the end
-  \ of the line, read the pending list, and took INNER's lines as
-  \ OUTER's body - after which the `)` was never found (Iteration 461,
-  \ yash cmdsub-p.tst:139). Set aside for the nested parse, with the
-  \ count pushed last so the restore knows how many to take back. The
-  \ index is a global and may be used again by the parse between these
-  \ two loops, which is safe: neither loop spans it.
+  \ The contents are a program: parse it, which is the only way to find the right `)` past a case pattern's. The child
+  \ runs the tree this makes (283). What the parse around it has under way is kept: its token, its word's encoding so
+  \ far, its vectors (274) - and its here-documents that wait for their text, which begins after this line, and is not
+  \ what an inner one takes (461): their number is kept last, so that it is known how many to take back.
+  ENC-FLUSH  2 PAST
+  ENC# @ >R  SUB# @ >R  ENC-BASE @ >R  SUB-BASE @ >R  SCAN-IN-DQ? @ >R
+  TK-START @ >R  TK-FLAGS @ >R  VEC-TOP @ >R
   0 HDS-I !
-  BEGIN HDS-I @ HD-PEND# @ < WHILE
-    HD-PEND HDS-I @ CELLS + @ >R  1 HDS-I +!
-  REPEAT
-  HD-PEND# @ >R
-  0 HD-PEND# !
-  0 TK-VALID? !  -1 NO-ALIAS? !
-  PARSE-SUBLIST                              ( node )
-  ENC-SUB-NODE!
-  R> HD-PEND# !
-  HD-PEND# @ HDS-I !
-  BEGIN HDS-I @ 0 > WHILE
-    -1 HDS-I +!  R> HD-PEND HDS-I @ CELLS + !
-  REPEAT
-  R> NO-ALIAS? !  R> VEC-TOP !  R> TK-FLAGS !  R> TK-START !
-  R> ENC-COMPLEX? !
-  R> ENC-SUB-BASE !  R> ENC-BASE !  R> ENC-MUTE !  R> ENC-SUBS !  R> ENC# !
-  -1 ENC-MUTE +!
-  ENC-SUB-END ;
+  BEGIN HDS-I @ HD-PEND# @ < WHILE  HD-PEND HDS-I @ CELLS + @ >R  1 HDS-I +!  REPEAT  HD-PEND# @ >R
+  0 HD-PEND# !  0 TK-VALID? !  0 SCAN-IN-DQ? !
+  PARSE-SUBLIST                                                     ( node )
+  R> DUP HD-PEND# ! HDS-I !
+  BEGIN HDS-I @ WHILE  -1 HDS-I +!  R> HD-PEND HDS-I @ CELLS + !  REPEAT
+  R> VEC-TOP !  R> TK-FLAGS !  R> TK-START !
+  R> SCAN-IN-DQ? !  R> SUB-BASE !  R> ENC-BASE !  R> SUB# !  R> ENC# !
+  0 PAST  0 SUB-ADD ;
 
 : SCAN-ARITH ( --- )      \ at $((: to past the matching ))
-  \ ... or, where a ) comes that no second one follows, a command
-  \ substitution that begins with a subshell, `$((echo a) | cat)`: the
-  \ source is taken up again from the $ (XCU 2.6.3; an error until 1008)
-  SRC-POS @ >R  SRC-LINE @ >R  ENC# @ >R  ENC-SUBS @ >R  ENC-COMPLEX? @ >R
-  3 SRC-SKIP
-  ENC-ARITH ENC-CODE,  -1 ENC-COMPLEX? !
-  \ The expression is encoded like a word (Iteration 286): POSIX expands
-  \ parameters and command substitutions in it before it is evaluated,
-  \ and it used to reach the evaluator as written.
-  2
-  BEGIN
-    0 SRC-C
-    DUP -1 = IF DROP S" unterminated arithmetic expansion" SYNTAX THEN
-    DUP 40 = IF DROP 1+ 40 ENC-LIT, 1 SRC-SKIP ELSE
-    DUP 41 = IF DROP 1-
-      DUP 1 = IF 1 SRC-C 41 <> IF
-        DROP  R> ENC-COMPLEX? !  R> ENC-SUBS !  R> ENC# !  R> SRC-LINE !  R> SRC-POS !  SCAN-CMDSUB EXIT
-      THEN THEN
-      DUP 1 > IF 41 ENC-LIT, THEN 1 SRC-SKIP ELSE
-    DUP 36 = IF DROP SCAN-DOLLAR ELSE
-    DUP 39 = IF DROP SCAN-SQUOTE ELSE
-    DUP 34 = IF DROP SCAN-DQUOTE ELSE
-    96 = IF SCAN-BACKQUOTE ELSE
-      \ a line continuation inside the expression is not part of it
-      0 SRC-C 92 = 1 SRC-C 10 = AND IF
-        2 SRC-SKIP
-      ELSE
-        0 SRC-C ENC-LIT, 1 SRC-SKIP
-      THEN
-    THEN THEN THEN THEN THEN THEN
-    DUP 0=
-  UNTIL DROP  R> R> R> R> R> 2DROP 2DROP DROP
-  ENC-END ENC-CODE, ;
+  \ The expression is encoded as a word is (286): what is to be expanded in it is, and then it is evaluated. Where a )
+  \ comes that no second one follows it is a command substitution that begins with a subshell, `$((echo a) | cat)`:
+  \ the source is taken up again from the $ (XCU 2.6.3; 1008). A continuation joined meanwhile has moved the token 2
+  \ on, and the line count 1.
+  ENC-FLUSH  ENC# @ >R  SUB# @ >R  SRC-POS @ TK-START @ - >R  SRC-LINE @ TK-START @ 2/ - >R
+  ENC-ARITH ENC-CODE,  3 PAST
+  2 BEGIN  C-ARITH RUN-TO                                           ( open c )
+    DUP 41 = 2 PICK 2 = AND IF 1 LOOK -1 <> ELSE 0 THEN IF  2DROP
+      1 LOOK 41 = IF  ENC-END ENC-CODE, 2 PAST  R> R> 2DROP R> R> 2DROP
+      ELSE  R> TK-START @ 2/ + SRC-LINE !  R> TK-START @ + SRC-POS !  R> SUB# !  R> ENC# !  0 PAST  SCAN-CMDSUB THEN EXIT THEN
+    DUP -1 = IF S" unterminated arithmetic expansion" SYNTAX THEN
+    DUP 40 = IF SWAP 1+ SWAP THEN  DUP 41 = IF SWAP 1- SWAP THEN  INNER-CHAR
+  AGAIN ;
 
-: SPECIAL-PARAM? ( c --- f )   \ NAME-CHAR? comes from shell.4
-  DUP 64 = OVER 42 = OR OVER 35 = OR OVER 63 = OR OVER 36 = OR
-  OVER 33 = OR SWAP 45 = OR ;
+: SPECIAL-PARAM? ( c --- f )   S" @*#?$!-" IN? ;
+: SCAN-NAME ( --- rel u )   \ a name, or none: where it is in the token, and its length
+  SRC-POS @ TK-START @ -
+  C-NAME RUN-TO DROP
+  SRC-POS @ TK-START @ - OVER - ;
+: ENC-PARAM ( rel u op --- )   \ a parameter, all of it passed: the operator, the name
+  0 PAST  ENC-VAR ENC-CODE, ENC-PUT  SWAP TK-ADDR + SWAP ENC-RUN  0 ENC-PUT ;
 
-\ ---- line continuation inside $ constructs (Iteration 429) ----
-\ A backslash-newline goes before anything else is read (XCU 2.2.1), so
-\ `$a\` newline `d` is `$ad` and `$\` newline `(` is `$(`. Word TEXT
-\ drops continuations already (TOKEN-WORD); the encoder did not, because
-\ the dispatch below reads fixed offsets from the `$` and the name loops
-\ stop at the backslash - `$a\`+newline+`d` read as `$a` then `d`, and
-\ `${a\`+newline+`d}` was a syntax error. busybox var_unbackslash1,
-\ yash quote-p.tst.
-: SKIP-CONTINUATIONS ( --- )   \ past any backslash-newline at the position
-  BEGIN 0 SRC-C 92 = IF 1 SRC-C 10 = ELSE 0 THEN WHILE 2 SRC-SKIP REPEAT ;
+: VALUE-OP ( c --- op | 0 )   >R S" +?=-" R> SCAN NIP DUP IF 1+ THEN ;   \ EV-DEFAULT EV-ASSIGN EV-ERROR EV-ALT
+: BRACE-OP ( --- op )   \ the operator after the name, passed; EV-PLAIN at the }
+  CH 125 = IF EV-PLAIN EXIT THEN
+  CH 58 = IF 1 SRC-SKIP CH VALUE-OP DUP IF EV-COLON + 1 SRC-SKIP ELSE DROP EV-BAD THEN EXIT THEN      \ ${x:}, ${x:0:2}
+  CH VALUE-OP ?DUP IF 1 SRC-SKIP EXIT THEN
+  CH 35 = IF EV-TRIM-PRE ELSE CH 37 = IF EV-TRIM-SUF ELSE EV-BAD EXIT THEN THEN
+  CH 1 SRC-SKIP CH = IF 1+ 1 SRC-SKIP THEN ;                        \ ## and %%
+: LENGTH? ( --- f )
+  \ `${#name}` is a length, and `${##}` that of $#; `${#}` is $#, and so is the # of `${#-word}`, `${#:=word}`,
+  \ `${##x}` and `${#%x}` (339, 356, 434, 457)
+  CH 35 <> IF 0 EXIT THEN
+  1 LOOK  DUP 125 = OVER -1 = OR IF DROP 0 EXIT THEN
+  DUP 58 = IF DROP 2 LOOK VALUE-OP 0= EXIT THEN
+  S" +-=?#%" IN? IF 2 LOOK 125 = ELSE -1 THEN ;
 
-: SRC-CONT-AT? ( k --- f )   \ a backslash-newline just after the character at k
-  DUP 1+ SRC-C 92 = IF 2 + SRC-C 10 = ELSE DROP 0 THEN ;
-
-: SRC-CONT-BEFORE ( k --- )   \ move that continuation in front of the character
-  \ In the source itself, so every fixed-offset test after it sees the
-  \ characters joined, and the continuation is still in the text for
-  \ TOKEN-WORD to drop. The address is taken AFTER SRC-C, which may
-  \ refill standard input and move the buffer.
-  DUP SRC-C                                   ( k c )
-  SWAP SRC-POS @ + SRC-ADDR @ +               ( c addr )
-  92 OVER C!  10 OVER 1+ C!  2 + C! ;
-
-: DOLLAR-JOIN ( --- )   \ at a $: continuations out of the way of the dispatch
-  BEGIN
-    0 SRC-CONT-AT? IF
-      0 SRC-CONT-BEFORE  2 SRC-SKIP  -1     \ $\nl... -> \nl$..., and past it
-    ELSE
-      1 SRC-C 40 = IF                        \ $(\nl( -> $\nl((, then as above
-        1 SRC-CONT-AT? IF 1 SRC-CONT-BEFORE -1 ELSE 0 THEN
-      ELSE 0 THEN
-    THEN
-  0= UNTIL ;
-
-: SCAN-BRACE-NAME ( --- bad? )   \ ${ ... : the name, a number, or a special parameter - bad? none of them (1008)
-  SKIP-CONTINUATIONS
-  0 SRC-C SPECIAL-PARAM? IF
-    0 SRC-C DUP 64 = OVER 42 = OR IF WF-AT-PARAM TK-FLAGS @ OR TK-FLAGS ! THEN
-    ENC-C, 1 SRC-SKIP  0 EXIT
-  THEN
-  0 SRC-C 48 - 10 U< >R  0 0                              ( n bad? )
-  BEGIN SKIP-CONTINUATIONS 0 SRC-C DUP -1 <> SWAP NAME-CHAR? AND WHILE
-    R@ IF 0 SRC-C 48 - 10 U< 0= OR THEN  SWAP 1+ SWAP     \ ${1a}
-    0 SRC-C ENC-C, 1 SRC-SKIP
-  REPEAT  R> DROP  SWAP 0= OR ;
-
-: SCAN-BRACE-OP ( --- op )   \ the operator after the name, or EV-PLAIN
-  SKIP-CONTINUATIONS
-  0 SRC-C 125 = IF EV-PLAIN EXIT THEN
-  0 SRC-C 58 = IF                        \ the : forms
-    \ A continuation may stand between the `:` and its operator, and
-    \ between the two characters of `##` and `%%`: `${f:\`+newline+`+x}`
-    \ is `${f:+x}` (Iteration 460, yash quote-p.tst:301). Only the
-    \ operator's FIRST character was reached past one.
-    1 SRC-SKIP  SKIP-CONTINUATIONS
-    0 SRC-C
-    DUP 45 = IF DROP 1 SRC-SKIP EV-DEFAULT EV-COLON + EXIT THEN
-    DUP 61 = IF DROP 1 SRC-SKIP EV-ASSIGN EV-COLON + EXIT THEN
-    DUP 63 = IF DROP 1 SRC-SKIP EV-ERROR EV-COLON + EXIT THEN
-    43 = IF 1 SRC-SKIP EV-ALT EV-COLON + EXIT THEN
-    EV-BAD EXIT                                        \ ${x:}, ${x:0:2}
-  THEN
-  0 SRC-C
-  DUP 45 = IF DROP 1 SRC-SKIP EV-DEFAULT EXIT THEN
-  DUP 61 = IF DROP 1 SRC-SKIP EV-ASSIGN EXIT THEN
-  DUP 63 = IF DROP 1 SRC-SKIP EV-ERROR EXIT THEN
-  DUP 43 = IF DROP 1 SRC-SKIP EV-ALT EXIT THEN
-  DUP 35 = IF
-    DROP 1 SRC-SKIP  SKIP-CONTINUATIONS
-    0 SRC-C 35 = IF 1 SRC-SKIP EV-TRIM-PRE-LONG ELSE EV-TRIM-PRE THEN EXIT
-  THEN
-  37 = IF
-    1 SRC-SKIP  SKIP-CONTINUATIONS
-    0 SRC-C 37 = IF 1 SRC-SKIP EV-TRIM-SUF-LONG ELSE EV-TRIM-SUF THEN EXIT
-  THEN
-  EV-BAD ;
-
+VARIABLE TILDE-AT-START?   \ the scanner is at a ${} word's first character
+DEFER SCAN-TILDE
+: BRACE-WORD ( op --- )
+  \ In double quotes a ' is itself in a value, `"${x:+'b c' d}"` - and quotes in a pattern, `"${x##*'*'}"` (363); so a
+  \ ~ at its start (381, 442)
+  EV-TRIM-PRE < SCAN-IN-DQ? @ AND >R
+  CH 126 = R@ 0= AND IF -1 TILDE-AT-START? ! SCAN-TILDE 0 TILDE-AT-START? ! THEN
+  BEGIN C-BRACE RUN-TO DUP 125 <> WHILE
+    DUP -1 = IF S" unterminated parameter expansion" SYNTAX THEN
+    DUP 39 = R@ AND IF DROP 1 SRC-SKIP ELSE
+    DUP 92 = IF DROP SCAN-IN-DQ? @ IF DQ-ESCAPE ELSE WORD-ESCAPE THEN ELSE  INNER-CHAR  THEN THEN
+  REPEAT DROP  R> DROP  ENC-END ENC-CODE, ;
 : SCAN-BRACE ( --- )      \ at ${: to past the matching }
-  2 SRC-SKIP
-  \ A continuation straight after the `${` must not hide a `#`:
-  \ `${\`+newline+`#3}` is the length of $3 (Iteration 445, busybox
-  \ ash-parsing/bkslash_newline4; the rest of the braces since 429).
-  SKIP-CONTINUATIONS
-  ENC-VAR ENC-CODE,
-  \ `${#}` is the count and `${#name}` a length, but `${#+word}` names
-  \ the parameter `#` with an operator after it (Iteration 339).
-  \ `${#}` is the count, `${#name}` a length, `${#+word}` the parameter
-  \ `#` with an operator - and `${#?}` is the LENGTH of `$?`, since what
-  \ follows the `?` is the closing brace rather than a word
-  \ (Iterations 339, 356).
-  \ And `${#:-word}` and the other colon forms are the parameter `#` too:
-  \ `${#:=x}` printed `0:=x}` (Iteration 434, yash param-p.tst:268).
-  0 SRC-C 35 = 1 SRC-C 125 <> AND 1 SRC-C -1 <> AND
-  \ `#` and `%` join them: `${##1}` is `$#` without a leading 1, and
-  \ `${##x}` is `$#` itself - while `${##}`, with the brace right after,
-  \ is the LENGTH of `$#`, which is what the test below the operators
-  \ decides (Iteration 457, busybox ash-vars/param_expand_len).
-  1 SRC-C DUP 43 = OVER 45 = OR OVER 61 = OR OVER 63 = OR
-  OVER 35 = OR SWAP 37 = OR
-  2 SRC-C 125 <> AND
-  1 SRC-C 58 =  2 SRC-C DUP 43 = OVER 45 = OR OVER 61 = OR SWAP 63 = OR  AND  OR
-  0= AND DUP IF 1 SRC-SKIP THEN           ( length? )
-  \ the operator is only known after the name, so the name is written to
-  \ one side and the operator byte goes in first
-  ENC# @ >R  0 ENC-C,                     \ the operator's place
-  SCAN-BRACE-NAME SWAP                    ( bad? length? )
-  IF SKIP-CONTINUATIONS 0 SRC-C 125 = IF EV-LENGTH ELSE EV-BAD THEN ELSE SCAN-BRACE-OP THEN
-  \ A form the shell has not was a syntax error when read, or taken for something else: `${a:0:2}` was
-  \ ${a:-0:2}, `${#a-b}` the length and then `-b}`. It is an error when expanded, as dash has it, so a
-  \ script with bash's forms behind a test of $BASH_VERSION runs (1008).
-  SWAP IF DROP EV-BAD THEN  DUP R> ENC-BUF + C!       ( op )
-  \ Inside double quotes a single quote is literal text in a VALUE word
-  \ - `"${x:+'b c' d}"` is one field with the quotes in it - while in a
-  \ trim PATTERN it still quotes, so `"${x##*'*'}"` matches a literal
-  \ star. Both references agree on the pair (Iteration 363).
-  \ the value operators are below EV-TRIM-PRE, with or without their
-  \ colon; masking the colon off first mapped the trims into that range
-  DUP EV-TRIM-PRE < SCAN-IN-DQ? @ AND BRACE-VALUE-WORD? !
-  DUP EV-LENGTH > IF -1 ENC-COMPLEX? ! THEN
-  0 ENC-C,                                \ the name's end
-  EV-LENGTH > IF                          \ a word follows, up to the }
-    \ A `~` at the START of that word is a tilde prefix, as it is at the
-    \ start of any other word: `HOME=/foo; echo ${a-~}` prints /foo in
-    \ dash and bash, and printed `~` here (Iteration 381). Inside double
-    \ quotes it stays literal - but only in a VALUE word, `"${a-~}"`: a
-    \ trim's pattern is a context of its own, and `"${a#~}"` strips the
-    \ home directory in dash (Iteration 442, yash param-p.tst:324).
-    \ BRACE-VALUE-WORD?, set just above, is exactly "a value word inside
-    \ double quotes".
-    0 SRC-C 126 = BRACE-VALUE-WORD? @ 0= AND IF
-      -1 TILDE-AT-START? !  SCAN-TILDE-CALL  0 TILDE-AT-START? !
-    THEN
-    BEGIN
-      0 SRC-C
-      DUP -1 = IF DROP S" unterminated parameter expansion" SYNTAX THEN
-      DUP 125 = IF DROP -1 ELSE
-      DUP 92 = IF DROP
-        SCAN-IN-DQ? @ IF ENC-DQ-ESCAPE ELSE ENC-WORD-ESCAPE THEN 0
-      ELSE
-      \ A nested ${...} sets BRACE-VALUE-WORD? for ITS word, and it was
-      \ not put back, so after `"${x+''}"` inside a trim's pattern the
-      \ pattern's own '' read as two quote characters, not as quoting:
-      \ `x="''''"; echo "${x#"${x+''}"''}"` printed nothing where dash
-      \ and bash print '' (Iteration 445, busybox quote_in_varexp1).
-      DUP 36 = IF DROP BRACE-VALUE-WORD? @ >R SCAN-DOLLAR R> BRACE-VALUE-WORD? ! 0 ELSE
-      DUP 39 = BRACE-VALUE-WORD? @ 0= AND IF DROP SCAN-SQUOTE 0 ELSE
-      DUP 34 = IF DROP BRACE-VALUE-WORD? @ >R SCAN-DQUOTE R> BRACE-VALUE-WORD? ! 0 ELSE
-      96 = IF SCAN-BACKQUOTE 0 ELSE
-        0 SRC-C ENC-LIT, 1 SRC-SKIP 0
-      THEN THEN THEN THEN THEN THEN
-    UNTIL
-    ENC-END ENC-CODE,
-  THEN
-  0 SRC-C 125 = IF 1 SRC-SKIP ELSE S" unterminated parameter expansion" SYNTAX THEN ;
+  \ A form the shell has not, bash's `${a:0:2}`, is an error when it is expanded and not when it is read (1008)
+  2 PAST  LENGTH? DUP IF 1 SRC-SKIP THEN >R
+  CH SPECIAL-PARAM? IF SRC-POS @ TK-START @ - 1  1 SRC-SKIP 0 ELSE
+    SCAN-NAME  DUP 0= IF -1 ELSE OVER TK-ADDR + DUP C@ AE-DIGIT? IF DIGITS NIP TK-ADDR - >R 2DUP + R> <> ELSE DROP 0 THEN THEN   \ ${}, ${1a}
+  THEN                                                              ( rel u bad? )
+  R> IF CH 125 = IF EV-LENGTH ELSE EV-BAD THEN ELSE BRACE-OP THEN  SWAP IF DROP EV-BAD THEN
+  DUP >R ENC-PARAM  R> DUP EV-LENGTH > IF BRACE-WORD ELSE DROP THEN
+  CH 125 <> IF S" unterminated parameter expansion" SYNTAX THEN  1 PAST ;
 
 : SCAN-DOLLAR-IMPL ( --- )           \ at $
-  DOLLAR-JOIN
-  WF-EXPAND TK-FLAGS @ OR TK-FLAGS !
-  1 SRC-C 40 = IF
-    2 SRC-C 40 = IF SCAN-ARITH ELSE SCAN-CMDSUB THEN EXIT
-  THEN
-  1 SRC-C 123 = IF SCAN-BRACE EXIT THEN
-  \ $name, $1, $@ and the rest: the name is taken here, so the word's
-  \ own loop does not see it again
-  1 SRC-C DUP SPECIAL-PARAM? SWAP 48 - 10 U< OR IF
-    1 SRC-SKIP
-    0 SRC-C DUP 64 = OVER 42 = OR IF WF-AT-PARAM TK-FLAGS @ OR TK-FLAGS ! THEN
-    DROP
-    ENC-VAR ENC-CODE,  EV-PLAIN ENC-C,  0 SRC-C ENC-C,  1 SRC-SKIP
-    0 ENC-C, EXIT
-  THEN
-  1 SRC-C NAME-CHAR? IF
-    1 SRC-SKIP
-    ENC-VAR ENC-CODE,  EV-PLAIN ENC-C,
-    BEGIN SKIP-CONTINUATIONS 0 SRC-C DUP -1 <> SWAP NAME-CHAR? AND WHILE
-      0 SRC-C ENC-C,  1 SRC-SKIP
-    REPEAT
-    0 ENC-C, EXIT
-  THEN
-  36 ENC-LIT,  1 SRC-SKIP ;
+  WF-EXPAND FLAG!  ENC-FLUSH
+  1 LOOK  DUP 40 = IF DROP 2 LOOK 40 = IF SCAN-ARITH ELSE SCAN-CMDSUB THEN EXIT THEN
+  DUP 123 = IF DROP SCAN-BRACE EXIT THEN
+  1 SRC-SKIP
+  DUP SPECIAL-PARAM? OVER AE-DIGIT? OR IF DROP  SRC-POS @ TK-START @ - 1  1 SRC-SKIP EV-PLAIN ENC-PARAM EXIT THEN
+  NAME-CHAR? IF SCAN-NAME EV-PLAIN ENC-PARAM THEN ;                 \ or a $ that is itself
 ' SCAN-DOLLAR-IMPL IS SCAN-DOLLAR
 
 : TILDE-CLASS ( --- class | -1 )   \ where this ~ stands in the word
-  \ A `${...}` word's first character counts as a word start, so
-  \ `${a-~}` expands the tilde even though the character before it is
-  \ the operator (Iteration 381).
-  TILDE-AT-START? @ IF ET-START EXIT THEN
-  SRC-POS @ TK-START @ = IF ET-START EXIT THEN
-  -1 SRC-C DUP 61 = IF DROP ET-AFTER-EQ EXIT THEN
-  58 = IF ET-AFTER-COLON EXIT THEN
-  -1 ;
-: TILDE-PREFIX? ( --- f )
-  \ A tilde prefix runs to the first unquoted / or the word's end, and is
-  \ expanded only if nothing in it is quoted (XCU 2.6.1): `~"/stuff"` is
-  \ literal, as dash has it (Iteration 277).
-  1
-  BEGIN
-    DUP SRC-C DUP -1 <> IF DUP NAME-CHAR? OVER 45 = OR SWAP 46 = OR ELSE DROP 0 THEN
-  WHILE 1+ REPEAT
-  SRC-C
-  DUP 39 = OVER 34 = OR OVER 92 = OR OVER 36 = OR SWAP 96 = OR 0= ;
+  TILDE-AT-START? @  SRC-POS @ TK-START @ = OR IF ET-START EXIT THEN
+  -1 SRC-C DUP 61 = IF DROP ET-AFTER-EQ EXIT THEN  58 = IF ET-AFTER-COLON ELSE -1 THEN ;
+: TILDE-NAME ( --- u | -1 )
+  \ A tilde prefix runs to the first unquoted / or the word's end, and is one only if nothing in it is quoted (XCU
+  \ 2.6.1): `~"/stuff"` is itself, as dash has it (277). The name's length, or -1
+  1 BEGIN DUP LOOK DUP NAME-CHAR? SWAP S" -." IN? OR WHILE 1+ REPEAT
+  DUP LOOK DUP S" '\$`" IN? SWAP 34 = OR IF DROP -1 ELSE 1- THEN ;
+: SCAN-TILDE-IMPL ( --- )   \ at ~
+  TILDE-CLASS TILDE-NAME  2DUP OR 0< IF 2DROP 1 SRC-SKIP EXIT THEN  ( class u )
+  ENC-TILDE ENC-CODE,  SWAP ENC-PUT  1 PAST  SRC-ADDR @ SRC-POS @ + OVER ENC-RUN  PAST  ENC-END ENC-CODE, ;
+' SCAN-TILDE-IMPL IS SCAN-TILDE
 
-: SCAN-TILDE-PREFIX ( --- )   \ at ~ : its user name, up to / or the word's end
-  TILDE-CLASS DUP 0< TILDE-PREFIX? 0= OR IF
-    DROP 126 ENC-LIT, 1 SRC-SKIP EXIT
-  THEN
-  ENC-TILDE ENC-CODE,  ENC-C,  -1 ENC-COMPLEX? !
-  1 SRC-SKIP
-  BEGIN
-    0 SRC-C DUP -1 <> IF
-      DUP NAME-CHAR? OVER 45 = OR SWAP 46 = OR
-    ELSE DROP 0 THEN
-  WHILE
-    0 SRC-C ENC-C,  1 SRC-SKIP
-  REPEAT
-  ENC-END ENC-CODE, ;
-' SCAN-TILDE-PREFIX IS SCAN-TILDE-CALL
-
-
+WF-QUOTED WF-EXPAND OR WF-SPECIAL OR CONSTANT WF-ENCODED     \ any of these: the word's text is not what it stands for
 : SCAN-WORD ( --- )       \ at a word's first character
-  SRC-POS @ TK-START !  0 TK-FLAGS !
-  ENC# @ ENC-BASE !  ENC-SUBS @ ENC-SUB-BASE !  0 ENC-MUTE !  0 ENC-COMPLEX? !
-  0 SRC-C DUP 39 = OVER 34 = OR SWAP 92 = OR IF WF-NAME-Q TK-FLAGS ! THEN
+  SRC-POS @ DUP TK-START ! ENC-FROM !  0 TK-FLAGS !  ENC# @ ENC-BASE !  SUB# @ SUB-BASE !
+  CH DUP S" '\" IN? SWAP 34 = OR IF WF-NAME-Q TK-FLAGS ! THEN
   BEGIN
-    0 SRC-C
-    DUP -1 = OVER BLANK? OR OVER 10 = OR OVER OP-CHAR? OR IF
-      DROP -1
-    ELSE DUP 92 = IF
-      \ A backslash-newline is a line continuation, not quoting: marking
-      \ the word quoted made `i\` + newline + `f` fail to read as the
-      \ reserved word `if`, since a quoted word is never reserved
-      \ (Iteration 338).
-      DROP
-      1 SRC-C DUP -1 = IF
-        DROP 92 ENC-LIT,  WF-QUOTED TK-FLAGS @ OR TK-FLAGS !
-      ELSE
-        DUP 10 = IF
-          DROP
-        ELSE
-          WF-QUOTED TK-FLAGS @ OR TK-FLAGS !
-          ENC-ESC ENC-CODE, ENC-C,
-        THEN
-      THEN
-      1 SRC-C -1 = IF 1 ELSE 2 THEN SRC-SKIP 0
-    ELSE DUP 39 = IF
-      DROP WF-QUOTED TK-FLAGS @ OR TK-FLAGS !  SCAN-SQUOTE 0
-    ELSE DUP 34 = IF
-      DROP WF-QUOTED TK-FLAGS @ OR TK-FLAGS !  SCAN-DQUOTE 0
-    ELSE DUP 96 = IF
-      DROP WF-EXPAND TK-FLAGS @ OR TK-FLAGS !  SCAN-BACKQUOTE 0
-    ELSE 36 = IF
-      \ `$'` opens a dollar-single-quoted string here, unquoted; inside
-      \ double quotes it is a dollar and a quote, which is why this is
-      \ not in SCAN-DOLLAR (Iteration 474).
-      1 SRC-C 39 = IF
-        WF-QUOTED TK-FLAGS @ OR TK-FLAGS !  SCAN-DOLLAR-SQUOTE 0
-      ELSE
-        SCAN-DOLLAR 0
-      THEN
-    ELSE
-      \ A [ is a pattern character only if a ] closes it (XCU 2.13.1):
-      \ `[` and `]` alone, the test command, stay literal.
-      0 SRC-C DUP 126 = OVER 42 = OR SWAP 63 = OR IF
-        WF-SPECIAL TK-FLAGS @ OR TK-FLAGS !
-      THEN
-      0 SRC-C 91 = IF WF-BRACKET TK-FLAGS @ OR TK-FLAGS ! THEN
-      0 SRC-C 93 = TK-FLAGS @ WF-BRACKET AND 0<> AND IF
-        WF-SPECIAL TK-FLAGS @ OR TK-FLAGS !
-      THEN
-      0 SRC-C 126 = IF
-        SCAN-TILDE-PREFIX                    \ takes the ~ and the name
-      ELSE
-        0 SRC-C ENC-LIT, 1 SRC-SKIP
-      THEN
-      0
-    THEN THEN THEN THEN THEN THEN
+    C-WORD RUN-TO  DUP ENDS-WORD? IF DROP -1 ELSE CASE
+      36 OF 1 LOOK 39 = IF SCAN-DOLLAR-SQUOTE ELSE SCAN-DOLLAR THEN 0 ENDOF    \ $'...' outside double quotes only (474)
+      92 OF WORD-ESCAPE 0 ENDOF
+      42 OF WF-SPECIAL FLAG! 1 SRC-SKIP 0 ENDOF
+      63 OF WF-SPECIAL FLAG! 1 SRC-SKIP 0 ENDOF
+      126 OF WF-SPECIAL FLAG! SCAN-TILDE 0 ENDOF
+      \ a [ is a pattern character only if a ] closes it (XCU 2.13.1): the test command's are not
+      91 OF WF-BRACKET FLAG! 1 SRC-SKIP 0 ENDOF
+      93 OF TK-FLAGS @ WF-BRACKET AND IF WF-SPECIAL FLAG! THEN  1 SRC-SKIP 0 ENDOF
+      INNER-CHAR 0 0  ENDCASE THEN
   UNTIL
-  ENC-COMPLEX? @ 0= IF WF-ENC-SIMPLE TK-FLAGS @ OR TK-FLAGS ! THEN
-  SRC-POS @ TK-END ! ;
+  TK-FLAGS @ WF-ENCODED AND IF ENC-FLUSH THEN  SRC-POS @ TK-END ! ;
 
-VARIABLE IOD-A  VARIABLE IOD-U  VARIABLE IOD-I  VARIABLE IOD-D
-
-: IONUM-TEXT? ( c-addr u --- f )   \ digits, with line continuations among them
-  IOD-U !  IOD-A !  0 IOD-I !  0 IOD-D !
-  BEGIN IOD-I @ IOD-U @ < WHILE
-    IOD-A @ IOD-I @ + C@ 92 =
-    IOD-I @ 1+ IOD-U @ < AND
-    IF IOD-A @ IOD-I @ 1+ + C@ 10 = ELSE 0 THEN
-    IF 2 IOD-I +!
-    ELSE
-      IOD-A @ IOD-I @ + C@ 48 - 9 U> IF 0 EXIT THEN
-      1 IOD-D +!  1 IOD-I +!
-    THEN
-  REPEAT
-  IOD-D @ 0<> ;
-
-: SRC-C-PAST-CONT ( --- c )   \ the next character, line continuations skipped
-  \ The second character is probed only when the first is a backslash:
-  \ SRC-C asks for more input past the end (Iteration 334).
-  0
-  BEGIN
-    DUP SRC-C 92 = IF DUP 1+ SRC-C 10 = ELSE 0 THEN
-  WHILE 2 + REPEAT
-  SRC-C ;
-
-VARIABLE OP-LA   \ offset of the operator's second character
-VARIABLE OP-LA3  \ ... and of a third, for `<<-`
-
-: OP-LA-INIT ( --- )
-  \ A backslash-newline between the two characters of an operator is a
-  \ line continuation, so `&\` newline `&` is `&&` (Iteration 332).
-  \ The second character is only looked at when the first is a
-  \ backslash: SRC-C asks for MORE INPUT when it reads past the end, so
-  \ probing both unconditionally made an interactive `cmd &` prompt for
-  \ a continuation line (Iteration 334).
-  1 OP-LA !
-  BEGIN
-    OP-LA @ SRC-C 92 = IF OP-LA @ 1+ SRC-C 10 = ELSE 0 THEN
-  WHILE
-    2 OP-LA +!
-  REPEAT ;
-
-: SCAN-OP ( --- )         \ at an operator character
-  K-OP TK-KIND !
-  OP-LA-INIT
-  0 SRC-C OP-LA @ SRC-C
-  OVER 59 = IF NIP DUP 59 = IF DROP OP-DSEMI 2 ELSE 38 = IF OP-SEMIAND 2 ELSE OP-SEMI 1 THEN THEN ELSE
-  OVER 38 = IF NIP 38 = IF OP-AND 2 ELSE OP-AMP 1 THEN ELSE
-  OVER 124 = IF NIP 124 = IF OP-OR 2 ELSE OP-PIPE 1 THEN ELSE
-  OVER 40 = IF 2DROP OP-LPAREN 1 ELSE
-  OVER 41 = IF 2DROP OP-RPAREN 1 ELSE
-  OVER 60 = IF NIP
-    \ `<<-` may have a continuation between its second and third
-    \ characters too: `cat <<\` + newline + `- EOF` is `<<-`
-    \ (Iteration 369).
-    DUP 60 = IF DROP
-      OP-LA @ 1+ OP-LA3 !
-      BEGIN
-        OP-LA3 @ SRC-C 92 = IF OP-LA3 @ 1+ SRC-C 10 = ELSE 0 THEN
-      WHILE
-        2 OP-LA3 +!
-      REPEAT
-      OP-LA3 @ SRC-C 45 = IF OP-DLESSDASH 3 ELSE OP-DLESS 2 THEN
-    ELSE
-    DUP 38 = IF DROP OP-LESSAND 2 ELSE
-    62 = IF OP-LESSGREAT 2 ELSE OP-LESS 1 THEN THEN THEN
-  ELSE NIP
-    DUP 62 = IF DROP OP-DGREAT 2 ELSE
-    DUP 38 = IF DROP OP-GREATAND 2 ELSE
-    124 = IF OP-CLOBBER 2 ELSE OP-GREAT 1 THEN THEN THEN
-  THEN THEN THEN THEN THEN THEN
-  \ plus any continuation skipped, in either gap
-  DUP 3 = IF
-    DROP OP-LA3 @ 1+
-  ELSE
-    DUP 1 > IF OP-LA @ 1- + THEN
-  THEN
-  SRC-SKIP TK-OP ! ;
+\ The operators in OP-SEMI's order, four bytes each
+: OPERATOR, ( "name" --- )   HERE 4 ALLOT  DUP 4 0 FILL  BL WORD COUNT ROT SWAP MOVE ;
+CREATE OPERATORS  OPERATOR, ;  OPERATOR, &  OPERATOR, |  OPERATOR, &&  OPERATOR, ||  OPERATOR, ;;
+  OPERATOR, (  OPERATOR, )  OPERATOR, <  OPERATOR, >  OPERATOR, >>  OPERATOR, <&  OPERATOR, >&  OPERATOR, <>
+  OPERATOR, <<  OPERATOR, <<-  OPERATOR, >|  OPERATOR, ;&
+CREATE OP-BUF  4 ALLOT
+: OPERATOR# ( n --- op | 0 )   0 OP-BUF ROT + C!  OP-BUF OPERATORS 18 4 CTABLE-FIND 1+ ;   \ OP-BUF's first n characters
+: SCAN-OP ( --- )         \ at an operator character: the longest there is (XCU 2.3)
+  \ The second character is looked at as it stands: a line in hand ends in a newline, so no more input is asked for (334)
+  CH OP-BUF C!  1 LOOK OP-BUF 1+ C!
+  2 2 OPERATOR# ?DUP 0= IF 1- 1 OPERATOR# THEN                      ( n op )
+  DUP OP-DLESS = IF 2 LOOK 45 = IF 1+ SWAP 1+ SWAP THEN THEN
+  TK-OP !  SRC-SKIP  K-OP TK-KIND ! ;
 
 \ ---- reading the bodies ----
 VARIABLE SQ-SQ?   \ inside single quotes
@@ -976,7 +649,7 @@ VARIABLE HR-NODE
 VARIABLE HR-DASH?
 
 : HD-STORE ( --- off )   \ HD-TEXT, NUL-terminated, into the tree
-  HD-TEXT# @ 1+ TREE-ALLOT  HD-TEXT OVER TSTR HD-TEXT# @ MOVE ;
+  HD-TEXT HD-TEXT# @ TEXT, ;
 
 \ A here-document's body: the lines after the command, up to one that is
 \ exactly the delimiter (quotes removed; leading tabs stripped for <<-).
@@ -991,6 +664,15 @@ VARIABLE HDB-N
 
 VARIABLE HD-CONT?     \ the line before this one ended in a continuation
 VARIABLE HD-QUOTED?   \ the delimiter was quoted, so the body is literal
+VARIABLE HR-LINE      \ where the body starts, for its errors
+DEFER ENCODE-DQ-TEXT   ( c-addr u line --- node )   \ a text as one double-quoted word: below
+
+: HD-BODY ( --- )   \ HD-TEXT becomes a word of its redirection's: its text, encoded if there is something to expand
+  HR-NODE @ >R  HD-STORE HD-TEXT# @                                 ( soff u )
+  HD-QUOTED? @ IF 0 ELSE OVER TSTR OVER S" $`\" ANY-OF? THEN
+  IF OVER TSTR SWAP HR-LINE @ ENCODE-DQ-TEXT ELSE DROP T-WORD 2 NODE THEN
+  TUCK 0 F!  R> 3 F! ;
+
 
 : READ-HEREDOC ( redir --- )
   DUP HR-NODE !  1 F@ OP-DLESSDASH = HR-DASH? !
@@ -999,7 +681,7 @@ VARIABLE HD-QUOTED?   \ the delimiter was quoted, so the body is literal
   \ body is told here from one that expands (Iteration 464).
   NIP HD-TEXT# @ <> HD-QUOTED? !
   HD-TEXT# @ HD-DELIM# !  HD-STORE HD-DELIM !
-  0 HD-TEXT# !  0 HD-CONT? !
+  0 HD-TEXT# !  0 HD-CONT? !  SRC-LINE @ HR-LINE !
   BEGIN 0 SRC-C -1 <> WHILE
     \ `<<-` strips the tabs that start a LOGICAL line, and a continued
     \ line does not start one: both references keep the tab in `x\` +
@@ -1019,14 +701,14 @@ VARIABLE HD-QUOTED?   \ the delimiter was quoted, so the body is literal
     \ ash-heredoc/heredoc_backslash1).
     HD-CONT? @ 0= IF
       2DUP HD-DELIM @ TSTR HD-DELIM# @ COMPARE 0= IF
-        2DROP HD-STORE HR-NODE @ 3 F! EXIT
+        2DROP HD-BODY EXIT
       THEN
     THEN
     HD-QUOTED? @ 0= IF 2DUP HD-LINE-CONTINUES? ELSE 0 THEN HD-CONT? !
     HD-APPEND  SH-NL 1 HD-APPEND
   REPEAT
   \ end of input before the delimiter: the body is what was read
-  HD-STORE HR-NODE @ 3 F! ;
+  HD-BODY ;
 
 : READ-HEREDOCS ( --- )
   HD-PEND# @ 0 ?DO HD-PEND I CELLS + @ READ-HEREDOC LOOP
@@ -1034,195 +716,64 @@ VARIABLE HD-QUOTED?   \ the delimiter was quoted, so the body is literal
 
 \ ---- the lexer ----
 : LEX ( --- )
-  BEGIN
-    0 SRC-C DUP BLANK? IF DROP 1 SRC-SKIP 0 ELSE
-    92 = IF 1 SRC-C 10 = IF 2 SRC-SKIP 0 ELSE -1 THEN ELSE -1 THEN THEN
-  UNTIL
-  0 SRC-C 35 = IF
-    BEGIN 0 SRC-C DUP -1 <> SWAP 10 <> AND WHILE 1 SRC-SKIP REPEAT
-  THEN
-  0 SRC-C
-  DUP -1 = IF DROP K-EOF TK-KIND ! EXIT THEN
-  DUP 10 = IF DROP 1 SRC-SKIP K-NEWLINE TK-KIND ! READ-HEREDOCS EXIT THEN
-  OP-CHAR? IF SCAN-OP EXIT THEN
-  SCAN-WORD K-WORD TK-KIND !
-  \ ... and a line continuation may stand inside the number or between
-  \ it and the operator: `3\`+newline+`>f` redirects fd 3, and the 3 was
-  \ left as an argument (Iteration 456, yash quote-p.tst:225).
-  SRC-C-PAST-CONT DUP 60 = SWAP 62 = OR TK-TEXT IONUM-TEXT? AND IF
-    K-IONUM TK-KIND !
-  THEN ;
+  BEGIN C-BLANK RUN                          \ and again where 0 SRC-C has read another line
+    0 SRC-C DUP 92 = IF DROP 1 SRC-C 10 = DUP IF 2 SRC-SKIP THEN ELSE BLANK? THEN
+  WHILE REPEAT
+  SRC-POS @ TK-START !  0 SRC-C
+  DUP 35 = IF DROP 10 SCAN-TO 0 SRC-C THEN                          \ a comment
+  DUP -1 = IF DROP K-EOF TK-KIND ! 0 TK-OP ! EXIT THEN
+  DUP 10 = IF DROP 1 SRC-SKIP K-NEWLINE TK-KIND !  READ-HEREDOCS  0 TK-OP ! EXIT THEN
+  ENDS-WORD? IF SCAN-OP EXIT THEN
+  SCAN-WORD  K-WORD TK-KIND !  0 TK-OP !  -1 TK-KW !                \ after the scan: a $(...) in the word sets them too
+  TK-ADDR C@ AE-DIGIT? IF                                           \ 2>f: the number is the redirection's
+    CH DUP 60 = SWAP 62 = OR IF  TK-ADDR DIGITS  TK-ADDR - TK-LEN = IF K-IONUM TK-KIND ! TK-FD ! ELSE DROP THEN  THEN THEN ;
 
+\ An alias whose value ends in a blank makes the word after it a candidate too, WHEREVER that stands (XCU 2.3.1): a
+\ case pattern, the word after `for`, a function's parentheses (454). So as the lexer leaves a value it looks: blanks
+\ and nothing else before the token, and it is one - each of those it leaves at once, for one may end in another's.
 DEFER EXPAND-ALIASES-CALL   \ EXPAND-ALIASES, defined below
-
-: ALIAS-NEXT-BLANKS? ( --- f )   \ only blanks between the alias's value and here
-  \ A candidacy reaches the next WORD, not the next line: `c c` at the
-  \ end of a line left one standing, and it was taken up by the first
-  \ word of the line after (Iteration 454).
-  ALIAS-NEXT-AT @
-  BEGIN
-    DUP TK-START @ <
-  WHILE
-    DUP SRC-ADDR @ + C@ DUP 32 = OVER 9 = OR SWAP 92 = OR 0= IF DROP 0 EXIT THEN
-    1+
+: AL-ENTRY ( k --- addr )   AL-SIZE * AL-ACTIVE + ;
+: BLANKS-FROM? ( pos --- f )   \ nothing but blanks, and continuations, from there to the token
+  BEGIN DUP TK-START @ < WHILE
+    DUP SRC-ADDR @ + C@ DUP 92 = IF DROP 2 + ELSE BLANK? IF 1+ ELSE DROP 0 EXIT THEN THEN
   REPEAT DROP -1 ;
-VARIABLE IN-ALIAS-CHECK?   \ PEEK is already looking at a candidate
+: AL-EXPIRE ( --- f )   \ the values the token is past are done with; is it a candidate for the last?
+  0 0  AL-ACTIVE# @ 0 ?DO                                           ( f kept )
+    I AL-ENTRY CELL+ @ TK-START @ > IF  I AL-ENTRY OVER AL-ENTRY AL-SIZE MOVE  1+
+    ELSE I AL-ENTRY 2 CELLS + @ IF I AL-ENTRY CELL+ @ BLANKS-FROM? ROT OR SWAP THEN THEN
+  LOOP AL-ACTIVE# ! ;
 
 : PEEK ( --- )
-  TK-VALID? @ 0= IF LEX -1 TK-VALID? ! THEN
-  \ A word that follows an alias whose value ended in a blank is a
-  \ candidate WHEREVER it stands (XCU 2.3.1): a case pattern, a
-  \ here-document delimiter, the word after `for`, the parentheses of a
-  \ function definition. SIMPLE-ITEM checked it, so only a simple
-  \ command's own words were candidates - `alias f=' for ' w=' in '`
-  \ made `f w in 1` a syntax error where dash runs the loop (Iteration
-  \ 454, yash alias-p.tst:232, :249, :298, :359, :380, :395, :404,
-  \ :411, :439, :453).
-  ALIAS-NEXT? @ IN-ALIAS-CHECK? @ 0= AND IF
-    TK-START @ ALIAS-NEXT-AT @ < 0= ALIAS-NEXT-BLANKS? AND IF
-      -1 IN-ALIAS-CHECK? !
-      0 ALIAS-NEXT? !  EXPAND-ALIASES-CALL
-      0 IN-ALIAS-CHECK? !
-    THEN
-  THEN ;
+  TK-VALID? @ 0= IF
+    LEX -1 TK-VALID? !  AL-ACTIVE# @ IF AL-EXPIRE IF EXPAND-ALIASES-CALL THEN THEN THEN ;
 : NEXT ( --- )   PEEK 0 TK-VALID? ! ;
 : KIND? ( k --- f )   PEEK TK-KIND @ = ;
-: OP? ( op --- f )   PEEK TK-KIND @ K-OP = SWAP TK-OP @ = AND ;
-64 BUFFER: KW-JOINED
-VARIABLE KW-J
-VARIABLE KW-P
-VARIABLE KW-END
-
-: KW-JOIN ( c-addr u --- c-addr u )
-  \ The token's text is the raw source, so a line continuation inside a
-  \ word is still in it: `i\` + newline + `f` reads as four characters
-  \ and never matched `if` (Iteration 338). Joined here, and only when a
-  \ backslash is actually present.
-  2DUP 92 SCAN NIP 0= IF EXIT THEN
-  2DUP + KW-END !  DROP KW-P !
-  0 KW-J !
-  BEGIN KW-P @ KW-END @ < KW-J @ 63 < AND WHILE
-    KW-P @ C@ 92 = KW-P @ 1+ KW-END @ < AND
-    IF KW-P @ 1+ C@ 10 = ELSE 0 THEN
-    IF
-      2 KW-P +!
-    ELSE
-      KW-P @ C@ KW-JOINED KW-J @ + C!  1 KW-J +!  1 KW-P +!
-    THEN
-  REPEAT
-  KW-JOINED KW-J @ ;
-
-: KW? ( c-addr u --- f )   \ this unquoted word?
-  PEEK TK-KIND @ K-WORD = TK-FLAGS @ WF-QUOTED AND 0= AND IF
-    TK-TEXT KW-JOIN COMPARE 0=
-  ELSE 2DROP 0 THEN ;
+: OP? ( op --- f )   PEEK TK-OP @ = ;
 : LINEBREAK ( --- )   BEGIN K-NEWLINE KIND? WHILE NEXT REPEAT ;
 
-\ A word node from the current token. Its text drops backslash-newline
-\ pairs outside single quotes - the one change the lexer makes to a word.
-VARIABLE TW-DST
-VARIABLE TW-SQ
-VARIABLE TW-DQ
-VARIABLE TW-I
+64 BUFFER: TK-NAME
+: TK-CSTR ( --- c-addr )   \ the token's text as a C string, if it is short enough for a name of ours; else an empty one
+  TK-LEN DUP 63 > IF DROP 0 THEN  TK-ADDR TK-NAME 2 PICK MOVE  0 SWAP TK-NAME + C!  TK-NAME ;
+: PLAIN-WORD? ( --- f )   \ a word with nothing quoted in it
+  K-WORD KIND? TK-FLAGS @ WF-QUOTED AND 0= AND ;
+: KW ( --- n )   \ which reserved word the token would be; 0, none
+  PEEK  TK-KIND @ K-WORD <> IF 0 EXIT THEN
+  TK-KW @ DUP 0< IF DROP  TK-FLAGS @ WF-QUOTED AND IF 0 ELSE TK-CSTR KEYWORD# THEN  DUP TK-KW ! THEN ;
+: KW? ( n --- f )   KW = ;
 
-: TW-PUT ( c --- )   TW-DST @ C!  1 TW-DST +! ;
-: TW-C ( i --- c )   SRC-ADDR @ + C@ ;
-
-VARIABLE CST-I
-VARIABLE CST-END
-VARIABLE CST-BQ?   \ the text is a backquoted substitution's
-VARIABLE CST-DQ?   \ ... and it stood inside double quotes
-VARIABLE CST-DST
-: COPY-SRC-TEXT ( from to --- soff )   \ into the tree, NUL-terminated
-  2DUP SWAP - 1+ TREE-ALLOT >R
-  CST-END !  CST-I !
-  R@ TSTR CST-DST !
-  BEGIN CST-I @ CST-END @ < WHILE
-    CST-I @ SRC-ADDR @ + C@
-    DUP 92 = CST-I @ 1+ CST-END @ < AND
-    IF
-      CST-I @ 1+ SRC-ADDR @ + C@ 10 = IF
-        DROP 2 CST-I +!
-      ELSE
-        \ In the backquoted form a backslash keeps its meaning except
-        \ before ` \ or $, where it goes (XCU 2.6.3). Without this, a
-        \ nested `\`...\`` reached the child still escaped and ran as
-        \ literal text (Iteration 300).
-        CST-BQ? @ IF
-          \ Inside backquotes a backslash is removed only before ` \ or
-          \ $ (Iteration 300). The re-fetch below belongs INSIDE that
-          \ test: outside it, every other backslash pushed a second
-          \ character and left the first on the stack, so a backquote
-          \ containing any other escape overflowed it (Iteration 348).
-          \ And before `"` when the backquotes stand inside double quotes,
-          \ whose own escape that is: "`echo \"1\"`" runs echo "1" and
-          \ prints 1, in dash and yash; it printed "1" (Iteration 438,
-          \ yash cmdsub-p.tst:79).
-          CST-I @ 1+ SRC-ADDR @ + C@                ( c next )
-          DUP 34 = CST-DQ? @ AND >R
-          DUP 96 = OVER 92 = OR SWAP 36 = OR R> OR IF     ( c )
-            DROP  1 CST-I +!
-            CST-I @ SRC-ADDR @ + C@
-          THEN
-        THEN
-        CST-DST @ C!  1 CST-DST +!  1 CST-I +!
-      THEN
-    ELSE
-      CST-DST @ C!  1 CST-DST +!  1 CST-I +!
-    THEN
-  REPEAT
-  0 CST-DST @ C!
-  R> ;
-
-VARIABLE TW-ENC-OFF
-VARIABLE TW-ENC-LEN
-VARIABLE TW-SUBS-VEC
-VARIABLE TW-SUB-NODES
-: TOKEN-WORD-ENC ( --- )   \ the encoding and each substitution's text
-  ENC# @ ENC-BASE @ - TW-ENC-LEN !
-  TW-ENC-LEN @ IF
-    TW-ENC-LEN @ TREE-ALLOT DUP TW-ENC-OFF !
-    TSTR  TW-ENC-LEN @ >R  ENC-BUF ENC-BASE @ + SWAP R> MOVE
-  ELSE
-    0 TW-ENC-OFF !
-  THEN
-  VEC-MARK
-  ENC-SUBS @ ENC-SUB-BASE @ ?DO
-    ENC-SUB-NODES I CELLS + @ 0= CST-BQ? !   \ no subtree: a backquote
-    ENC-SUB-DQ I CELLS + @ CST-DQ? !
-    ENC-SUB-POS I 2* CELLS + @
-    ENC-SUB-POS I 2* 1+ CELLS + @
-    COPY-SRC-TEXT >VEC
-    0 CST-BQ? !  0 CST-DQ? !
-  LOOP
-  VEC> TW-SUBS-VEC !
-  VEC-MARK
-  ENC-SUBS @ ENC-SUB-BASE @ ?DO ENC-SUB-NODES I CELLS + @ >VEC LOOP
-  VEC> TW-SUB-NODES !
-  ENC-BASE @ ENC# !  ENC-SUB-BASE @ ENC-SUBS ! ;
-
+\ ---- a word's node ----
+: ENCODED-WORD ( --- node )   \ the encoding taken out of ENC-BUF, and the substitutions
+  VEC-MARK  SUB# @ SUB-BASE @ ?DO  SUBS I 2* CELLS +  DUP @ >VEC  CELL+ @ >VEC  LOOP
+  SUB# @ SUB-BASE @ = IF DROP 0 ELSE VEC> THEN
+  T-WORD 5 NODE  TUCK 4 F!                                          ( node )
+  ENC# @ ENC-BASE @ -  DUP TREE-ALLOT                               ( node u off )
+  ENC-BUF ENC-BASE @ + OVER TSTR 3 PICK MOVE
+  2 PICK 2 F!  OVER 3 F!
+  ENC-BASE @ ENC# !  SUB-BASE @ SUB# ! ;
 : TOKEN-WORD ( --- node )
-  TK-END @ TK-START @ - 1+ TREE-ALLOT       ( soff )
-  DUP TSTR TW-DST !  0 TW-SQ !  0 TW-DQ !  TK-START @ TW-I !
-  BEGIN TW-I @ TK-END @ < WHILE
-    TW-I @ TW-C
-    DUP 39 = TW-DQ @ 0= AND IF TW-SQ @ 0= TW-SQ ! THEN
-    DUP 34 = TW-SQ @ 0= AND IF TW-DQ @ 0= TW-DQ ! THEN
-    DUP 92 = TW-SQ @ 0= AND TW-I @ 1+ TK-END @ < AND IF
-      TW-I @ 1+ TW-C 10 = IF
-        DROP                                \ a continuation: dropped
-      ELSE
-        TW-PUT TW-I @ 1+ TW-C TW-PUT        \ an escape: both kept
-      THEN
-      2 TW-I +!
-    ELSE
-      TW-PUT 1 TW-I +!
-    THEN
-  REPEAT
-  TOKEN-WORD-ENC
-  T-WORD 6 NODE  TUCK 0 F!  TK-FLAGS @ OVER 1 F!
-  TW-ENC-OFF @ OVER 2 F!  TW-ENC-LEN @ OVER 3 F!  TW-SUBS-VEC @ OVER 4 F!
-  TW-SUB-NODES @ OVER 5 F! ;
+  TK-TEXT TEXT,                                                     ( soff )
+  TK-FLAGS @ WF-ENCODED AND IF ENCODED-WORD ELSE T-WORD 2 NODE THEN
+  TUCK 0 F!  TK-FLAGS @ OVER 1 F! ;
 
 \ ==================================================================
 \ The parser: XCU 2.10's grammar, by recursive descent
@@ -1233,9 +784,9 @@ VARIABLE MSG#
   DUP MSG# @ + 1+ ENSURE-BUFFER MSG-BUF
   MSG-BUF MSG# @ + SWAP DUP MSG# +! MOVE ;
 
-: EXPECT-KW ( c-addr u --- )
-  2DUP KW? IF 2DROP NEXT EXIT THEN
-  0 MSG# !  S" expected '" MSG+  MSG+  S" '" MSG+
+: EXPECT-KW ( n --- )
+  DUP KW? IF DROP NEXT EXIT THEN
+  0 MSG# !  S" expected '" MSG+  1- 6 * KEYWORDS + DUP CSTRLEN MSG+  S" '" MSG+
   MSG-BUF MSG# @ SYNTAX ;
 : EXPECT-OP ( op c-addr u --- )   ROT OP? IF 2DROP NEXT ELSE SYNTAX THEN ;
 
@@ -1249,75 +800,32 @@ VARIABLE MSG#
   \ because EXPAND-ALIASES is defined further down.
   EXPAND-ALIASES-CALL
   K-EOF KIND? OP-RPAREN OP? OR ITEM-END? OR IF -1 EXIT THEN
-  S" then" KW? S" else" KW? OR S" elif" KW? OR S" fi" KW? OR
-  S" do" KW? OR S" done" KW? OR S" esac" KW? OR S" }" KW? OR ;
-
-256 BUFFER: AL-NAME-BUF
+  KW KW-THEN - [ KW-IN KW-THEN - ] LITERAL U< ;
 
 VARIABLE AL-NEW-I     \ the expansion being spliced: recorded after it
 VARIABLE AL-NEW-END
-VARIABLE ANC-LEN
-VARIABLE ANC-I
-VARIABLE ANC-OUT
-VARIABLE ANC-SRC   \ TK-TEXT gives address AND length: the address, once
-: AL-NAME-COPY ( len --- )   \ the token's text into AL-NAME-BUF, joined
-  ANC-LEN !  0 ANC-I !  0 ANC-OUT !
-  TK-TEXT DROP ANC-SRC !
-  BEGIN ANC-I @ ANC-LEN @ < WHILE
-    ANC-SRC @ ANC-I @ + C@ 92 =
-    ANC-I @ 1+ ANC-LEN @ < AND
-    IF ANC-SRC @ ANC-I @ 1+ + C@ 10 = ELSE 0 THEN
-    IF 2 ANC-I +!
-    ELSE
-      ANC-SRC @ ANC-I @ + C@  AL-NAME-BUF ANC-OUT @ + C!
-      1 ANC-OUT +!  1 ANC-I +!
-    THEN
-  REPEAT
-  0 AL-NAME-BUF ANC-OUT @ + C! ;
+VARIABLE AL-NEW-BLANK?
 
 : NAME-TOKEN? ( --- f )   \ an unquoted word that is a valid name
-  K-WORD KIND? TK-FLAGS @ WF-QUOTED AND 0= AND 0= IF 0 EXIT THEN
-  TK-TEXT VALID-NAME? IF -1 EXIT THEN
-  \ A line continuation may stand inside the name: `f\`+newline+`n() {
-  \ echo A; }` defines fn, and this read the raw text, called it no
-  \ name, and the `(` after it had nowhere to go (Iteration 457, yash
-  \ quote-p.tst:209). Looked at only when a backslash is there at all,
-  \ as KW-JOIN does for reserved words.
-  TK-TEXT 92 SCAN NIP 0= IF 0 EXIT THEN
-  TK-END @ TK-START @ - DUP 2 + ENSURE-BUFFER AL-NAME-BUF
-  AL-NAME-COPY
-  AL-NAME-BUF DUP CSTRLEN VALID-NAME? ;
-
+  PLAIN-WORD? IF TK-TEXT VALID-NAME? ELSE 0 THEN ;
 : ASSIGN-TOKEN? ( --- f )   \ NAME=... with the name unquoted
   K-WORD KIND? 0= IF 0 EXIT THEN
   TK-FLAGS @ WF-NAME-Q AND IF 0 EXIT THEN
-  TK-TEXT 61 SCAN NIP                       ( rest )
-  DUP 0= IF EXIT THEN
-  TK-END @ TK-START @ - SWAP -              ( namelen )
-  SRC-ADDR @ TK-START @ + SWAP VALID-NAME? ;
+  TK-TEXT 2DUP 61 SCAN NIP  DUP 0= IF NIP NIP EXIT THEN  -  VALID-NAME? ;
 
 \ ---- aliases (XCU 2.3.1) ----
 \ An unquoted word in command position that names an alias is replaced,
 \ in the source text itself, by the alias's value, which is then lexed
 \ as if it had been written there. An alias is not expanded again
 \ inside its own expansion; a value ending in a blank makes the next
-\ word a candidate too. Not while finding where a $(...) ends - its
-\ text is parsed again when it runs (Iteration 264).
+\ word a candidate too. In a $(...) as well - not from 283, when its
+\ parsed tree began to be what is run, to 1009.
 
-
-: AL-ENTRY ( k --- addr )   2* CELLS AL-ACTIVE + ;
-: AL-EXPIRE ( --- )         \ drop the expansions the lexer has left
-  0  AL-ACTIVE# @ 0 ?DO
-    I AL-ENTRY CELL+ @ TK-START @ > IF
-      I AL-ENTRY OVER AL-ENTRY 2 CELLS MOVE  1+
-    THEN
-  LOOP AL-ACTIVE# ! ;
 : AL-ACTIVE? ( i --- f )
   AL-ACTIVE# @ 0 ?DO
     DUP I AL-ENTRY @ = IF DROP UNLOOP -1 EXIT THEN
   LOOP DROP 0 ;
 : AL-SHIFT ( delta --- )    \ the expansions around the token grow or shrink
-  ALIAS-NEXT-AT @ TK-START @ > IF DUP ALIAS-NEXT-AT +! THEN
   AL-ACTIVE# @ 0 ?DO
     I AL-ENTRY CELL+ @ TK-START @ > IF DUP I AL-ENTRY CELL+ +! THEN
   LOOP DROP ;
@@ -1331,7 +839,7 @@ VARIABLE ANC-SRC   \ TK-TEXT gives address AND length: the address, once
     STDIN-TEXT TK-END @ +  DUP R@ +  SRC-LEN @ TK-END @ -  MOVE
     STDIN-TEXT SRC-ADDR !
   ELSE
-    DUP 1 MAX ALLOCATE DROP                 ( a u newlen blk )
+    DUP 1+ ALLOCATE DROP                    ( a u newlen blk )
     SRC-ADDR @ OVER TK-START @ MOVE
     SRC-ADDR @ TK-END @ +  OVER TK-END @ + R@ +  SRC-LEN @ TK-END @ -  MOVE
     SRC-SPLICED @ ?DUP IF FREE DROP THEN
@@ -1343,20 +851,11 @@ VARIABLE ANC-SRC   \ TK-TEXT gives address AND length: the address, once
   TK-START @ SRC-POS !  0 TK-VALID? ! ;
 
 VARIABLE ALIAS-VANISHED?   \ an alias expanded to nothing, or to blanks
-VARIABLE EMPTY-VIA-ALIAS?  \ the command just parsed was such an alias, and nothing else
 VARIABLE ALIAS-EXPANDED-HERE?  \ an alias was expanded while parsing this command
 VARIABLE PIPE-FIRST-OWED?  \ PARSE-PIPELINE's first command follows && or ||
 
 : TRY-ALIAS ( --- f )   \ the current token was an alias, and is replaced
-  NO-ALIAS? @ IF 0 EXIT THEN
-  K-WORD KIND? 0= IF 0 EXIT THEN
-  TK-FLAGS @ WF-QUOTED AND IF 0 EXIT THEN
-  AL-EXPIRE
-  TK-END @ TK-START @ - DUP 2 + ENSURE-BUFFER AL-NAME-BUF
-  \ ... with its line continuations out: `ee\`+newline+`e\`+newline+`e`
-  \ is the name `eeee` (Iteration 453, yash alias-p.tst:536). The raw
-  \ source text was looked up, backslashes and all, and found nothing.
-  AL-NAME-COPY
+  PLAIN-WORD? 0= IF 0 EXIT THEN
   \ A reserved word in its place is never an alias (XCU 2.3.1): with
   \ `alias if=: then=: fi=:`, `if true; then echo x; fi` still runs the
   \ if - here it became `: true; : echo x; :`, and printed nothing
@@ -1366,16 +865,13 @@ VARIABLE PIPE-FIRST-OWED?  \ PARSE-PIPELINE's first command follows && or ||
   \ `for x in 1` in dash, while the `in` that follows the name stays the
   \ keyword (Iteration 462, yash alias-p.tst:298). Refusing everywhere
   \ stopped the chain one alias early.
-  AL-NAME-BUF RESERVED-WORD? RESERVED-HERE? @ AND IF 0 EXIT THEN
-  AL-NAME-BUF FIND-ALIAS
+  KW RESERVED-HERE? @ AND IF 0 EXIT THEN
+  TK-CSTR FIND-ALIAS
   DUP 0< IF DROP 0 EXIT THEN
   DUP AL-ACTIVE? IF DROP 0 EXIT THEN
   AL-ACTIVE# @ MAX-ALIAS-NEST < 0= IF DROP 0 EXIT THEN
   DUP ALIAS-VALUE-SLOT DUP CSTRLEN          ( i a u )
-  2DUP + 1- C@ OVER 0<> AND DUP 32 = SWAP 9 = OR IF
-    \ where the name ends: SPLICE moves it to where the value ends
-    -1 ALIAS-NEXT? !  TK-END @ ALIAS-NEXT-AT !
-  THEN
+  2DUP + 1- C@ BLANK? OVER 0<> AND AL-NEW-BLANK? !
   \ A value that is empty or all blanks leaves no command behind, which
   \ PARSE-SIMPLE has to be told about (Iteration 382).
   2DUP BLANK-RUN? IF -1 ALIAS-VANISHED? ! THEN
@@ -1391,11 +887,11 @@ VARIABLE PIPE-FIRST-OWED?  \ PARSE-PIPELINE's first command follows && or ||
   DUP TK-START @ + AL-NEW-END !
   SPLICE
   AL-NEW-I @ AL-ACTIVE# @ AL-ENTRY !
-  AL-NEW-END @ AL-ACTIVE# @ AL-ENTRY CELL+ !
+  AL-NEW-END @ AL-ACTIVE# @ AL-ENTRY CELL+ !  AL-NEW-BLANK? @ AL-ACTIVE# @ AL-ENTRY 2 CELLS + !
   1 AL-ACTIVE# +!
   -1 ALIAS-EXPANDED-HERE? !
   -1 ;
-: EXPAND-ALIASES ( --- )   BEGIN PEEK TRY-ALIAS 0= UNTIL ;
+: EXPAND-ALIASES ( --- )   BEGIN PEEK  ALIAS-COUNT @ IF TRY-ALIAS 0= ELSE -1 THEN UNTIL ;
 ' EXPAND-ALIASES IS EXPAND-ALIASES-CALL
 
 DEFER PARSE-AND-OR
@@ -1451,16 +947,18 @@ DEFER PARSE-COMMAND
   \ foo | cat` in dash. Here the pipeline ended with an empty command, and
   \ cat ran on its own (Iteration 444, yash alias-p.tst:173). At the start
   \ of a line a vanished alias is still a line with no command (382).
-  BEGIN
-    0 EMPTY-VIA-ALIAS? !  PARSE-COMMAND
-    EMPTY-VIA-ALIAS? @
-  WHILE DROP LINEBREAK REPEAT ;
+  BEGIN PARSE-COMMAND  DUP T@ T-SIMPLE = IF DUP 0 F@ V# 0= ELSE 0 THEN WHILE DROP LINEBREAK REPEAT ;
+
+\ A pipeline of one command, or an and-or list of one pipeline, is that one: no node is made of it (1009).
+: ONE-OF-VEC? ( base --- item -1 | base 0 )
+  DUP 1+ VEC-TOP @ = DUP IF  SWAP VEC-TOP !  VEC-BUF VEC-TOP @ CELLS + @ SWAP  THEN ;
 
 : PARSE-PIPELINE ( --- node )
   PIPE-FIRST-OWED? @ >R  0 PIPE-FIRST-OWED? !
-  0 S" !" KW? IF NEXT DROP -1 THEN
+  0 KW-BANG KW? IF NEXT DROP -1 THEN
   VEC-MARK R> IF PARSE-COMMAND-OWED ELSE PARSE-COMMAND THEN >VEC
-  BEGIN OP-PIPE OP? WHILE NEXT LINEBREAK PARSE-COMMAND-OWED >VEC REPEAT
+  BEGIN OP-PIPE OP? WHILE NEXT LINEBREAK PARSE-COMMAND-OWED >VEC REPEAT      ( bang base )
+  OVER 0= IF ONE-OF-VEC? IF NIP EXIT THEN THEN
   VEC>                                      ( bang vec )
   T-PIPE 2 NODE  TUCK 1 F!  TUCK 0 F! ;
 
@@ -1470,27 +968,17 @@ DEFER PARSE-COMMAND
     OP-AND OP? IF 1 ELSE 2 THEN >VEC
     NEXT LINEBREAK -1 PIPE-FIRST-OWED? ! PARSE-PIPELINE >VEC
   REPEAT
+  ONE-OF-VEC? IF EXIT THEN
   VEC> T-ANDOR 1 NODE TUCK 0 F! ;
 ' PARSE-AND-OR-IMPL IS PARSE-AND-OR
 
 \ ---- redirections ----
-: REDIR-START? ( --- f )
-  K-IONUM KIND? IF -1 EXIT THEN
-  K-OP KIND? 0= IF 0 EXIT THEN
-  TK-OP @ OP-LESS < 0= TK-OP @ OP-CLOBBER > 0= AND ;
-
-VARIABLE T2N
-: TEXT>N ( c-addr u --- n )
-  \ Anything that is not a digit is passed over, so a line continuation
-  \ inside an IO number does not corrupt it (Iteration 456).
-  0 T2N !
-  OVER + SWAP ?DO
-    I C@ 48 - DUP 9 U> IF DROP ELSE T2N @ 10 * + T2N ! THEN
-  LOOP T2N @ ;
+: REDIR-START? ( --- f )   \ a redirection's operator, or its number
+  PEEK  TK-OP @ OP-LESS - [ OP-CLOBBER OP-LESS - 1+ ] LITERAL U<  TK-KIND @ K-IONUM = OR ;
 
 : PARSE-REDIRECT ( --- node )
-  -1 K-IONUM KIND? IF DROP TK-TEXT TEXT>N NEXT THEN   ( fd )
-  REDIR-START? 0= K-OP KIND? 0= OR IF S" expected a redirection" SYNTAX THEN
+  -1 K-IONUM KIND? IF DROP TK-FD @ NEXT THEN  ( fd )
+  REDIR-START? 0= IF S" expected a redirection" SYNTAX THEN
   TK-OP @ NEXT                              ( fd op )
   K-WORD KIND? 0= IF S" expected a word after a redirection" SYNTAX THEN
   T-REDIR 4 NODE                            ( fd op node )
@@ -1504,27 +992,6 @@ VARIABLE T2N
     VEC> OVER 0 F!
   THEN ;
 
-256 BUFFER: JOIN-BUF
-VARIABLE JOIN#
-: JOIN-C, ( c --- )
-  JOIN# @ 2 + ENSURE-BUFFER JOIN-BUF  JOIN-BUF JOIN# @ + C!  1 JOIN# +! ;
-: JOIN-S, ( c-addr u --- )
-  DUP JOIN# @ + 2 + ENSURE-BUFFER JOIN-BUF
-  JOIN-BUF JOIN# @ + SWAP DUP JOIN# +! MOVE ;
-: JOIN-ARGV-FROM ( i0 --- c-addr u )   \ ARGV's words from i0, space-joined
-  0 JOIN# !
-  ARGC @ OVER ?DO
-    I OVER > IF 32 JOIN-C, THEN
-    I ARGV@ DUP CSTRLEN JOIN-S,
-  LOOP DROP
-  0 JOIN-C,  -1 JOIN# +!                    \ NUL-terminated, not counted
-  \ With no words at all that leaves -1, which a caller then takes for a
-  \ length: a here-document whose body expanded to nothing handed -1 to
-  \ the writer and hung (Iteration 343).
-  JOIN# @ 0< IF 0 JOIN# ! THEN
-  JOIN-BUF JOIN# @ ;
-: JOIN-ARGV ( --- c-addr u )   0 JOIN-ARGV-FROM ;
-
 \ ---- simple commands ----
 VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
 
@@ -1537,9 +1004,6 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
   S" export" 2 PICK STR0=  S" readonly" 3 PICK STR0= OR  S" local" 3 PICK STR0= OR NIP  IF 3 ELSE 1 THEN ;
 
 : SIMPLE-ITEM ( state --- state' done? )
-  ALIAS-NEXT? @ IF
-    PEEK TK-START @ ALIAS-NEXT-AT @ < 0= IF 0 ALIAS-NEXT? ! EXPAND-ALIASES THEN
-  THEN
   \ A word is still in COMMAND NAME position after the assignments and
   \ redirections that precede it, so `>/dev/null e args` and
   \ `a=A s args` both expand an alias named `e` or `s` (XCU 2.3.1).
@@ -1557,10 +1021,8 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
     DUP 3 = IF I-DECL ELSE I-WORD THEN
   ELSE I-WORD THEN  >VEC  TOKEN-WORD SWAP SI-STATE SWAP >VEC  NEXT 0 ;
 
-: HAS-REDIR? ( items --- f )   \ any redirection among a simple command's items
-  0 SWAP DUP V# 0 ?DO
-    DUP I V@ I-REDIR = IF NIP -1 SWAP LEAVE THEN
-  2 +LOOP DROP ;
+: ITEM-TAGS ( items --- tags )   \ the tags of a simple command's items, together
+  0 SWAP DUP V# 0 ?DO  TUCK I V@ OR SWAP  2 +LOOP DROP ;
 
 : PARSE-SIMPLE ( first-word | 0 --- node )
   SRC-LINE @ >R                              \ where it begins, for $LINENO
@@ -1581,26 +1043,25 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
   \ alias-p.tst:359). An expansion here is what makes it not an error;
   \ `echo A; ; echo B` and `if; then` have none, and still are.
   DUP VEC-TOP @ = IF
-    ALIAS-VANISHED? @ ALIAS-EXPANDED-HERE? @ OR 0= IF
+    ALIAS-VANISHED? @ ALIAS-EXPANDED-HERE? @ OR  K-OP KIND? 0= AND  0= IF     \ `n;` is one, as for the others
       S" expected a command" SYNTAX
     THEN
-    -1 EMPTY-VIA-ALIAS? !
   THEN
   \ Cleared when the command is parsed, not when one starts: the list
   \ parser peeks the next token - expanding the alias - BEFORE entering
   \ PARSE-SIMPLE, so a reset at the start wiped the very flag that peek
   \ had just set (Iteration 455).
   0 ALIAS-EXPANDED-HERE? !
-  \ field 1: has redirections - decided here, so running the command
+  \ field 1: are there assignments, redirections - so running the command
   \ skips looking for them (Iteration 266)
-  VEC> DUP HAS-REDIR?                        ( vec f )
+  VEC> DUP ITEM-TAGS                         ( vec tags )
   \ field 2: the line the command began on, which EXEC-SIMPLE makes
   \ $LINENO (Iteration 475)
   T-SIMPLE 3 NODE  TUCK 1 F!  TUCK 0 F!  R> OVER 2 F! ;
 
 \ ---- compound commands ----
 : PARSE-GROUP ( --- node )
-  NEXT 0 PARSE-COMPOUND-LIST S" }" EXPECT-KW
+  NEXT 0 PARSE-COMPOUND-LIST KW-END EXPECT-KW
   T-GROUP 2 NODE TUCK 1 F! ;
 
 : PARSE-SUBSHELL ( --- node )
@@ -1610,19 +1071,19 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
 
 : PARSE-IF ( --- node )
   NEXT VEC-MARK
-  0 PARSE-COMPOUND-LIST >VEC  S" then" EXPECT-KW  0 PARSE-COMPOUND-LIST >VEC
-  BEGIN S" elif" KW? WHILE
-    NEXT 0 PARSE-COMPOUND-LIST >VEC  S" then" EXPECT-KW  0 PARSE-COMPOUND-LIST >VEC
+  0 PARSE-COMPOUND-LIST >VEC  KW-THEN EXPECT-KW  0 PARSE-COMPOUND-LIST >VEC
+  BEGIN KW-ELIF KW? WHILE
+    NEXT 0 PARSE-COMPOUND-LIST >VEC  KW-THEN EXPECT-KW  0 PARSE-COMPOUND-LIST >VEC
   REPEAT
-  S" else" KW? IF NEXT 0 PARSE-COMPOUND-LIST ELSE 0 THEN   ( base else )
-  S" fi" EXPECT-KW
+  KW-ELSE KW? IF NEXT 0 PARSE-COMPOUND-LIST ELSE 0 THEN   ( base else )
+  KW-FI EXPECT-KW
   >R VEC> R>                                ( vec else )
   T-IF 3 NODE  TUCK 2 F!  TUCK 1 F! ;
 
 : PARSE-LOOP ( type --- node )   \ while or until
   NEXT
-  0 PARSE-COMPOUND-LIST  S" do" EXPECT-KW
-  0 PARSE-COMPOUND-LIST  S" done" EXPECT-KW   ( type cond body )
+  0 PARSE-COMPOUND-LIST  KW-DO EXPECT-KW
+  0 PARSE-COMPOUND-LIST  KW-DONE EXPECT-KW   ( type cond body )
   ROT 3 NODE  TUCK 2 F!  TUCK 1 F! ;
 
 : PARSE-FOR ( --- node )
@@ -1636,7 +1097,7 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
     NEXT 0                                  ( name 0 )
   ELSE
     LINEBREAK
-    S" in" KW? IF
+    KW-IN KW? IF
       NEXT VEC-MARK
       BEGIN K-WORD KIND? WHILE TOKEN-WORD >VEC NEXT REPEAT
       VEC>                                  ( name words )
@@ -1645,8 +1106,8 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
       THEN
     ELSE 0 THEN
   THEN
-  LINEBREAK S" do" EXPECT-KW
-  0 PARSE-COMPOUND-LIST  S" done" EXPECT-KW   ( name words body )
+  LINEBREAK KW-DO EXPECT-KW
+  0 PARSE-COMPOUND-LIST  KW-DONE EXPECT-KW   ( name words body )
   T-FOR 4 NODE  TUCK 3 F!  TUCK 2 F!  TUCK 1 F! ;
 
 : PARSE-CASE-ITEM ( --- item )
@@ -1660,38 +1121,33 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
   VEC>                                      ( pats )
   OP-RPAREN S" expected ')' after a pattern" EXPECT-OP
   LINEBREAK
-  ITEM-END? S" esac" KW? OR IF 0 ELSE -1 PARSE-COMPOUND-LIST THEN
+  ITEM-END? KW-ESAC KW? OR IF 0 ELSE -1 PARSE-COMPOUND-LIST THEN
   T-CASEITEM 3 NODE  TUCK 1 F!  TUCK 0 F!  OP-SEMIAND OP? OVER 2 F!
   ITEM-END? IF NEXT LINEBREAK ELSE
-    S" esac" KW? 0= IF S" expected ';;' or 'esac'" SYNTAX THEN
+    KW-ESAC KW? 0= IF S" expected ';;' or 'esac'" SYNTAX THEN
   THEN ;
 
 : PARSE-CASE ( --- node )
   NEXT
   K-WORD KIND? 0= IF S" expected a word after 'case'" SYNTAX THEN
   TOKEN-WORD NEXT                           ( word )
-  LINEBREAK S" in" EXPECT-KW LINEBREAK
+  LINEBREAK KW-IN EXPECT-KW LINEBREAK
   VEC-MARK
-  BEGIN S" esac" KW? 0= WHILE
+  BEGIN KW-ESAC KW? 0= WHILE
     K-EOF KIND? IF S" expected 'esac'" SYNTAX THEN
     PARSE-CASE-ITEM >VEC
   REPEAT
   NEXT VEC>                                 ( word items )
   T-CASE 3 NODE  TUCK 2 F!  TUCK 1 F! ;
 
-: COMPOUND-START? ( --- f )
-  OP-LPAREN OP? S" {" KW? OR S" if" KW? OR S" while" KW? OR
-  S" until" KW? OR S" for" KW? OR S" case" KW? OR ;
+: COMPOUND-START? ( --- f )   OP-LPAREN OP? KW 1- KW-CASE U< OR ;
 
 : PARSE-COMPOUND ( --- node )
-  OP-LPAREN OP? IF PARSE-SUBSHELL ELSE
-  S" {" KW? IF PARSE-GROUP ELSE
-  S" if" KW? IF PARSE-IF ELSE
-  S" while" KW? IF T-WHILE PARSE-LOOP ELSE
-  S" until" KW? IF T-UNTIL PARSE-LOOP ELSE
-  S" for" KW? IF PARSE-FOR ELSE
-  PARSE-CASE
-  THEN THEN THEN THEN THEN THEN
+  KW CASE
+    KW-GROUP OF PARSE-GROUP ENDOF           KW-IF OF PARSE-IF ENDOF
+    KW-WHILE OF T-WHILE PARSE-LOOP ENDOF    KW-UNTIL OF T-UNTIL PARSE-LOOP ENDOF
+    KW-FOR OF PARSE-FOR ENDOF               KW-CASE OF PARSE-CASE ENDOF
+    PARSE-SUBSHELL SWAP  ENDCASE
   PARSE-REDIRS ;
 
 : PARSE-FUNCDEF ( name --- node )
@@ -1706,8 +1162,7 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
   R> OVER 3 F!  TREE-TOP @ OVER 4 F! ;
 
 : PARSE-COMMAND-IMPL ( --- node )
-  0 ALIAS-NEXT? !  0 ALIAS-VANISHED? !
-  EXPAND-ALIASES
+  0 ALIAS-VANISHED? !  EXPAND-ALIASES
   K-EOF KIND? IF S" unexpected end of input" SYNTAX THEN
   COMPOUND-START? IF PARSE-COMPOUND EXIT THEN
   CLOSER? IF S" unexpected token" SYNTAX THEN
@@ -1756,8 +1211,8 @@ VARIABLE PE-N
   S" ?op" TYPE ;
 : PE-C ( --- c )   PE-A @ PE-I @ + C@ ;
 : PRINT-ENC ( word --- )
-  DUP 3 F@ ?DUP 0= IF DROP DROP EXIT THEN
-  PE-N !  DUP 2 F@ TSTR PE-A !
+  DUP 1 F@ WF-ENCODED AND 0= IF DROP EXIT THEN
+  DUP 3 F@ PE-N !  DUP 2 F@ TSTR PE-A !
   S"  enc<" TYPE
   0 PE-I !
   BEGIN PE-I @ PE-N @ < WHILE
@@ -1776,7 +1231,7 @@ VARIABLE PE-N
         62 EMIT
       ELSE
       DUP ENC-ARITH = IF DROP S" arith<" TYPE ELSE
-      DUP ENC-CMDSUB = IF DROP 1 PE-I +! S" sub" TYPE PE-C 48 + EMIT ELSE
+      DUP ENC-CMDSUB = IF DROP 1 PE-I +! S" sub" TYPE PE-C 48 + EMIT 1 PE-I +! ELSE
       DUP ENC-TILDE = IF DROP 1 PE-I +! S" tilde" TYPE PE-C 48 + EMIT 40 EMIT ELSE
         DROP S" ?code" TYPE
       THEN THEN THEN THEN THEN THEN THEN THEN THEN
@@ -1786,11 +1241,11 @@ VARIABLE PE-N
     THEN
   REPEAT
   S" >" TYPE
-  DUP 4 F@ ?DUP IF
+  DUP 4 F@ ?DUP IF                          \ the substitutions: a tree each, or backquotes' text
     DUP V# 0 ?DO
-      S"  sub" TYPE I 48 + EMIT S" =<" TYPE
-      DUP I V@ .STR S" >" TYPE
-    LOOP DROP
+      S"  sub" TYPE I 2/ 48 + EMIT 61 EMIT
+      DUP I V@ ?DUP IF PRINT-NODE ELSE S" <" TYPE DUP I 1+ V@ .STR S" >" TYPE THEN
+    2 +LOOP DROP
   THEN DROP ;
 
 : .SP ( --- )   32 EMIT ;
@@ -1870,7 +1325,7 @@ VARIABLE PE-N
     ." (redir "
     DUP 0 F@ DUP 0< IF DROP ELSE . THEN
     DUP 1 F@ .OP .SP DUP 2 F@ PRINT-NODE
-    DUP 3 F@ ?DUP IF ."  (body " .STR ." )" THEN
+    DUP 3 F@ ?DUP IF ."  (body " 0 F@ .STR ." )" THEN
     DROP ." )"
   ENDOF
   ." (?)"
@@ -1879,23 +1334,17 @@ VARIABLE PE-N
 
 : PARSE-INIT ( c-addr u --- )
   SRC-LEN !  SRC-ADDR !  0 SRC-POS !  1 SRC-LINE !  0 SRC-STDIN? !
-  0 SRC-SPLICED !  0 AL-ACTIVE# !  0 NO-ALIAS? !  -1 RESERVED-HERE? !  0 ALIAS-NEXT? !
+  0 SRC-SPLICED !  0 AL-ACTIVE# !  -1 RESERVED-HERE? !
   0 TK-VALID? !  0 VEC-TOP !  0 HD-PEND# !  TREE-RESET ;
 
 \ ==================================================================
-\ Stage B: executing the tree (Iteration 264)
+\ Executing the tree (Iteration 264)
 \ ==================================================================
 \ Node offsets are relative to EXEC-BASE: the arena being executed - the
 \ parse arena, or a function's own copy of its body. The parse arena can
 \ move when eval parses during execution; a base saved before that still
 \ reads the old block, which pool.4 keeps until the next top-level
 \ command.
-\
-\ A simple command is laid out in ARGV the way the line-based path laid
-\ it out - its assignments, words and redirections as raw words, each
-\ redirection as an optional one-digit descriptor word, an operator word
-\ and a target - so expansion, assignment, redirection and dispatch are
-\ the same code for both paths until the old one is deleted.
 
 VARIABLE EXEC-BASE
 : X@ ( off --- x )   EXEC-BASE @ + @ ;
@@ -1938,1080 +1387,272 @@ VARIABLE ERR-IGNORE
 \ (EXEC-LAST? in shell.4; Iteration 269).
 VARIABLE WANT-EXEC?
 : ONE-SIMPLE? ( node --- f )
-  BEGIN
-    DUP X@ T-LIST = IF
-      0 XF@ DUP XV# 2 = OVER 1 XV@ 0= AND IF 0 XV@ ELSE DROP 0 EXIT THEN
-    ELSE DUP X@ T-ANDOR = IF
-      0 XF@ DUP XV# 1 = IF 0 XV@ ELSE DROP 0 EXIT THEN
-    ELSE DUP X@ T-PIPE = IF
-      DUP 0 XF@ 0= OVER 1 XF@ XV# 1 = AND IF 1 XF@ 0 XV@ ELSE DROP 0 EXIT THEN
-    ELSE
-      X@ T-SIMPLE = EXIT
-    THEN THEN THEN
-  AGAIN ;
+  DUP X@ T-LIST = IF
+    0 XF@ DUP XV# 2 = IF DUP 1 XV@ 0= ELSE 0 THEN  0= IF DROP 0 EXIT THEN  0 XV@ THEN
+  X@ T-SIMPLE = ;
 : WAIT-STATUS ( pid --- status )
   WAITPID-UNINTERRUPTED DROP REPORT-SIGNAL-DEATH WAIT->STATUS ;
 
-\ ---- simple commands ----
-CREATE W-DIGITS  48 C, 0 C, 49 C, 0 C, 50 C, 0 C, 51 C, 0 C, 52 C, 0 C,
-                 53 C, 0 C, 54 C, 0 C, 55 C, 0 C, 56 C, 0 C, 57 C, 0 C,
-CREATE W-LT     CSTR," <"
-CREATE W-GT     CSTR," >"
-CREATE W-DGT    CSTR," >>"
-CREATE W-GTAND  CSTR," >&"
-CREATE W-LTAND  CSTR," <&"
-CREATE W-LTGT   CSTR," <>"   \ <> : reading and writing (Iteration 298)
-CREATE W-GTPIPE CSTR," >|"   \ >| : truncate even under set -C (305)
-CREATE W-DLT    CSTR," <<"
-CREATE W-DLTD   CSTR," <<-"
-
-VARIABLE ARGV-NODE-NEXT   \ the node of the word being added, if it has one
-
-VARIABLE ARGV-FORCE-LITERAL?   \ a synthesised word with nothing to expand
-
-VARIABLE ARGV-ASSIGN-NEXT   \ the parser tagged this word an assignment
-VARIABLE ARGV-RTGT-NEXT     \ ... or tagged it a redirection's target
-VARIABLE ARGV-IONUM-NEXT    \ ... or the descriptor it read for one
-
-: ARGV-ADD ( c-addr flags --- )
-  ARGC @ ROOM-FOR-ARG? 0= IF 2DROP -1 ARGS-OVERFLOW? ! EXIT THEN
-  ARGC @ 0= IF 0 ARGV-NONLITERAL ! THEN     \ a fresh command's count
-  DUP WF-QUOTED WF-EXPAND OR WF-SPECIAL OR AND 0=
-  ARGV-FORCE-LITERAL? @ OR  0 ARGV-FORCE-LITERAL? !
-  DUP 0= IF 1 ARGV-NONLITERAL +! THEN       \ EXPAND-WORDS reads it
-  ARGV-LITERAL ARGC @ + C!
-  DUP WF-QUOTED AND 0= 0= ARGV-QUOTED ARGC @ + C!
-  WF-NAME-Q AND 0= 0= ARGV-NAME-QUOTED ARGC @ + C!
-  ARGV ARGC @ CELLS + !
-  ARGV-NODE-NEXT @ ARGV-NODES ARGC @ CELLS + !  0 ARGV-NODE-NEXT !
-  ARGV-ASSIGN-NEXT @ ARGV-ASSIGN ARGC @ + C!    0 ARGV-ASSIGN-NEXT !
-  ARGV-RTGT-NEXT @ ARGV-REDIR-TGT ARGC @ + C!   0 ARGV-RTGT-NEXT !
-  ARGV-IONUM-NEXT @ ARGV-IONUM ARGC @ + C!      0 ARGV-IONUM-NEXT !
-  ARGC @ 1+ ARGC !  0 ARGV ARGC @ CELLS + ! ;
 \ ==================================================================
-\ Expanding a word from its encoding (the expansion plan's Stage B)
+\ Expanding a word, from its encoding (Iterations 275-284, 1009)
 \ ==================================================================
-\ Iteration 275, the first step: literal runs (copied whole), quoted
-\ runs, quoted characters and plain parameters. A word whose encoding
-\ holds anything else - an operator form, arithmetic, a command
-\ substitution, a tilde - is declined, and EXPAND-WORDS scans it as
-\ before, so both paths run side by side until Stage C.
+\ The encoding is walked once, its text emitted into OUT with what each character is (shell.4), and the word's end
+\ makes the fields of it.
 VARIABLE XE-P             \ where the walk is, in the encoded bytes
 VARIABLE XE-END           \ ... and where they end
-VARIABLE XE-SPECIAL?      \ the word may hold unquoted pattern characters
-VARIABLE XE-SUBS          \ its command substitutions' texts
-VARIABLE XE-SUB-NODES     \ ... and their parsed subtrees, where there are any
-\ XE-NOSPLIT? is declared in shell.4, whose emitters read it (Iteration 471).
-VARIABLE XE-IN-WORD?      \ inside ${x:-word}: even its literal text is split
-VARIABLE XE-PERCHAR?      \ this word holds $@ or $*, whose fields are its own:
-                          \ everything in it is emitted a character at a time,
-                          \ as the scanning path did, and no regions are kept
-VARIABLE XR-START
-VARIABLE XP-OP
-VARIABLE XP-LEN
-VARIABLE XP-NAME          \ where the name is, in the encoding
+VARIABLE XE-SUBS          \ the word's command substitutions: a parsed subtree (283), or 0, and a text
+VARIABLE XE-VALUE?        \ inside ${x:-word}: its text too is an expansion's result
+VARIABLE XP-OP            \ the parameter being expanded: its operator
+VARIABLE XP-NAME          \ ... its name, in the encoding, a NUL after it
+VARIABLE XP-VAL           \ ... and its value
 
-: XE-C ( --- c )        XE-P @ C@ ;
+: XE-C ( --- c )   XE-P @ C@ ;
+: XE-GO ( --- )   1 XE-P +! ;
+: XE-CSTR ( --- c-addr )   \ a NUL-terminated part, passed
+  XE-P @ DUP CSTRLEN 1+ XE-P +! ;
+: XE-RUN ( --- c-addr u )   \ the bytes up to the next control byte, passed
+  XE-P @ DUP XE-END @ OVER - ENC-CTL SCAN DROP  DUP XE-P !  OVER - ;
+: XE-TEXT ( c-addr u --- )   \ the word's own text
+  IN-DQ? @ XE-VALUE? @ OR IF EMIT-VALUE ELSE A-LIT EMIT-RUN THEN ;
 
-DEFER XE-LIT-REGION ( c-addr u --- )   \ literal text as a region: below
-: XE-RUN ( --- )   \ XR-START and XE-P round the bytes up to the next control byte
-  XE-P @ DUP XR-START !  XE-END @ OVER - ENC-CTL SCAN DROP XE-P ! ;
-: XE-LIT-RUN ( --- )   \ the literal bytes up to the next control byte
-  XE-RUN
-  XE-IN-WORD? @ IF
-    \ A substituted word is an expansion result: split, literal text
-    \ too. As a REGION, like the expansions beside it, so XE-SPLIT
-    \ splits all of them in order. It was split here, a character at a
-    \ time, while the expansions' regions were split at the end of the
-    \ word - two splitters in one word - so `${a+$b $c}` with b='x y'
-    \ and c='p q' made the blank's field before $b's second one and
-    \ gave x p y q (Iterations 430-431, yash fsplit-p.tst). A word with
-    \ $@ in it splits per character throughout, so it keeps that.
-    XE-PERCHAR? @ IF
-      XE-P @ XR-START @ ?DO I C@ EMIT-EXPANDED-CHAR LOOP
-    ELSE
-      XR-START @  XE-P @ XR-START @ -  XE-LIT-REGION
+DEFER XE-ITEMS ( --- )   \ up to the end of what the walk is in
+
+\ How the encoding is passed over, a word after its operator that is not wanted: what each code is followed by
+: XE-SKIP-WORD ( --- )
+  1 BEGIN DUP XE-P @ XE-END @ < AND WHILE                           ( nested )
+    XE-RUN 2DROP  XE-P @ XE-END @ < IF
+      XE-GO XE-C XE-GO
+      CASE
+        ENC-END OF 1- ENDOF
+        ENC-SQ OF 1+ ENDOF   ENC-DQ OF 1+ ENDOF   ENC-ARITH OF 1+ ENDOF
+        ENC-TILDE OF 1+ XE-GO ENDOF
+        ENC-ESC OF XE-GO ENDOF   ENC-CMDSUB OF XE-GO XE-GO ENDOF
+        ENC-VAR OF XE-C EV-LENGTH > IF 1+ THEN  XE-GO XE-CSTR DROP ENDOF     \ a word of its own (434)
+      ENDCASE
     THEN
-  ELSE
-  XE-SPECIAL? @ IF
-    XE-P @ XR-START @ ?DO I C@ GLOB-MARK EMIT-TOK-CHAR LOOP
-  ELSE
-    XR-START @  XE-P @ XR-START @ -  EMIT-RUN
-  THEN THEN ;
+  REPEAT DROP ;
 
-: XE-QUOTED-RUN ( --- )   \ inside '...': literal to the run's end
-  XE-RUN
-  PATTERN-CAPTURE? @ IF
-    XE-P @ XR-START @ ?DO I C@ EMIT-QUOTED LOOP
-  ELSE
-    XR-START @  XE-P @ XR-START @ -  EMIT-RUN
-  THEN ;
+: XE-ASIDE ( --- off )
+  \ The word after an operator, or an expression, expanded where the output stands, from off on - to be used and
+  \ taken back by the caller: 0 IN-DQ?, since `"${x#*}"` still has a pattern (XCU 2.6.2), and nothing is split.
+  XP-NAME @ >R  XP-OP @ >R  IN-DQ? @ >R  NOSPLIT? @ >R  XE-VALUE? @ >R  META? @ >R
+  0 IN-DQ? !  -1 NOSPLIT? !  0 XE-VALUE? !
+  OUT# @  XE-ITEMS  0 OUT-ROOM DROP  0 OUT OUT# @ + C!
+  R> META? !  R> XE-VALUE? !  R> NOSPLIT? !  R> IN-DQ? !  R> XP-OP !  R> XP-NAME ! ;
 
-: XE-QUOTED-TEXT ( c-addr u --- )   \ quoted text: literal in a trim's pattern
-  PATTERN-CAPTURE? @ IF
-    0 ?DO DUP I + C@ EMIT-QUOTED LOOP DROP
-  ELSE
-    EMIT-RUN
-  THEN ;
+: XE-INLINE ( --- )   \ ${x:-word}: the word, as the value
+  XE-VALUE? @ >R  -1 XE-VALUE? !  XE-ITEMS  R> XE-VALUE? ! ;
 
-\ ---- splitting by regions (the expansion plan; Iteration 278) ----
-\ An unquoted expansion's result is copied whole and its output range
-\ recorded; when the word is done, the field splitting runs once over
-\ those ranges (dash's recordregion/ifsbreakup). Pattern characters
-\ inside a region are found with SCAN - the engine's memchr - rather
-\ than tested one at a time on the way out.
-\ Where quoting contributed, as offsets: an empty quoted part leaves no
-\ characters, so this is all the splitter has to tell `""$b` from
-\ leading whitespace. One offset was not enough - `"$e"$b"$e"` has an
-\ empty field at each end and the later quote hid the earlier one.
-16 CONSTANT MAX-QUOTE-MARKS
-MAX-QUOTE-MARKS CELLS BUFFER: XQ-MARKS
-VARIABLE XQ-N
-
-: XQ-MARK ( --- )   \ quoting happened at the current output position
-  IFS-SPLIT-PENDING? @ IF
-    -1 QUOTE-IN-RUN? !
-  ELSE
-    -1 QUOTE-BEFORE-RUN? !
-  THEN
-  XQ-N @ MAX-QUOTE-MARKS < IF
-    TOK-OUT @ OUT-BASE - XQ-MARKS XQ-N @ CELLS + !  1 XQ-N +!
-  THEN ;
-
-VARIABLE XQ-FROM
-VARIABLE XQ-TO
-
-: XQ-BETWEEN? ( from to --- f )   \ any quoting in this span, ends included
-  \ Written with variables after the stack version answered wrongly and
-  \ cost two sessions: PICK counts from the top, and the operands it
-  \ reached were not the ones the comment claimed (Iteration 364).
-  XQ-TO !  XQ-FROM !
-  XQ-N @ 0 ?DO
-    XQ-MARKS I CELLS + @
-    DUP XQ-FROM @ < 0=  SWAP XQ-TO @ > 0=  AND IF -1 UNLOOP EXIT THEN
-  LOOP 0 ;
-256 BUFFER: XE-REGIONS     \ (start, end) output offsets, a pair each
-VARIABLE XE-REG#
-VARIABLE XE-REG-START
-
-: XE-REGION-BEGIN ( --- )
-  TOK-OUT @ OUT-BASE - XE-REG-START ! ;
-: XE-MARK ( c-addr u char --- c-addr u )   \ every one of them in the text, by SCAN
-  >R 2DUP BEGIN R@ SCAN DUP WHILE
-    OVER OUT-BASE - GLOB-MARK-AT
-    R@ 42 = R@ 63 = OR R@ 91 = OR IF 1 GLOB-META# +! THEN    \ * ? [ make the word a pattern
-    1 /STRING
-  REPEAT 2DROP R> DROP ;
-: XE-MARK-PATTERNS ( from to --- )
-  TOKEN-IS-ASSIGN-PREFIX? IF 2DROP EXIT THEN
-  OVER - DUP 0= IF 2DROP EXIT THEN  SWAP OUT-BASE + SWAP
-  42 XE-MARK  63 XE-MARK  91 XE-MARK
-  \ `-` and `]` are marked here too, so an unquoted expansion's dash is
-  \ a live range - `x=-9; echo f[0$x]` is `f[0-9]` - while a quoted one
-  \ stays a member (Iteration 370). They do
-  \ not count as a reason to expand the word.
-  \ A backslash is marked the same way: live in a pattern, where it
-  \ escapes the next character, but no reason to glob (Iteration 428;
-  \ shell.4's GLOB-MARK-BACKSLASH is the per-character path).
-  \ `!` and `^` too: right after a `[` either one negates the set, so a
-  \ live one must be told apart from a quoted one, and no mark was ever
-  \ recorded for them either way (Iteration 463, busybox
-  \ ash-quoting/quoted_punct).
-  45 XE-MARK  93 XE-MARK  92 XE-MARK  33 XE-MARK  94 XE-MARK  2DROP ;
-
-: XE-REGION-END ( --- )
-  TOK-OUT @ OUT-BASE - XE-REG-START @ = IF EXIT THEN
-  XE-REG# @ 1+ 2* CELLS ENSURE-BUFFER XE-REGIONS
-  XE-REG-START @ XE-REGIONS XE-REG# @ 2* CELLS + !
-  TOK-OUT @ OUT-BASE - XE-REGIONS XE-REG# @ 2* 1+ CELLS + !
-  1 XE-REG# +!
-  XE-REG-START @ TOK-OUT @ OUT-BASE - XE-MARK-PATTERNS ;
-
-: (XE-LIT-REGION) ( c-addr u --- )   XE-REGION-BEGIN  EMIT-RUN  XE-REGION-END ;
-' (XE-LIT-REGION) IS XE-LIT-REGION
-
-: XE-VALUE ( c-addr --- )   \ a parameter's value: split when unquoted
-  IN-DQ-CONTEXT? @ IF DUP CSTRLEN XE-QUOTED-TEXT EXIT THEN
-  XE-NOSPLIT? @ IF DUP CSTRLEN EMIT-RUN EXIT THEN   \ captured, but not quoted
-  XE-PERCHAR? @ IF TYPE0-TO-TOK-SPLIT EXIT THEN
-  XE-REGION-BEGIN  DUP CSTRLEN EMIT-RUN  XE-REGION-END ;
-
-256 BUFFER: XW-BUF        \ an operator form's word, expanded
-VARIABLE XW-LEN
-DEFER XE-REGION-CALL      ( --- )   \ items until a region's end
-DEFER XE-DQ-REGION        ( --- )
-
-VARIABLE XSK-WORD?   \ the parameter being skipped has a word of its own
-
-: XE-SKIP-WORD ( --- )   \ past an operator form's word, expanding nothing
-  \ A nested parameter with an operator has a word of its own, ended by
-  \ its own ENC-END, and only its operator and name were skipped - so
-  \ that END closed the OUTER word: `a=a; echo ${a-x${a-x}x}b}` printed
-  \ axb} for ab} (Iteration 434, yash param-p.tst:151). Every operator
-  \ but the plain and the length forms has a word.
-  1 >R                                       \ nesting of ENC-END
-  BEGIN XE-P @ XE-END @ < R@ 0 > AND WHILE
-    XE-C ENC-CTL = IF
-      1 XE-P +!
-      XE-C
-      DUP ENC-CTL = IF DROP ELSE
-      DUP ENC-END = IF DROP R> 1- >R ELSE
-      DUP ENC-ESC = IF DROP 1 XE-P +! ELSE
-      \ A tilde is ended by an END as well: `${a-~/p}` stopped the skip at
-      \ the tilde and printed the rest (434).
-      DUP ENC-SQ = OVER ENC-DQ = OR OVER ENC-ARITH = OR OVER ENC-TILDE = OR IF DROP R> 1+ >R ELSE
-      DUP ENC-VAR = IF
-        DROP 1 XE-P +!                       \ the operator byte
-        XE-C EV-LENGTH > XSK-WORD? !
-        BEGIN XE-P @ XE-END @ < IF XE-C ELSE 0 THEN WHILE 1 XE-P +! REPEAT
-        \ ... to the name's NUL, which the common step below skips. This
-        \ skipped it here too, and the common step then took the first
-        \ byte of the nested word - harmless for a literal, but the
-        \ ENC-CTL of a further nested item hid that item, so a second
-        \ level of nesting still ended the skip early (434).
-        XSK-WORD? @ IF R> 1+ >R THEN         \ its word ends with its own END
-      ELSE
-      ENC-CMDSUB = IF 1 XE-P +! THEN
-      THEN THEN THEN THEN THEN
-      1 XE-P +!
-    ELSE 1 XE-P +! THEN
-  REPEAT
-  R> DROP ;
-
-: XE-WORD-ASIDE ( --- )   \ the word after a parameter, into XW-BUF
-  \ The text is emitted into the output and then taken back out, so any
-  \ glob marks recorded while emitting it point at offsets the real
-  \ expansion will reuse: `f[0"$((-9))"]` marked the `-` of the
-  \ arithmetic SOURCE, and the `-` of its result then landed on that
-  \ offset and read as a live range (Iteration 371). The marks are
-  \ rewound with the text.
-  \ So are the split regions and the quote records, which are bound to
-  \ output offsets in the same way - the same bug, a second time: since
-  \ 431 a braced word's literal text is a region, and capturing the
-  \ `708` of `${a+"$((708))"}` left one over the offsets where the
-  \ arithmetic RESULT then went, which XE-SPLIT split at IFS=0 into 7 and
-  \ 8 (Iteration 440, yash fsplit-p.tst:36).
-  \ And whether the word had quotes: quoting INSIDE a trim's pattern or
-  \ an assignment's word does not make the word AROUND it a quoted one,
-  \ so `${z#"*"}` with z empty is no field at all, where it was an empty
-  \ one - found by tools/difffuzz.py in its first real run, 365 shrunk
-  \ scripts that were nearly all this (Iteration 471).
-  XE-REG# @ >R  XQ-N @ >R
-  GLOB-MARKS# @ >R  GLOB-META# @ >R
-  TOK-WAS-QUOTED? @ >R
-  TOK-OUT @ OUT-BASE - >R                    \ on the stack: one of these nests
-  XE-REGION-CALL                             \ stops at the word's end
-  TOK-OUT @ OUT-BASE - R@ -                  ( length )
-  DUP 1+ ENSURE-BUFFER XW-BUF
-  XW-LEN !
-  OUT-BASE R@ +  XW-BUF  XW-LEN @ MOVE
-  0 XW-BUF XW-LEN @ + C!
-  OUT-BASE R> + TOK-OUT !                    \ taken back out of the output
-  R> TOK-WAS-QUOTED? !
-  R> GLOB-META# !  R> GLOB-MARKS# !
-  R> XQ-N !  R> XE-REG# ! ;
-
-VARIABLE XP-VAL
-
-: XE-VALUE-N ( c-addr u --- )   \ part of a value: split when unquoted
-  IN-DQ-CONTEXT? @ IF XE-QUOTED-TEXT EXIT THEN
-  XE-NOSPLIT? @ IF EMIT-RUN EXIT THEN
-  XE-PERCHAR? @ IF 0 ?DO DUP I + C@ EMIT-EXPANDED-CHAR LOOP DROP EXIT THEN
-  XE-REGION-BEGIN  EMIT-RUN  XE-REGION-END ;
-
-: XE-WORD-ASIDE-SAFE ( pattern? --- )   \ the word may hold another of these
-  XP-NAME @ >R  XP-OP @ >R  XP-VAL @ >R
-  PATTERN-CAPTURE? @ >R  PATTERN-CAPTURE? !
-  \ the enclosing double quotes do not reach inside the word: `"${x#*}"`
-  \ still has a pattern (XCU 2.6.2; CAPTURE-BRACED-WORD does the same)
-  IN-DQ-CONTEXT? @ >R  0 IN-DQ-CONTEXT? !
-  XE-NOSPLIT? @ >R  -1 XE-NOSPLIT? !
-  XE-WORD-ASIDE
-  R> XE-NOSPLIT? !
-  R> IN-DQ-CONTEXT? !
-  R> PATTERN-CAPTURE? !
-  R> XP-VAL !  R> XP-OP !  R> XP-NAME ! ;
-
-: XE-WORD-INLINE ( --- )   \ ${x:-word}: into the output, and split
-  XE-IN-WORD? @ >R  -1 XE-IN-WORD? !
-  XE-REGION-CALL
-  R> XE-IN-WORD? ! ;
-
-32 BUFFER: SP-BUF
-
-: SP-NUMBER ( n --- c-addr )   \ into SP-BUF, NUL-terminated
-  DUP 0< >R ABS 0 <# #S R> IF 45 HOLD THEN #>
-  DUP >R SP-BUF SWAP MOVE  0 SP-BUF R> + C!
-  SP-BUF ;
-
-: SPECIAL-PARAM-VALUE ( c-addr --- c-addr' | 0 )
-  \ `$`, `?`, `#`, `!` and `-` have values that LOOKUP-VAR knows nothing
-  \ about, so `${$+set}` and `${?+set}` read as unset (Iteration 339).
-  DUP CSTRLEN 1 <> IF DROP 0 EXIT THEN
-  C@
-  DUP 36 = IF DROP SHELL-PID @ SP-NUMBER EXIT THEN
-  DUP 63 = IF DROP LAST-STATUS @ SP-NUMBER EXIT THEN
-  DUP 35 = IF DROP POS-PARAM-COUNT @ SP-NUMBER EXIT THEN
-  DUP 33 = IF DROP BG-PID @ ?DUP IF SP-NUMBER ELSE 0 THEN EXIT THEN
-  DROP 0 ;
+: PARAM-VALUE ( name --- c-addr | 0 )   \ a variable's, a positional or a special parameter's
+  DUP C@ NAME-CHAR? 0= IF
+    C@ CASE
+      63 OF LAST-STATUS @ N>STR EXIT ENDOF       35 OF POS-PARAM-COUNT @ N>STR EXIT ENDOF
+      36 OF SHELL-PID @ N>STR EXIT ENDOF         45 OF OPTION-FLAGS EXIT ENDOF
+      33 OF BG-PID @ DUP IF N>STR THEN EXIT ENDOF                   \ unset before the first & (1008)
+    ENDCASE 0 EXIT THEN
+  LOOKUP-VAR ;
 
 : XP-ALL? ( --- f )   \ the parameter is @ or *
   XP-NAME @ C@ DUP 64 = SWAP 42 = OR ;
 : XP-EMIT ( --- )   \ its value, or for @ and * all the parameters
-  XP-ALL? IF XP-NAME @ C@ 64 = EMIT-ALL-POS-PARAMS ELSE XP-VAL @ XE-VALUE THEN ;
+  XP-ALL? IF XP-NAME @ C@ 64 = EMIT-ALL-POS-PARAMS ELSE XP-VAL @ EMIT-CSTR THEN ;
 : XP-FAIL-AS ( c-addr u before n --- )   \ an expansion error, the parameter's name between the two: a script ends
   ERR-TYPE  XP-NAME @ ERR-CSTR  ERR-TYPE  ERR-NL
   -1 UNSET-FATAL? !  -1 EXPANSION-FAILED? ! ;
 : XP-FAIL ( c-addr u --- )   S" shell: " XP-FAIL-AS ;
+: XP-UNSET ( --- )   \ an unset parameter gives nothing, or under set -u an error
+  XP-NAME @ DUP CSTRLEN NOUNSET-CHECK ;
 
-: XP-TRIMMED ( c-addr --- )   \ a value less what the pattern in XW-BUF matches of it
-  XP-VAL !  XW-BUF XW-LEN @  XP-VAL @ DUP CSTRLEN
+: XP-TRIMMED ( c-addr --- )   \ a value less what the pattern in GP-BUF matches of it
+  XP-VAL !  GP-BUF GP# @  XP-VAL @ DUP CSTRLEN
   XP-OP @ EV-TRIM-SUF < 0=  XP-OP @ 1 AND 0<>
-  FIND-TRIM-LEN                                      ( match-len | -1 )
-  DUP -1 = IF  DROP XP-VAL @ XE-VALUE EXIT  THEN
-  XP-OP @ EV-TRIM-SUF < 0= IF
-    XP-VAL @ DUP CSTRLEN ROT - XE-VALUE-N
-  ELSE
-    XP-VAL @ OVER + SWAP XP-VAL @ CSTRLEN SWAP - XE-VALUE-N
-  THEN ;
+  FIND-TRIM-LEN  0 MAX                                              ( match-len )
+  XP-VAL @ DUP CSTRLEN                                              ( n c-addr u )
+  XP-OP @ EV-TRIM-SUF < IF ROT /STRING ELSE ROT - THEN  EMIT-VALUE ;
 ' XP-TRIMMED IS EAP-TRIMMED
 
 : XE-PARAM-OP ( --- )   \ the operator forms: defaults, assign, error, trims
   XP-OP @ EV-BAD = IF XE-SKIP-WORD  S" ...}: bad substitution" S" shell: ${" XP-FAIL-AS EXIT THEN
-  \ $@ and $* had no value here, so `${@:-x}` was x whatever the parameters were (1008): unset with none, empty
-  \ with one that is, and else as set as can be - any text not empty stands for them, XP-EMIT gives them
-  XP-ALL? IF POS-PARAM-COUNT @ DUP IF 1 = IF 0 POS-PARAM-SLOT ELSE XP-NAME @ THEN THEN  ELSE
-    XP-NAME @ LOOKUP-VAR ?DUP 0= IF XP-NAME @ SPECIAL-PARAM-VALUE THEN  THEN  XP-VAL !   \ the name is in the encoding
-  XP-OP @ EV-TRIM-PRE < IF                   \ - = ? + , with or without :
-    XP-OP @ EV-COLON AND IF
-      \ unset or empty counts. ?DUP left the 0 here when it was unset,
-      \ and the extra cell corrupted whatever ran next (Iteration 277).
-      XP-VAL @ DUP 0= IF DROP -1 ELSE C@ 0= THEN
-    ELSE
-      XP-VAL @ 0=
-    THEN
-    XP-OP @ EV-COLON 1- AND                  ( unset? op )
-    DUP EV-ALT = IF
-      DROP IF XE-SKIP-WORD ELSE XE-WORD-INLINE THEN EXIT
-    THEN
-    DUP EV-DEFAULT = IF
-      DROP IF XE-WORD-INLINE ELSE XE-SKIP-WORD XP-EMIT THEN EXIT
-    THEN
-    DUP EV-ASSIGN = IF
-      DROP IF
-        \ Only a variable can be assigned: `${1:=x}` and `${*:=x}` are
-        \ errors that end a non-interactive shell, as in dash; they set
-        \ a variable called `1` here (Iteration 434, yash param-p.tst:198
-        \ and :202).
-        XP-NAME @ C@ DUP NAME-CHAR? SWAP 48 - 10 U< 0= AND 0= IF
-          XE-SKIP-WORD  S" : bad variable name" XP-FAIL EXIT
-        THEN
-        0 XE-WORD-ASIDE-SAFE
-        XP-NAME @ XW-BUF SET-SHVAR
-        XW-BUF XE-VALUE
-      ELSE XE-SKIP-WORD XP-EMIT THEN EXIT
-    THEN
-    EV-ERROR = IF
-      IF
-        0 XE-WORD-ASIDE-SAFE
-        \ `${x?}` ends a non-interactive shell, as `set -u` does (XCU
-        \ 2.6.2). This reported the error and carried on, so a script
-        \ using it as a guard ran everything after it (Iteration 376).
-        XW-LEN @ IF  S" shell: " ERR-TYPE XP-NAME @ ERR-CSTR S" : " ERR-TYPE  XW-BUF ERR-CSTR ERR-NL
-          -1 UNSET-FATAL? !  -1 EXPANSION-FAILED? !
-        ELSE S" : parameter not set" XP-FAIL THEN
-      ELSE XE-SKIP-WORD XP-EMIT THEN
-    ELSE DROP THEN EXIT
-  THEN
-  \ the trims: the word is the pattern, in which quoted pattern
-  \ characters are literal (Iteration 273)
-  -1 XE-WORD-ASIDE-SAFE
-  XP-ALL? IF  -1 EAP-TRIM? !  XP-EMIT  0 EAP-TRIM? !  EXIT THEN   \ each parameter's, as bash's: ${@%/}
-  XP-NAME @ LOOKUP-VAR                        \ it may have moved
-  \ ... and a special parameter is in none of the variables, so a trim
-  \ of one came out empty: `${##x}` is `$#` without a leading x, which
-  \ is `$#` itself (Iteration 457, busybox ash-vars/param_expand_len).
-  ?DUP 0= IF XP-NAME @ SPECIAL-PARAM-VALUE THEN
-  \ `set -u` applies to the trim operators too: only the forms that
-  \ handle an unset parameter themselves - `-`, `+`, `=`, `?` and their
-  \ `:` variants - are exempt (XCU 2.6.2). This exited quietly
-  \ (Iteration 379).
-  ?DUP IF XP-TRIMMED ELSE XP-NAME @ XP-LEN @ NOUNSET-CHECK THEN ;
+  XP-OP @ EV-TRIM-PRE < 0= IF
+    \ a trim: the word is the pattern, in which quoted pattern characters are themselves (273)
+    XE-ASIDE  DUP OUT# @ OVER - BUILD-PATTERN  OUT# !
+    XP-ALL? IF  -1 EAP-TRIM? !  XP-EMIT  0 EAP-TRIM? !  EXIT THEN   \ each parameter's, as bash's: ${@%/}
+    XP-NAME @ PARAM-VALUE ?DUP IF XP-TRIMMED ELSE XP-UNSET THEN  EXIT THEN
+  \ - = ? + , with or without a colon. $@ and $* are unset with no parameters, empty with one that is, and else as
+  \ set as can be (1008)
+  XP-ALL? IF POS-PARAM-COUNT @ DUP IF 1 = IF 0 POS-PARAM-SLOT ELSE XP-NAME @ THEN THEN
+  ELSE XP-NAME @ PARAM-VALUE THEN  DUP XP-VAL !
+  DUP IF XP-OP @ EV-COLON AND IF C@ THEN THEN                       ( set? )
+  XP-OP @ EV-COLON 1- AND EV-ALT = IF IF XE-INLINE ELSE XE-SKIP-WORD THEN EXIT THEN
+  IF XE-SKIP-WORD XP-EMIT EXIT THEN
+  XP-OP @ EV-COLON 1- AND CASE
+    EV-DEFAULT OF XE-INLINE ENDOF
+    EV-ASSIGN OF
+      XP-NAME @ C@ DUP NAME-CHAR? SWAP AE-DIGIT? 0= AND 0= IF       \ ${1:=x} is an error, as dash has it (434)
+        XE-SKIP-WORD  S" : bad variable name" XP-FAIL
+      ELSE  XE-ASIDE DUP OUT# !  OUT + XP-NAME @ OVER SET-SHVAR-A  EMIT-CSTR  THEN ENDOF
+    EV-ERROR OF
+      XE-ASIDE DUP OUT# !  OUT + DUP C@ IF                          \ ends a script, as `set -u` does (376)
+        S" shell: " ERR-TYPE XP-NAME @ ERR-CSTR S" : " ERR-TYPE  ERR-CSTR ERR-NL
+        -1 UNSET-FATAL? !  -1 EXPANSION-FAILED? !
+      ELSE DROP S" : parameter not set" XP-FAIL THEN ENDOF
+  ENDCASE ;
 
 : XE-PARAM ( --- )   \ at the operator byte
-  XE-C XP-OP !  1 XE-P +!
-  XE-P @ DUP XP-NAME !                       \ NUL-terminated in the encoding
-  XE-END @ OVER - 0 SCAN DROP                ( name end )
-  DUP XP-NAME @ - XP-LEN !
-  XE-END @ < IF XP-NAME @ XP-LEN @ + 1+ ELSE XE-END @ THEN XE-P !
-  XP-LEN @ 1 = XP-OP @ EV-PLAIN = AND IF
-    XP-NAME @ C@
-    DUP 64 = IF DROP -1 EMIT-ALL-POS-PARAMS EXIT THEN
-    DUP 42 = IF DROP 0 EMIT-ALL-POS-PARAMS EXIT THEN
-    DUP 35 = IF DROP POS-PARAM-COUNT @ EMIT-DECIMAL EXIT THEN
-    DUP 63 = IF DROP LAST-STATUS @ EMIT-DECIMAL EXIT THEN
-    DUP 36 = IF DROP SHELL-PID @ EMIT-DECIMAL EXIT THEN
-    DUP 33 = IF DROP BG-PID @ ?DUP IF EMIT-DECIMAL THEN EXIT THEN   \ empty before the first & (1008: 0)
-    DUP 45 = IF DROP EMIT-OPTION-FLAGS EXIT THEN
-    DROP
-  THEN
-  XP-OP @ EV-LENGTH = IF
-    \ ${#*} and ${#@} count the positional parameters (XCU 2.6.2); this
-    \ looked them up as ordinary names and printed 0 (Iteration 328).
-    XP-LEN @ 1 = IF
-      XP-NAME @ C@ DUP 42 = SWAP 64 = OR IF
-        POS-PARAM-COUNT @ N>STR XE-VALUE EXIT
-      THEN
-    THEN
-    \ `${#?}` is the length of `$?`, and so for the other specials: the
-    \ lookup here only knew ordinary variables and answered 0
-    \ (Iteration 356).
-    XP-NAME @ LOOKUP-VAR ?DUP 0= IF XP-NAME @ SPECIAL-PARAM-VALUE THEN
-    DUP 0= IF DROP XP-NAME @ XP-LEN @ NOUNSET-CHECK 0 ELSE CSTRLEN THEN
-    \ Through XE-VALUE, like any other expansion result, so an unquoted
-    \ length is field-split: `a=abcdefghijkl; IFS=1; printf "[%s]" ${#a}`
-    \ is [][2] in dash and was [12] here (Iteration 450, busybox
-    \ ash-vars/var_wordsplit_ifs2). The digits went out as literal text.
-    N>STR XE-VALUE EXIT
-  THEN
-  XP-OP @ EV-PLAIN = IF
-    XP-NAME @ LOOKUP-VAR ?DUP IF
-      XE-VALUE
-    ELSE
-      XP-NAME @ XP-LEN @ NOUNSET-CHECK
-    THEN EXIT
-  THEN
-  XE-PARAM-OP ;
+  XE-C XP-OP !  XE-GO  XE-CSTR XP-NAME !
+  XP-OP @ EV-LENGTH > IF XE-PARAM-OP EXIT THEN
+  XP-ALL? IF
+    XP-OP @ EV-PLAIN = IF XP-NAME @ C@ 64 = EMIT-ALL-POS-PARAMS     \ and ${#@}, ${#*}, their number (328)
+    ELSE POS-PARAM-COUNT @ N>STR EMIT-CSTR THEN EXIT THEN
+  XP-NAME @ PARAM-VALUE DUP 0= IF XP-UNSET THEN                     ( c-addr | 0 )
+  XP-OP @ EV-LENGTH = IF DUP IF CSTRLEN THEN N>STR THEN
+  ?DUP IF EMIT-CSTR THEN ;
 
 : XE-ARITH ( --- )   \ the expression, expanded, then evaluated
-  0 XE-WORD-ASIDE-SAFE              \ into XW-BUF: not split, not globbed
-  \ The RESULT is a region like any other unquoted expansion, so a
-  \ minus sign in it is a live range: `f[0$((-9))]` is `f[0-9]` while
-  \ `f[0"$((-9))"]` is three characters (Iteration 371).
-  IN-DQ-CONTEXT? @ IF
-    XW-BUF AE-EVAL EMIT-DECIMAL
-  ELSE
-    XE-REGION-BEGIN
-    XW-BUF AE-EVAL EMIT-DECIMAL
-    XE-REGION-END
-  THEN ;
+  XE-ASIDE DUP OUT# !  OUT + AE-EVAL N>STR EMIT-CSTR ;
 
-VARIABLE XC-PC   \ PATTERN-CAPTURE?, set aside while a substitution emits
+: XE-CMDSUB ( --- )   \ the word's substitution of that number, two bytes
+  XE-C XE-GO XE-C XE-GO 8 LSHIFT + 2*                               ( i )
+  XE-SUBS @ OVER XV@ CMDSUB-NODE !  XE-SUBS @ SWAP 1+ XV@ XSTR CMDSUB-TEXT !  RUN-CMDSUB ;
 
-: XC-PATTERN-RAW ( --- )   \ an UNQUOTED substitution in a pattern emits raw
-  \ Its output is pattern text - `${w#$(echo '*')b}` strips the shortest
-  \ prefix matching *b - but it was emitted as quoted text, which in a
-  \ pattern capture escapes every special character, so the * was
-  \ literal (Iteration 442, yash param-p.tst:359). Quoted, it stays
-  \ escaped: `${w#"$(echo '*')b"}` matches a literal *b.
-  PATTERN-CAPTURE? @ XC-PC !
-  IN-DQ-CONTEXT? @ IF EXIT THEN
-  0 PATTERN-CAPTURE? ! ;
-: XC-PATTERN-BACK ( --- )   XC-PC @ PATTERN-CAPTURE? ! ;
+: XE-TILDE ( --- )   \ a tilde prefix: its class, then the user name; the result is as if quoted (435)
+  XE-C XE-GO  XE-RUN  XE-GO XE-GO                                   ( class c-addr u )
+  ROT ET-START <> W-KIND @ W-ASSIGN <> AND IF 0 ELSE                \ ~ after = or : counts in an assignment only
+    DUP IF 2DUP PASSWD-HOME ELSE PD-HOME-NM LOOKUP-VAR THEN THEN       ( c-addr u home | 0 )
+  ?DUP IF NIP NIP DUP CSTRLEN A-QUOTED EMIT-RUN
+  ELSE 126 A-LIT EMIT-C  A-LIT EMIT-RUN THEN ;                      \ no such user: as written
 
-: XE-CMDSUB ( --- )   \ substitution number XE-C of this word
-  XE-C                                       ( n )
-  1 XE-P +!
-  XE-SUBS @ ?DUP 0= IF DROP EXIT THEN         ( n vec )
-  SWAP                                        ( vec n )
-  DUP 2 PICK XV# < IF
-    \ the subtree the lexer parsed, if this one has it (Iteration 283)
-    XE-SUB-NODES @ ?DUP IF
-      OVER XV@ ?DUP IF                       ( vec n node )
-        CMDSUB-NODE !  2DROP
-        XE-NOSPLIT? @ IN-DQ-CONTEXT? @ OR XE-PERCHAR? @ 0= AND IF
-          XC-PATTERN-RAW
-          IN-DQ-CONTEXT? @ >R  -1 IN-DQ-CONTEXT? !
-          RUN-CMDSUB-JOB-CALL  R> IN-DQ-CONTEXT? !
-          XC-PATTERN-BACK
-        ELSE
-          XE-PERCHAR? @ IF
-            RUN-CMDSUB-JOB-CALL
-          ELSE
-            IN-DQ-CONTEXT? @ >R  -1 IN-DQ-CONTEXT? !
-            XE-REGION-BEGIN  RUN-CMDSUB-JOB-CALL  XE-REGION-END
-            R> IN-DQ-CONTEXT? !
-          THEN
-        THEN
-        EXIT
-      THEN
-    THEN
-    XV@ XSTR DUP CSTRLEN
-    XE-NOSPLIT? @ IN-DQ-CONTEXT? @ OR IF     \ captured or quoted: not split
-      XC-PATTERN-RAW
-      IN-DQ-CONTEXT? @ >R  -1 IN-DQ-CONTEXT? !
-      RUN-CMDSUB-TEXT  R> IN-DQ-CONTEXT? !
-      XC-PATTERN-BACK
-    ELSE
-      XE-PERCHAR? @ IF
-        RUN-CMDSUB-TEXT                        \ splits as it emits
-      ELSE
-        \ unquoted: its output is one region, split with the rest
-        IN-DQ-CONTEXT? @ >R  -1 IN-DQ-CONTEXT? !
-        XE-REGION-BEGIN  RUN-CMDSUB-TEXT  XE-REGION-END
-        R> IN-DQ-CONTEXT? !
-      THEN
-    THEN
-  ELSE 2DROP THEN ;
+\ "$@" and nothing else, with no parameters, is no field; any other quoted part that gives nothing is an empty one
+\ if nothing else comes (XCU 2.5.2)
+CREATE AT-ALONE  ENC-CTL C, ENC-VAR C, EV-PLAIN C, 64 C, 0 C, ENC-CTL C, ENC-END C,
+: XE-QUOTED ( dq? --- )   \ a quoted part
+  IN-DQ? @ >R  XE-P @ >R  OUT# @ >R
+  IF -1 IN-DQ? ! XE-ITEMS ELSE
+    BEGIN XE-RUN A-QUOTED EMIT-RUN  XE-GO XE-C XE-GO ENC-CTL = WHILE ENC-CTL A-QUOTED EMIT-C REPEAT THEN
+  R> OUT# @ =  NOSPLIT? @ 0= AND IF
+    POS-PARAM-COUNT @ 0= IF R@ 7 AT-ALONE 7 COMPARE ELSE -1 THEN IF 0 A-NULL EMIT-C  -1 PASS? ! THEN THEN
+  R> DROP  R> IN-DQ? ! ;
 
-: XE-TILDE ( --- )   \ a tilde prefix: its class, then the user name
-  XE-C                                       ( class )
-  1 XE-P +!
-  XE-P @                            ( class addr )
-  BEGIN XE-P @ XE-END @ < IF XE-C ENC-CTL <> ELSE 0 THEN WHILE 1 XE-P +! REPEAT
-  XE-P @ OVER -                     ( class addr u )
-  XE-P @ XE-END @ < IF 2 XE-P +! THEN
-  2 PICK ET-START <> TOKEN-IS-ASSIGN-PREFIX? 0= AND IF
-    \ ~ after = or : counts only in an assignment: the text as it stands
-    ROT DROP 126 EMIT-TOK-CHAR EMIT-RUN EXIT
-  THEN
-  ROT DROP                                   ( addr u )
-  \ The result is as if quoted (XCU 2.6.1): not split, not a pattern.
-  \ It was emitted through the splitting path, so HOME='/p/with  space'
-  \ made `~` two words (Iteration 435, yash tilde-p.tst:218).
-  DUP IF
-    2DUP PASSWD-HOME ?DUP IF
-      >R 2DROP R> DUP CSTRLEN EMIT-RUN
-    ELSE
-      126 EMIT-TOK-CHAR EMIT-RUN             \ no such user: as written
-    THEN
-  ELSE
-    2DROP
-    S" HOME" ENVNAMBUF SWAP MOVE  0 ENVNAMBUF 4 + C!
-    ENVNAMBUF LOOKUP-VAR ?DUP IF DUP CSTRLEN EMIT-RUN ELSE 126 EMIT-TOK-CHAR THEN
-  THEN ;
+: XE-ITEM ( --- end? )   \ one item; true if it ended what the walk is in
+  XE-C ENC-CTL <> IF XE-RUN XE-TEXT 0 EXIT THEN
+  XE-GO XE-C XE-GO
+  CASE
+    ENC-VAR OF XE-PARAM ENDOF
+    ENC-DQ OF -1 XE-QUOTED ENDOF
+    ENC-END OF -1 EXIT ENDOF
+    ENC-ESC OF XE-C A-QUOTED EMIT-C XE-GO ENDOF
+    ENC-SQ OF 0 XE-QUOTED ENDOF
+    ENC-CMDSUB OF XE-CMDSUB ENDOF
+    ENC-ARITH OF XE-ARITH ENDOF
+    ENC-TILDE OF XE-TILDE ENDOF
+    ENC-CTL OF XE-P @ 1- 1 XE-TEXT ENDOF
+  ENDCASE 0 ;
+: XE-ITEMS-IMPL ( --- )   BEGIN XE-P @ XE-END @ < WHILE XE-ITEM IF EXIT THEN REPEAT ;
+' XE-ITEMS-IMPL IS XE-ITEMS
 
-: XE-SQ-REGION ( --- )   \ '...': literal bytes until the run's end
-  BEGIN XE-P @ XE-END @ < WHILE
-    XE-C ENC-CTL = IF
-      1 XE-P +!
-      XE-C ENC-CTL = IF ENC-CTL EMIT-TOK-CHAR 1 XE-P +! ELSE 1 XE-P +! EXIT THEN
-    ELSE
-      XE-QUOTED-RUN
-    THEN
-  REPEAT ;
+: LITERAL? ( word --- f )   \ nothing in it to expand, or to take out: it stands for its own text (266)
+  1 XF@ WF-ENCODED AND 0= ;
 
-: XE-ITEM ( --- end? )   \ one item; true if it ended the enclosing region
-  XE-C ENC-CTL <> IF
-    IN-DQ-CONTEXT? @ IF XE-QUOTED-RUN ELSE XE-LIT-RUN THEN  0 EXIT
-  THEN
-  1 XE-P +!
-  XE-C
-  DUP ENC-CTL = IF DROP ENC-CTL GLOB-MARK EMIT-TOK-CHAR 1 XE-P +!  0 EXIT THEN
-  DUP ENC-END = IF DROP 1 XE-P +!  -1 EXIT THEN
-  DUP ENC-SQ = IF DROP 1 XE-P +!  -1 TOK-WAS-QUOTED? !
-    XQ-MARK  XE-SQ-REGION  0 EXIT THEN
-  DUP ENC-DQ = IF DROP 1 XE-P +!  -1 TOK-WAS-QUOTED? !
-    XQ-MARK  XE-DQ-REGION  0 EXIT THEN
-  DUP ENC-ESC = IF
-    DROP 1 XE-P +!  -1 TOK-WAS-QUOTED? !  XE-C EMIT-QUOTED  1 XE-P +!  0 EXIT
-  THEN
-  DUP ENC-VAR = IF DROP 1 XE-P +!  XE-PARAM  0 EXIT THEN
-  DUP ENC-ARITH = IF DROP 1 XE-P +!  XE-ARITH  0 EXIT THEN
-  DUP ENC-CMDSUB = IF DROP 1 XE-P +!  XE-CMDSUB  0 EXIT THEN
-  ENC-TILDE = IF 1 XE-P +!  XE-TILDE THEN  0 ;
-
-: XE-REGION ( --- )   \ items until the region's end
-  BEGIN XE-P @ XE-END @ < WHILE XE-ITEM IF EXIT THEN REPEAT ;
-' XE-REGION IS XE-REGION-CALL
-
-: XE-DQ-REGION-IMPL ( --- )
-  IN-DQ-CONTEXT? @ >R  -1 IN-DQ-CONTEXT? !
-  XE-REGION
-  R> IN-DQ-CONTEXT? ! ;
-' XE-DQ-REGION-IMPL IS XE-DQ-REGION
-
-: XE-WALK ( --- )   BEGIN XE-P @ XE-END @ < WHILE XE-ITEM DROP REPEAT ;
-
-VARIABLE XS-FS
-VARIABLE XS-WSP
-VARIABLE XS-PEND?
-
-: XS-CLOSE ( nul-off next-off --- )   \ end the field here, start one there
-  SWAP OUT-BASE + 0 SWAP C!
-  ARGC @ ROOM-FOR-ARG? IF
-    ARGC @ 1+ ARGC !
-    OUT-BASE + ARGV ARGC @ CELLS + !
-    0 ARGV-QUOTED ARGC @ + C!  0 ARGV-NAME-QUOTED ARGC @ + C!
-  ELSE
-    DROP -1 ARGS-OVERFLOW? !
-  THEN ;
-
-VARIABLE XS-PREV          \ where the text after the last region begins
-: XS-CONTENT-AT ( off --- )   \ content here: any pending whitespace ends a field
-  XS-PEND? @ IF
-    XS-WSP @ SWAP DUP XS-FS !  XS-CLOSE
-    0 XS-PEND? !
-  ELSE DROP THEN ;
-
-: XS-REGION-SPLIT ( from to --- )   \ the state machine, over one region
-  SWAP ?DO
-    OUT-BASE I + C@
-    DUP IFS-CHAR? IF
-      DUP 32 = OVER 9 = OR SWAP 10 = OR IF
-        I XS-FS @ > IF
-          XS-PEND? @ 0= IF
-            I XS-WSP !  -1 XS-PEND? !
-          ELSE
-            \ Quoting inside a run of whitespace breaks it in two, with
-            \ an empty field between: `${x:+b '' c}` is three fields,
-            \ not two (Iteration 364).
-            XS-WSP @ 1+ I XQ-BETWEEN? IF      \ strictly after its first blank
-              XS-WSP @  I DUP XS-FS !  XS-CLOSE
-              I XS-WSP !
-            THEN
-          THEN
-        ELSE
-          \ Leading whitespace is absorbed - unless quoting contributed
-          \ to this field before it, in which case the field is empty
-          \ but real: `"$e"$b` is an empty argument and then `b`
-          \ (Iteration 361). Real, and then a delimiter like any other:
-          \ PENDING, so it ends the field only if content follows. This
-          \ closed the field and opened the next at once, so `${x:+'' }`,
-          \ once a braced word's literal text became a region, made two
-          \ empty fields rather than one (Iteration 431).
-          XS-FS @ I XQ-BETWEEN? IF
-            I XS-WSP !  -1 XS-PEND? !
-          ELSE
-            I 1+ DUP XS-FS !  OUT-BASE + ARGV ARGC @ CELLS + !
-          THEN
-        THEN
-      ELSE                                   \ ends one field, even an empty one
-        XS-PEND? @ IF XS-WSP @ ELSE I THEN
-        I 1+ DUP XS-FS !  XS-CLOSE
-        0 XS-PEND? !
-      THEN
-    ELSE
-      DROP I XS-CONTENT-AT
-    THEN
-  LOOP ;
-
-: XE-SPLIT ( start-off --- )   \ XCU 2.6.5, over the recorded regions only
-  XE-REG# @ 0= IF DROP EXIT THEN
-  XE-PERCHAR? @ IF DROP EXIT THEN
-  TOKEN-IS-ASSIGN-PREFIX? IF DROP EXIT THEN   \ an assignment is not split
-  DUP XS-FS !  DUP XS-PREV !  DROP
-  0 XS-PEND? !
-  XE-REG# @ 0 ?DO
-    XE-REGIONS I 2* CELLS + @                ( start )
-    DUP XS-PREV @ > IF XS-PREV @ XS-CONTENT-AT THEN   \ text before this region
-    XE-REGIONS I 2* 1+ CELLS + @             ( start end )
-    DUP XS-PREV !
-    XS-REGION-SPLIT
-  LOOP
-  XS-PEND? @ IF
-    TOK-OUT @ OUT-BASE - XS-PREV @ > IF
-      XS-PREV @ XS-CONTENT-AT                \ text after the last region
-    ELSE
-      \ Trailing whitespace is dropped - unless quoting came after it
-      \ and left nothing: `$b"$e"` ends with an empty field, not with
-      \ the whitespace trimmed away (Iteration 361).
-      \ AFTER it: from one past its first blank. A quote is recorded at
-      \ the offset of the character that follows it, so a quoted empty
-      \ just BEFORE the whitespace has the whitespace's own offset, and
-      \ counting it made `""${x:+ }` two fields (Iteration 431).
-      XS-WSP @ 1+ TOK-OUT @ OUT-BASE - XQ-BETWEEN? IF
-        XS-WSP @  TOK-OUT @ OUT-BASE -  XS-CLOSE
-      ELSE
-        XS-WSP @ OUT-BASE + TOK-OUT !
-      THEN
-    THEN
-  THEN ;
-
-: XE-TRY ( node --- )   \ the word, from its encoding
-  ?DUP 0= IF EXIT THEN                      \ no node: an empty word
-  DUP 3 XF@ ?DUP 0= IF DROP EXIT THEN       \ nothing to expand
-  OVER 2 XF@ XSTR                            ( node len addr )
-  SWAP OVER + XE-END !  XE-P !               ( node )
+: EXPAND-TEXT ( word kind --- )   \ into OUT, as it comes
+  DUP W-KIND !  0<> NOSPLIT? !  0 PASS? !  0 META? !  0 IN-DQ? !  0 XE-VALUE? !
+  DUP LITERAL? IF 0 XF@ XSTR DUP CSTRLEN A-LIT EMIT-RUN EXIT THEN
+  DUP 1 XF@ WF-SPECIAL AND META? !
   DUP 4 XF@ XE-SUBS !
-  DUP 5 XF@ XE-SUB-NODES !
-  DUP 1 XF@ WF-AT-PARAM AND 0<> XE-PERCHAR? !
-  1 XF@ WF-SPECIAL AND 0<> XE-SPECIAL? !
-  0 XE-REG# !
-  0 XQ-N !
-  0 IN-DQ-CONTEXT? !
-  TOK-OUT @ OUT-BASE - >R
-  XE-WALK
-  0 IN-DQ-CONTEXT? !
-  R> XE-SPLIT ;
-' XQ-BETWEEN? IS QUOTED-BETWEEN?
-' XE-TRY IS ENC-EXPAND-CALL
-: XE-NOSPLIT-ON  ( --- )   -1 XE-NOSPLIT? ! ;
-: XE-NOSPLIT-OFF ( --- )    0 XE-NOSPLIT? ! ;
-' XE-NOSPLIT-ON  IS NOSPLIT-ON
-' XE-NOSPLIT-OFF IS NOSPLIT-OFF
+  DUP 2 XF@ XSTR DUP XE-P !  SWAP 3 XF@ + XE-END !  XE-ITEMS ;
 
-: ADD-WORD ( word --- )
-  DUP ARGV-NODE-NEXT !
-  DUP 0 XF@ XSTR SWAP 1 XF@                 ( c-addr flags )
-  OVER CSTRLEN 1 = 2 PICK C@ 48 - 10 U< AND OVER WF-QUOTED AND 0= AND IF
-    \ a lone digit goes in quoted, as `"2"`, so a following > is not read
-    \ as `2>`; the encoding says plain 2, so that word keeps to the old
-    \ path (Iteration 275)
-    \ plain text, marked quoted so a following > is not read as `2>`,
-    \ and literal so neither expander touches it (Iteration 281)
-    DROP C@ 48 - 2* W-DIGITS + WF-QUOTED  0 ARGV-NODE-NEXT !
-    -1 ARGV-FORCE-LITERAL? !
-  THEN
-  ARGV-ADD ;
+: EXPAND-ONE ( word kind --- c-addr )   \ the one field it is where nothing is split
+  OVER LITERAL? IF DROP 0 XF@ XSTR EXIT THEN
+  OUT# @ >R EXPAND-TEXT R> TEXT-END ;
 
-: OP>WORD ( op --- c-addr )
-  DUP OP-LESSGREAT = IF DROP W-LTGT EXIT THEN   \ was handed over as `<`
-  DUP OP-LESS = IF DROP W-LT EXIT THEN
-  DUP OP-CLOBBER = IF DROP W-GTPIPE EXIT THEN   \ `>|` keeps its identity
-  DUP OP-GREAT = IF DROP W-GT EXIT THEN
-  DUP OP-DGREAT = IF DROP W-DGT EXIT THEN
-  DUP OP-GREATAND = IF DROP W-GTAND EXIT THEN
-  DUP OP-LESSAND = IF DROP W-LTAND EXIT THEN
-  OP-DLESS = IF W-DLT ELSE W-DLTD THEN ;
+: EXPAND-WORD ( word --- )   \ a command's word: its fields, if any, into ARGV
+  DUP LITERAL? IF 0 XF@ XSTR ARGV-PUT EXIT THEN
+  OUT# @ ARGC @ ROT W-FIELDS EXPAND-TEXT                            ( off i )
+  PASS? @ IF SWAP SPLIT-FIELDS ELSE
+    OVER OUT# @ = IF 2DROP EXIT THEN  SWAP TEXT-END ARGV-PUT THEN   ( i )
+  META? @ OPT-NOGLOB @ 0= AND IF GLOB-FIELDS ELSE DROP THEN ;
 
-64 BUFFER: FDW-BUF   \ the digits of descriptors of two or more
-VARIABLE FDW#
-VARIABLE FDW-N
+: EXPAND-BEGIN ( --- )   \ a command's expansions start
+  0 OUT# !  0 ARGC !  0 REDIR-N !  0 EXPANSION-FAILED? !  0 EXP-OVERFLOW? !  0 CMDSUB-RAN? ! ;
 
-: FD>WORD ( fd --- c-addr )   \ its digits, as a word of this command's
-  N>STR
-  DUP CSTRLEN 1+ FDW-N !
-  FDW# @ FDW-N @ + ENSURE-BUFFER FDW-BUF
-  FDW-BUF FDW# @ +                          ( src dst )
-  DUP >R  FDW-N @ MOVE
-  FDW-N @ FDW# +!
-  R> ;
+: EXPAND-REDIR ( redir --- )   \ into the tables APPLY-REDIRECTIONS reads; a here-document's text is its target
+  REDIR-N @ DUP ROOM-FOR-ARG? 0= IF 2DROP -1 ARGS-OVERFLOW? ! EXIT THEN  CELLS >R
+  DUP 1 XF@ DUP REDIR-OP R@ + !
+  OVER 0 XF@ DUP 0< IF DROP 142336 SWAP RSHIFT 1 AND ELSE NIP THEN  REDIR-FD R@ + !     \ 1 for > >> >& >|, else 0
+  DUP 3 XF@ ?DUP IF NIP ELSE 2 XF@ THEN  W-ONE EXPAND-ONE  REDIR-TGT R> + !  1 REDIR-N +! ;
 
-: ADD-REDIR ( redir --- )
-  \ A descriptor of two digits or more gets its digits written out; the
-  \ table below holds one-character words only, and anything from 10 up
-  \ was DROPPED, which left the redirection with no descriptor at all -
-  \ so `exec 23>file` redirected stdout and `echo x >&23` then said
-  \ "bad file descriptor" where bash writes x (Iteration 466, busybox
-  \ ash-redir/redir2). dash refuses two digits outright; bash and this
-  \ shell take them.
-  DUP 0 XF@ DUP 0< 0= IF
-    DUP 10 < IF 2* W-DIGITS + ELSE FD>WORD THEN
-    1 ARGV-IONUM-NEXT !                     \ this word IS the descriptor
-    0 ARGV-ADD
-  ELSE DROP THEN
-  DUP 1 XF@ OP>WORD 0 ARGV-ADD
-  1 ARGV-RTGT-NEXT !                         \ the target is not field-split
-  2 XF@ ADD-WORD ;
-
-\ A here-document's body, into HEREDOC-BUF. With an unquoted delimiter
-\ it is expanded as a double-quoted word would be, except that `"` is
-\ not special (XCU 2.7.4) - so each `"` is escaped first, and a `\`
-\ before one is doubled. Done before the command's words are laid out,
-\ since expanding uses ARGV (Iteration 264).
-256 BUFFER: HDX-BUF
-VARIABLE HDX#
-: HDX-C, ( c --- )
-  HDX# @ 2 + ENSURE-BUFFER HDX-BUF  HDX-BUF HDX# @ + C!  1 HDX# +! ;
-
-: HEREDOC-SET ( c-addr u --- )
-  \ One buffer held one here-document, so a command with two of them -
-  \ `cmd <<A 3<<B` - ran both from whichever was prepared last
-  \ (Iteration 351). Each is appended to the pool and remembered by
-  \ offset and length, in the order they are prepared, which is the
-  \ order the redirections are applied in.
-  HD-N @ MAX-HEREDOCS < 0= IF 2DROP EXIT THEN
-  HD-POOL# @ OVER + 1+ ENSURE-BUFFER HEREDOC-BUF
-  DUP HD-LENS HD-N @ CELLS + !
-  HD-POOL# @ HD-OFFS HD-N @ CELLS + !
-  DUP >R  HEREDOC-BUF HD-POOL# @ +  SWAP MOVE
-  R> HD-POOL# +!
-  1 HD-N +!
-  \ the last one prepared is still the one a single here-document uses
-  HD-LENS HD-N @ 1- CELLS + @ HEREDOC-LEN ! ;
-
-DEFER ENCODE-TEXT-CALL   ( c-addr u --- node )   \ defined with the source nesting
-
-VARIABLE HDX-P
-VARIABLE HDX-END
-VARIABLE HDX-DEPTH
-
-: HDX-SUB-VERBATIM ( --- )   \ at "$(": copy through the matching ')'
-  36 HDX-C, 40 HDX-C,  2 HDX-P +!
-  1 HDX-DEPTH !
-  BEGIN
-    HDX-P @ HDX-END @ < HDX-DEPTH @ 0 > AND
-  WHILE
-    HDX-P @ C@ DUP 40 = IF 1 HDX-DEPTH +! THEN
-    DUP 41 = IF -1 HDX-DEPTH +! THEN
-    HDX-C,  1 HDX-P +!
-  REPEAT ;
-
-: HDX-TICK-VERBATIM ( --- )   \ at a backquote: copy through its partner
-  \ A backslash and what follows it are copied as a PAIR, so an escaped
-  \ backquote inside is the command's, not the end (POSIX 2.6.3; the
-  \ lexer's SCAN-BACKQUOTE does so). Copying to the first backquote,
-  \ ncurses's configure lost the rest of a here-document at a sed script
-  \ holding one, and wrote a broken config.status (Iteration 565). The
-  \ copy is lexed inside the double quotes the body is wrapped in, where a
-  \ backslash-quote in backquotes becomes a quote - as dash has it in a
-  \ here-document too, whose body expands as if in double quotes (I first
-  \ kept it, and printed "x" where dash printed x).
-  96 HDX-C,  1 HDX-P +!
-  BEGIN HDX-P @ HDX-END @ < IF HDX-P @ C@ 96 <> ELSE 0 THEN WHILE
-    HDX-P @ C@ 92 = HDX-P @ 1+ HDX-END @ < AND IF
-      92 HDX-C,  1 HDX-P +!
-    THEN
-    HDX-P @ C@ HDX-C,  1 HDX-P +!
-  REPEAT
-  HDX-P @ HDX-END @ < IF 96 HDX-C,  1 HDX-P +! THEN ;
-
-: HDX-BRACE-VERBATIM ( --- )   \ at "${": copy through the matching '}'
-  36 HDX-C, 123 HDX-C,  2 HDX-P +!
-  1 HDX-DEPTH !
-  BEGIN
-    HDX-P @ HDX-END @ < HDX-DEPTH @ 0 > AND
-  WHILE
-    HDX-P @ C@ DUP 123 = IF 1 HDX-DEPTH +! THEN
-    DUP 125 = IF -1 HDX-DEPTH +! THEN
-    HDX-C,  1 HDX-P +!
-  REPEAT ;
-
-: HDX-BODY ( c-addr u --- )
-  \ The body is handed to the expander as one double-quoted word, so its
-  \ own quotes are escaped - but a command substitution inside it is
-  \ shell code, and escaping ITS quotes made `$(echo "x")` print "x"
-  \ (Iteration 332). Substitutions are copied through untouched.
-  \ A ${...} is copied through too: its word is shell text, and escaping
-  \ its quotes made `${foo%"oo"}` a pattern with quote characters in it,
-  \ so foooo stayed foooo (Iteration 436, yash redir-p.tst:335). And an
-  \ escape the body honours - \$ \\ \` - is copied as a pair, so an
-  \ escaped `\${` is never taken for one.
-  OVER + HDX-END !  HDX-P !
-  BEGIN HDX-P @ HDX-END @ < WHILE
-    HDX-P @ C@ 92 = HDX-P @ 1+ HDX-END @ < AND
-    IF HDX-P @ 1+ C@ DUP 36 = OVER 92 = OR SWAP 96 = OR ELSE 0 THEN
-    IF
-      HDX-P @ C@ HDX-C,  HDX-P @ 1+ C@ HDX-C,  2 HDX-P +!
-    ELSE
-    HDX-P @ C@ 36 = HDX-P @ 1+ HDX-END @ < AND
-    IF HDX-P @ 1+ C@ 123 = ELSE 0 THEN
-    IF
-      HDX-BRACE-VERBATIM
-    ELSE
-    HDX-P @ C@ 36 = HDX-P @ 1+ HDX-END @ < AND
-    IF HDX-P @ 1+ C@ 40 = ELSE 0 THEN
-    IF
-      HDX-SUB-VERBATIM
-    ELSE
-      HDX-P @ C@ 96 = IF
-        HDX-TICK-VERBATIM
-      ELSE
-        HDX-P @ C@ 34 = IF 92 HDX-C, 34 HDX-C, ELSE
-          HDX-P @ C@ 92 = HDX-P @ 1+ HDX-END @ < AND
-          IF HDX-P @ 1+ C@ 34 = ELSE 0 THEN
-          IF 92 HDX-C, 92 HDX-C, ELSE HDX-P @ C@ HDX-C, THEN
-        THEN
-        1 HDX-P +!
-      THEN
-    THEN THEN THEN
-  REPEAT ;
-
-DEFER EXPAND-DQ-TEXT-INNER   ( c-addr u --- c-addr' u' )
-
-: EXPAND-DQ-TEXT-SAFE ( c-addr u --- c-addr' u' )
-  \ ... and the same from inside a parse, which is where a PS2 prompt is
-  \ written: the word it builds is allocated in the tree the parser is
-  \ still filling, so the allocation pointer, the command's words and
-  \ the base the expander reads nodes from all have to be put back
-  \ (Iteration 389). A here-document is expanded at execution time and
-  \ needs none of this.
-  \ Nothing to expand, nothing to disturb: the common case, and the one
-  \ that matters, since the default prompts hold no expansions at all.
+: EXPAND-DQ-TEXT ( c-addr u --- c-addr' u' )
+  \ A prompt, or ENV's value: expanded as if in double quotes (XCU 2.5.3; 389). With nothing to expand it is left
+  \ alone, and else nothing under way is disturbed: a parse, or a command's words.
   2DUP 36 SCAN NIP 0= >R  2DUP 96 SCAN NIP 0= R> AND IF EXIT THEN
-  TREE-TOP @ >R  EXEC-BASE @ >R  ARGC @ >R  ARGV @ >R
-  TOK-OUT @ >R  TOK-POS @ >R  TOK-END @ >R
-  EXPAND-DQ-TEXT-INNER
-  R> TOK-END !  R> TOK-POS !  R> TOK-OUT !
-  R> ARGV !  R> ARGC !  R> EXEC-BASE !  R> TREE-TOP ! ;
+  TREE-TOP @ >R  EXEC-BASE @ >R  OUT# @ >R
+  1 ENCODE-DQ-TEXT  TREE-BUF EXEC-BASE !  W-ONE EXPAND-ONE DUP CSTRLEN
+  R> OUT# !  R> EXEC-BASE !  R> TREE-TOP ! ;
+' EXPAND-DQ-TEXT IS EXPAND-DQ-TEXT-CALL
 
-: EXPAND-DQ-TEXT-INNER-IMPL ( c-addr u --- c-addr' u' )
-  \ Text expanded as if it stood inside double quotes: parameters,
-  \ command substitutions and arithmetic, and nothing else - no
-  \ splitting, no pathname expansion. A here-document body is exactly
-  \ this, and so is a prompt (XCU 2.5.3), which is why it is a word of
-  \ its own since Iteration 389.
-  0 HDX# !  34 HDX-C,
-  HDX-BODY
-  34 HDX-C,  0 HDX-C,
-  \ The text is now a double-quoted word: lex it, so it has an encoding
-  \ like any other word (Iteration 281). Its node is in TREE-BUF, which
-  \ is what EXEC-BASE must be while it is expanded.
-  0 ARGC !  0 ARGV !
-  HDX-BUF HDX# @ 1- ENCODE-TEXT-CALL
-  EXEC-BASE @ >R  TREE-BUF EXEC-BASE !
-  ADD-WORD
-  -1 NO-GLOB? ! EXPAND-WORDS 0 NO-GLOB? !
-  R> EXEC-BASE !
-  JOIN-ARGV ;
-' EXPAND-DQ-TEXT-INNER-IMPL IS EXPAND-DQ-TEXT-INNER
-' EXPAND-DQ-TEXT-SAFE IS EXPAND-DQ-TEXT-CALL
+: EXPANDED? ( --- f )   \ may the command run: nothing dropped, no error in an expansion
+  ARGS-OVERFLOW? @ IF
+    0 ARGS-OVERFLOW? !  S" shell: too many arguments" ERR-TYPE ERR-NL  1 LAST-STATUS !  0 EXIT THEN
+  EXPANSION-OK? ;
 
-: PREPARE-HEREDOC ( redir --- )
-  DUP 3 XF@ 0= IF DROP EXIT THEN
-  DUP 2 XF@ 1 XF@ WF-QUOTED AND IF
-    3 XF@ XSTR DUP CSTRLEN HEREDOC-SET EXIT
-  THEN
-  3 XF@ XSTR DUP CSTRLEN EXPAND-DQ-TEXT-INNER HEREDOC-SET ;
+\ ---- simple commands (XCU 2.9.1) ----
+\ The words are expanded first, then the redirections' targets, then the assignments, each of which the next sees
+\ (357, 480). Where the shell performs the redirections itself - for a builtin that is not special, for no command
+\ at all - they are performed before the assignments are expanded: `a=$(cat f2) 3>|$(echo f2) true` finds f2 (482).
+: ASSIGN-ALL ( items own? --- )   \ each expanded, and made
+  SWAP DUP XV# 0 ?DO
+    DUP I XV@ I-ASSIGN = IF
+      DUP I 1+ XV@ W-ASSIGN EXPAND-ONE  EXPANSION-FAILED? @ IF DROP LEAVE THEN
+      OPT-XTRACE @ IF DUP NOTE-ASSIGN THEN  2 PICK ASSIGN
+    THEN
+  2 +LOOP 2DROP ;
 
-: HEREDOCS-RESET ( --- )   \ a fresh command: its own pool
-  0 HD-N !  0 HD-POOL# !  0 HD-USE ! ;
+: EARLY-REDIRECT ( early? --- undo f )   \ perform them now, if so; f: they could be
+  IF BEGIN-REDIRECT  0 REDIR-N !  REDIR-FAILED? @ 0= ELSE 0 0 -1 THEN ;
 
-: PREPARE-HEREDOCS ( redirs-vec --- )
-  HEREDOCS-RESET
-  DUP XV# 0 ?DO DUP I XV@ PREPARE-HEREDOC LOOP DROP ;
-: PREPARE-SIMPLE-HEREDOCS ( items-vec --- )
-  HEREDOCS-RESET
-  DUP XV# 0 ?DO
-    DUP I XV@ I-REDIR = IF DUP I 1+ XV@ PREPARE-HEREDOC THEN
-  2 +LOOP DROP ;
+: RUN-NOTHING ( items --- )   \ no command: its redirections come and go, its assignments stay
+  >R  -1 EARLY-REDIRECT IF                                          ( undo )
+    0 VALUE-FAILED? !  R@ 0 ASSIGN-ALL
+    EXPANSION-OK? IF
+      XTRACE-ARGV
+      VALUE-FAILED? @ IF 2 ELSE CMDSUB-RAN? @ IF CMDSUB-STATUS @ ELSE 0 THEN THEN LAST-STATUS ! THEN
+  ELSE 1 LAST-STATUS ! THEN
+  END-REDIRECT  R> DROP ;
 
-: TOO-MANY? ( --- f )   \ words were dropped: refuse rather than run short
-  ARGS-OVERFLOW? @ DUP IF
-    0 ARGS-OVERFLOW? !
-    S" shell: too many arguments" ERR-TYPE ERR-NL  1 LAST-STATUS !
-  THEN ;
-
-: STAGE2-ELIGIBLE? ( --- f )   \ a regular builtin: its redirections are the shell's
-  ARGC @ EW-PENDING# @ > 0= IF 0 EXIT THEN
-  EW-PENDING# @ ARGV@
-  DUP SPECIAL-BUILTIN? IF DROP 0 EXIT THEN
-  DUP S" command" ROT STR0= IF DROP 0 EXIT THEN   \ it runs other commands
-  DUP FIND-FUNC -1 <> IF DROP 0 EXIT THEN        \ a function of that name runs
-  FIND-BUILTIN 0<> ;
-
-: EXPAND-AND-RUN ( --- )   \ ARGV's raw words: what the line path does next
-  WANT-EXEC? @  0 WANT-EXEC? !  >R          \ taken now, so nothing nested sees it
-  TOO-MANY? IF R> DROP EXIT THEN
-  0 CMDSUB-RAN? !
-  \ Where the command has redirections, EXPAND-WORDS may set its
-  \ assignments aside for after them (Iteration 482, below).
-  NO-REDIRS? @ 0= EW-DEFER? !  0 EW-PENDING# !
-  EXPAND-WORDS
-  0 EW-DEFER? !
-  TOO-MANY? IF R> DROP EXIT THEN
-  EXPANSION-OK? 0= IF R> DROP EXIT THEN
-  \ The redirections come out of ARGV FIRST. They travel as words -
-  \ operator, target and any fd number - so counting the assignment
-  \ prefix before removing them stopped at a LEADING redirection, and
-  \ `</dev/null foo=bar echo hi` ran `foo=bar` as the command
-  \ (Iteration 385). RUN-EXPANDED did this until 958.
-  NO-REDIRS? @ IF 0 REDIR-N ! ELSE PARSE-REDIRECTIONS THEN
-  \ XCU 2.9.1, step 3 before step 4 (Iteration 482, EXPANSION-ORDER.md
-  \ stage 2): where the shell performs a command's redirections itself -
-  \ a regular builtin - they are performed BEFORE its assignments are
-  \ expanded, so `a=$(cat f2) 3>|$(echo f2) true` finds f2 there (yash
-  \ simple-p.tst:18). BEGIN-REDIRECT's undo record waits on the stack,
-  \ under a flag, until the command is done; the builtin's own
-  \ BEGIN-REDIRECT then has nothing left to do. For anything else the
-  \ assignments come back at once, in stage 1's order.
-  EW-PENDING# @ IF
-    STAGE2-ELIGIBLE? IF
-      BEGIN-REDIRECT
-      REDIR-FAILED? @ IF
-        1 LAST-STATUS !  END-REDIRECT  0 EW-PENDING# !  R> DROP EXIT
-      THEN
-      EXPAND-PENDING  0 REDIR-N !  -1
-    ELSE EXPAND-PENDING 0 THEN
-  ELSE 0 THEN                                ( [undo] early? )
-  PREFIX-COUNT ARGC @ = IF XTRACE-ARGV THEN    \ set -x: an assignment-only command
-  TRY-ASSIGNMENT-CALL IF
-    R> DROP
-    CMDSUB-RAN? @ IF CMDSUB-STATUS @ LAST-STATUS ! THEN
-    APPLY-BARE-REDIRS
-    IF END-REDIRECT THEN
-    EXIT
-  THEN
-  \ A command that expanded to NOTHING takes the status of its last
-  \ command substitution, the same rule as an assignment-only command
-  \ (XCU 2.9.1): `$(false)` alone is 1, and answered 0 here
-  \ (Iteration 379).
-  ARGC @ 0= IF
-    R> DROP
-    CMDSUB-RAN? @ IF CMDSUB-STATUS @ LAST-STATUS ! ELSE 0 LAST-STATUS ! THEN
-    APPLY-BARE-REDIRS
-    IF END-REDIRECT THEN
-    EXIT
-  THEN
-  R> EXEC-LAST? !                           \ set after expansion: see RUN-EXTERNAL
-  XTRACE-ARGV                               \ set -x: the assignments with it, as dash's (958)
-  PREFIX-COUNT ?DUP IF
-    \ Whether this is a special builtin has to be decided BEFORE the
-    \ command runs, since `eval` replaces ARGV with what it evaluates -
-    \ and read at PREFIX-COUNT, because the assignments are still in
-    \ front of the command name at this point. A command name there is
-    \ (958): one that was assignments only returned above.
-    PREFIX-COUNT ARGV@ SPECIAL-BUILTIN? >R
+: RUN-WITH-ASSIGNS ( want-exec? items --- )   \ a command with assignments in front
+  SWAP >R >R
+  CMD-BUILTIN @ BI-SPECIAL? 0=  CMD-BUILTIN @ 0<> AND  CMD-FUNC @ 0< AND  REDIR-N @ 0<> AND
+  DUP IF S" command" ARGV @ STR0= 0= AND THEN                       \ which runs others
+  EARLY-REDIRECT IF                                                 ( undo )
     0 VALUE-FAILED? !
-    TEMP-ASSIGN >R
-    \ An assignment that failed - a readonly variable - means the
-    \ command does not run at all. A non-interactive shell has already
-    \ ended by now (SPECIAL-ERROR); interactively it carries on, and
-    \ carried on into the command, which `a=2 set` then made obvious by
-    \ listing every variable (Iteration 383).
-    VALUE-FAILED? @ 0= IF RUN-EXPANDED THEN
-    \ Assignments before a SPECIAL builtin persist (XCU 2.9.1), so
-    \ `X=1 : ; echo $X` prints 1. This shell undid them like any other
-    \ command's, which is bash's behaviour outside POSIX mode; the
-    \ evidence that decided GOALS.md 5k in Iteration 376 decides this
-    \ too (Iteration 379).
-    \ The return stack holds the record, and below it whether the
-    \ command was a special builtin.
-    R> R>                                 ( record special? )
-    IF DROP ELSE TEMP-RESTORE THEN
-  ELSE
-    RUN-EXPANDED
-  THEN
-  IF END-REDIRECT THEN                       \ the early redirections, undone
-  0 EXEC-LAST? ! ;
-
-: EXEC-ASSIGNS ( items --- )   \ a command that is assignments and no more, not even a redirection
-  \ Each is expanded and made, then the next. By the way of any other
-  \ command it was made for the next one's sake, unmade, and made again,
-  \ its name looked for in the text four times (1008: a third of the time).
-  0 EXPANSION-FAILED? !  0 CMDSUB-RAN? !  0 VALUE-FAILED? !  0 WANT-EXEC? !
-  0 EXP-OVERFLOW? !  BUFFER-BODY EXP-BUF OUT-BODY !
-  1 EW-ASSIGN C!  0 EW-RTGT C!  0 EW-IONUM C!  0 EW-ARGQ C!  0 EW-QUOT C!  0 EW-I !
-  DUP XV# 1 ?DO
-    OUT-BODY @ DUP @ DUP TOK-OUT !  SWAP CELL+ @ + TOK-OUT-END !
-    0 GLOB-MARKS# !  0 GLOB-META# !  0 IFS-CACHED? !  0 ARGC !
-    DUP I XV@  DUP EW-NODES !  DUP 0 XF@ XSTR EW-ARGV !
-    1 XF@ WF-QUOTED WF-EXPAND OR WF-SPECIAL OR AND 0= EW-LIT C!
-    EW-ENTRY
-    EXPANSION-OK? 0= IF DROP UNLOOP EXIT THEN
-    0 ARGV@ DUP FIND-EQ-OR-END OVER +  0 OVER C!  1+ SET-SHVAR-A
-  2 +LOOP DROP
-  VALUE-FAILED? @ IF 2 ELSE CMDSUB-RAN? @ IF CMDSUB-STATUS @ ELSE 0 THEN THEN LAST-STATUS ! ;
+    CMD-FUNC @ 0< CMD-BUILTIN @ BI-SPECIAL? AND IF 0 TA-REC ! ELSE R@ XV# TEMP-RECORD THEN   \ a special builtin's stay
+    R@ -1 ASSIGN-ALL  TA-REC @                                      ( undo record )
+    EXPANSION-OK? VALUE-FAILED? @ 0= AND IF                         \ one that could not be made: it does not run (383)
+      XTRACE-ARGV  R> R@ EXEC-LAST? ! >R  RUN-RESOLVED THEN
+    ?DUP IF TEMP-RESTORE THEN
+  ELSE 1 LAST-STATUS ! THEN
+  END-REDIRECT  R> R> 2DROP ;
 
 : EXEC-SIMPLE ( node --- )
-  DUP 2 XF@ CUR-LINENO !                    \ $LINENO (Iteration 475)
-  \ A command with no items at all is one an alias expanded away. It
-  \ runs nothing and leaves the exit status alone, so `false` followed
-  \ by a line holding only a blank alias still reports 1
-  \ (Iteration 382).
-  DUP 0 XF@ XV# 0= IF DROP EXIT THEN
-  DUP 1 XF@ OPT-XTRACE @ OR 0= IF             \ assignments come first: the last an assignment, all are
-    DUP 0 XF@ DUP DUP XV# 2 - XV@ I-ASSIGN = IF NIP EXEC-ASSIGNS EXIT THEN DROP THEN
-  XTRACE-PREPARE                           \ PS4, before the words (421)
-  DUP 1 XF@ DUP 0= NO-REDIRS? !
-  IF DUP 0 XF@ PREPARE-SIMPLE-HEREDOCS THEN
-  0 ARGC !  0 ARGV !  0 FDW# !
-  0 XF@ DUP XV# 0 ?DO
-    DUP I XV@ 5 AND ARGV-ASSIGN-NEXT !      \ I-ASSIGN and I-DECL as they are, the others 0
-    DUP I 1+ XV@  OVER I XV@ I-REDIR = IF ADD-REDIR ELSE ADD-WORD THEN
-  2 +LOOP DROP
-  EXPAND-AND-RUN ;
+  DUP 2 XF@ CUR-LINENO !                                            \ $LINENO (475)
+  DUP 0 XF@ XV# 0= IF DROP EXIT THEN                                \ an alias expanded to nothing: $? stands (382)
+  WANT-EXEC? @  0 WANT-EXEC? !  >R                                  \ taken now, so nothing nested sees it
+  XTRACE-PREPARE  EXPAND-BEGIN  0 TRACE# !
+  DUP 1 XF@ SWAP 0 XF@                                              ( has items )
+  DUP XV# 0 ?DO
+    DUP I XV@ DUP [ I-ASSIGN I-REDIR OR ] LITERAL AND 0= IF                                       ( has items tag )
+      OVER I 1+ XV@ SWAP IF W-ASSIGN EXPAND-ONE ARGV-PUT ELSE EXPAND-WORD THEN     \ export's NAME=value, or a word
+    ELSE DROP THEN
+  2 +LOOP
+  0 ARGV ARGC @ CELLS + !
+  OVER I-REDIR AND IF  DUP XV# 0 ?DO DUP I XV@ I-REDIR = IF DUP I 1+ XV@ EXPAND-REDIR THEN 2 +LOOP  THEN
+  EXPANDED? 0= IF 2DROP R> DROP EXIT THEN
+  ARGC @ 0= IF R> DROP NIP RUN-NOTHING EXIT THEN
+  RESOLVE  SWAP I-ASSIGN AND IF R> SWAP RUN-WITH-ASSIGNS ELSE DROP  XTRACE-ARGV R> EXEC-LAST? ! RUN-RESOLVED THEN
+  0 EXEC-LAST? ! ;
 
 \ A compound command's redirections, expanded into the REDIR tables.
 : REDIR-SETUP ( node --- )
-  0 ARGC !  0 ARGV !  0 REDIR-N !  0 FDW# !
-  0 XF@ ?DUP IF
-    DUP PREPARE-HEREDOCS
-    0 ARGC !  0 ARGV !  0 FDW# !
-    DUP XV# 0 ?DO DUP I XV@ ADD-REDIR LOOP DROP
-    EXPAND-WORDS PARSE-REDIRECTIONS
-  THEN ;
+  EXPAND-BEGIN  0 XF@ ?DUP IF DUP XV# 0 ?DO DUP I XV@ EXPAND-REDIR LOOP DROP THEN ;
 
 \ ---- lists, and-or, pipelines ----
 128 BUFFER: BG-TEXT-BUF
@@ -3024,23 +1665,10 @@ CREATE DEV-NULL-NAME CSTR," /dev/null"
   DUP 0 DUP2 DROP
   DUP 0 <> IF CLOSE-FILE DROP ELSE DROP THEN ;
 
-: BG-TEXT ( node --- c-addr )   \ the command's words, for the job notice
+: BG-TEXT ( node --- c-addr )   \ the command's words, for the job notice: a simple command's, or a negated one's
   0 BG-T !  0 BG-TEXT-BUF C!
-  \ `cmd &` hands EXEC-BG an and-or, not the command; walk down to the
-  \ simple command. The vector is field 0 of an and-or but field 1 of a
-  \ pipeline, whose field 0 is the `!` flag - reading field 0 for both
-  \ is why Iteration 309's notices came out with no command text.
-  \ Written with BEGIN/WHILE rather than DO/LEAVE: two LEAVEs with the
-  \ node still on the stack left the interactive shell exiting after the
-  \ first background job.
-  BEGIN
-    DUP 0<> IF DUP X@ T-SIMPLE <> ELSE 0 THEN
-  WHILE
-    DUP X@ T-PIPE = 1 AND XF@                ( vec )
-    DUP XV# 1 = IF 0 XV@ ELSE DROP 0 THEN
-  REPEAT
-  DUP 0= IF DROP BG-TEXT-BUF EXIT THEN
-  DUP X@ T-SIMPLE = 0= IF DROP BG-TEXT-BUF EXIT THEN
+  DUP X@ T-PIPE = IF 1 XF@ DUP XV# 1 = IF 0 XV@ ELSE DROP BG-TEXT-BUF EXIT THEN THEN
+  DUP X@ T-SIMPLE <> IF DROP BG-TEXT-BUF EXIT THEN
   0 XF@ DUP XV# 0 ?DO
     DUP I XV@ I-REDIR = 0= IF
       DUP I 1+ XV@ 0 XF@ XSTR                ( vec text )
@@ -3076,7 +1704,6 @@ CREATE DEV-NULL-NAME CSTR," /dev/null"
 
 : EXEC-ANDOR ( node --- )
   0 XF@
-  DUP XV# 1 = IF 0 XV@ EXEC EXIT THEN
   DUP 0 XV@ EXEC-IGNORING                    \ not the last: set -e ignored
   DUP XV# 1 ?DO
     STOP? IF LEAVE THEN
@@ -3132,18 +1759,10 @@ VARIABLE PS-WR
   OPT-PIPEFAIL @ IF PS-FAIL @ LAST-STATUS ! THEN ;
 
 : EXEC-PIPE ( node --- )
-  DUP 0 XF@ IF                               \ ! pipeline: set -e ignored
-    1 ERR-IGNORE +!
-    DUP 1 XF@ DUP XV# 1 = IF 0 XV@ EXEC ELSE RUN-STAGES THEN
-    -1 ERR-IGNORE +!
-    DROP LAST-STATUS @ 0= IF 1 ELSE 0 THEN LAST-STATUS !  EXIT
-  THEN
-  1 XF@ DUP XV# 1 = IF
-    0 XV@ DUP EXEC CHECK-TRAPS
-    X@ DUP T-SIMPLE = SWAP T-SUBSHELL = OR IF ERREXIT-CHECK THEN
-  ELSE
-    RUN-STAGES CHECK-TRAPS ERREXIT-CHECK
-  THEN ;
+  DUP 1 XF@ SWAP 0 XF@ IF                    \ ! pipeline: set -e ignored
+    1 ERR-IGNORE +!  DUP XV# 1 = IF 0 XV@ EXEC ELSE RUN-STAGES THEN  -1 ERR-IGNORE +!
+    LAST-STATUS @ 0= 1 AND LAST-STATUS !
+  ELSE RUN-STAGES CHECK-TRAPS ERREXIT-CHECK THEN ;
 
 \ ---- compound commands ----
 : EXEC-SUBSHELL ( node --- )
@@ -3218,28 +1837,24 @@ VARIABLE LP-STOP?   \ a break (or a return) in the loop's condition
   2DROP RETURN-PENDING? @ IF R> DROP ELSE R> LAST-STATUS ! THEN
   LOOP-DEPTH @ 1- LOOP-DEPTH ! ;
 
-\ for: the words are expanded once, and copied out of ARGV, which the
-\ body will overwrite.
-: ARGV>BLOCK ( --- block n )   \ ARGV's words, NUL-separated, in a heap block
-  0 ARGC @ 0 ?DO I ARGV@ CSTRLEN 1+ + LOOP
-  1 MAX ALLOCATE DROP DUP
-  ARGC @ 0 ?DO
-    I ARGV@ DUP CSTRLEN 1+ >R OVER R@ MOVE R> +
-  LOOP DROP
-  ARGC @ ;
+VARIABLE AB-SEP
+: ARGV>BLOCK ( i c --- block u )   \ ARGV's words from i on, the character c after each, in a heap block
+  AB-SEP !  0 ARGC @ 2 PICK ?DO I ARGV@ CSTRLEN 1+ + LOOP           ( i size )
+  1 MAX ALLOCATE ABORT" shell: out of memory"  DUP ROT              ( block p i )
+  ARGC @ SWAP ?DO
+    I ARGV@ DUP CSTRLEN >R  OVER R@ MOVE  R> +  AB-SEP @ OVER C! 1+
+  LOOP OVER - ;
 
+\ for: the words are expanded once, and copied, since the body's commands expand theirs where these were
 : EXEC-FOR ( node --- )
-  DUP 2 XF@ ?DUP IF
-    0 ARGC !  0 ARGV !
-    DUP XV# 0 ?DO DUP I XV@ ADD-WORD LOOP DROP
-    EXPAND-WORDS
-    EXPANSION-OK? 0= IF DROP EXIT THEN
+  EXPAND-BEGIN  DUP 2 XF@ ?DUP IF
+    DUP XV# 0 ?DO DUP I XV@ EXPAND-WORD LOOP DROP
+    EXPANDED? 0= IF DROP EXIT THEN
   ELSE
     \ no `in`: the positional parameters
-    0 ARGC !  0 ARGV !
-    POS-PARAM-COUNT @ 0 ?DO I POS-PARAM-SLOT 1 ARGV-ADD LOOP
+    POS-PARAM-COUNT @ 0 ?DO I POS-PARAM-SLOT ARGV-PUT LOOP
   THEN
-  ARGV>BLOCK                                ( node block n )
+  0 0 ARGV>BLOCK DROP ARGC @                ( node block n )
   LOOP-DEPTH @ 1+ LOOP-DEPTH !
   0 LAST-STATUS !
   OVER SWAP 0 ?DO                           ( node block p )
@@ -3252,79 +1867,19 @@ VARIABLE LP-STOP?   \ a break (or a return) in the loop's condition
   FREE DROP DROP
   LOOP-DEPTH @ 1- LOOP-DEPTH ! ;
 
-\ case: the word and each pattern are expanded without field splitting -
-\ joined back if they split.
-: EXPAND-ONE ( word --- c-addr u quoted? )   \ no pathname expansion
-  \ The case subject - this word's only caller - is not field-split
-  \ either, and for the same reason as the pattern: it was, and the
-  \ fields were joined back with single blanks, so `g='a  b'; case $g
-  \ in 'a  b')` did not match (Iteration 423).
-  0 ARGC !  0 ARGV !  1 ARGV-RTGT-NEXT !  ADD-WORD
-  -1 NO-GLOB? ! EXPAND-WORDS 0 NO-GLOB? !
-  ARGC @ IF 0 ARGV-QUOTED@ ELSE 0 THEN >R JOIN-ARGV R> ;
-
-256 BUFFER: CASE-TEXT
-VARIABLE CASE-TEXT#
-
-: PATTERN-MATCHES? ( pattern --- f )
-  \ The glob marks say which metacharacters were unquoted - the literal
-  \ fast path records them too since Iteration 341 - so the pattern can
-  \ be built with the quoted ones escaped and matched with escapes on.
-  \ A partly quoted pattern then keeps both halves: `a\*b*` matches
-  \ `a*bc` and not `axbc`. Before this a pattern with any quoting in it
-  \ was compared literally, right for `a\*` by accident and wrong for
-  \ `[\q]`.
-  \ A case pattern is not field-split (XCU 2.9.4.3: tilde, parameter,
-  \ command and arithmetic expansion, and quote removal - nothing else),
-  \ so the word goes in tagged as a redirection target is, which is the
-  \ one tag that means exactly that: expanded without splitting, and
-  \ never dropped when empty. It was split, so a pattern whose value
-  \ began or ended with a blank, or held a non-blank IFS character, lost
-  \ them - `v=' '; case ' ' in $v)` did not match - and `a b` matched
-  \ only because its two fields were joined back with a space. Found
-  \ through busybox's many_ifs, whose driver skips table rows with
-  \ exactly this construct (Iteration 423).
-  0 ARGC !  0 ARGV !  1 ARGV-RTGT-NEXT !  ADD-WORD
-  -1 NO-GLOB? ! EXPAND-WORDS 0 NO-GLOB? !
-  \ Only a pattern with quoting in it needs the marks: without any, the
-  \ text is the pattern and the old path is exactly right.
-  ARGC @ 1 = IF 0 ARGV-QUOTED@ ELSE 0 THEN IF
-    \ The marks describe text in the expansion buffer, and only there.
-    \ A lone digit is not: ADD-WORD swaps it for a static string and
-    \ flags it QUOTED - meaning "an ordinary word, not a descriptor",
-    \ for the redirection scan - so this branch took it for a quoted
-    \ pattern and read a mark table nothing had filled in. `case x in
-    \ 2)` was a segmentation fault; `case $x in 2)` matched only
-    \ because the expansion before it had left marks lying about.
-    \ Text that is not in the buffer is matched as the text it is
-    \ (Iteration 421; found by yash's case-p.tst, located with gdb and
-    \ tools/image-where.py).
-    \ Asking first whether there IS a buffer: OUT-BASE is `OUT-BODY @ @`,
-    \ and OUT-BODY stays 0 until something has actually been expanded -
-    \ the first version of this test crashed at the same instruction.
-    OUT-BODY @ IF 0 ARGV@ OUT-BASE TOK-OUT @ WITHIN ELSE 0 THEN 0= IF
-      0 ARGV@ DUP CSTRLEN CASE-TEXT CASE-TEXT# @ COMPARE 0= EXIT
-    THEN
-    0 ARGV@ DUP CSTRLEN PATTERN-FROM-MARKS
-    CASE-TEXT CASE-TEXT# @ GLOB-MATCH
-  ELSE
-    ARGC @ IF 0 ARGV-QUOTED@ ELSE 0 THEN >R JOIN-ARGV R>
-    \ A pattern with no quoting in it can only have got a backslash from
-    \ an expansion, and in a pattern that backslash escapes the next
-    \ character, as dash and bash have it: `b='a\*b'; case 'a*b' in
-    \ $b)` matches (Iteration 424, busybox's glob_bkslash_in_var and
-    \ yash's quote-p.tst).
-    IF CASE-TEXT CASE-TEXT# @ COMPARE 0=
-    ELSE CASE-TEXT CASE-TEXT# @ GLOB-MATCH THEN
-  THEN ;
-
-: ANY-PATTERN? ( pats --- f )   \ does CASE-TEXT match one
+\ case (XCU 2.9.4.3): its word, and each pattern as it is reached, are expanded and not split (423). The word's text
+\ stays at OUT's start while the patterns are tried after it.
+VARIABLE CASE#        \ its length
+: PATTERN-MATCHES? ( word --- f )
+  DUP LITERAL? IF 0 XF@ XSTR DUP CSTRLEN OUT CASE# @ COMPARE 0= EXIT THEN
+  CASE# @ OUT# !  W-ONE EXPAND-TEXT  CASE# @ OUT# @ OVER - BUILD-PATTERN
+  GP-BUF GP# @ OUT CASE# @ GLOB-MATCH ;
+: ANY-PATTERN? ( pats --- f )
   DUP XV# 0 ?DO DUP I XV@ PATTERN-MATCHES? IF DROP -1 UNLOOP EXIT THEN LOOP DROP 0 ;
 
 : EXEC-CASE ( node --- )
-  DUP 1 XF@ EXPAND-ONE DROP                 ( node a u )
-  DUP 1+ ENSURE-BUFFER CASE-TEXT
-  DUP CASE-TEXT# !  CASE-TEXT SWAP MOVE
+  EXPAND-BEGIN  DUP 1 XF@ W-ONE EXPAND-TEXT  OUT# @ CASE# !
+  EXPANDED? 0= IF DROP EXIT THEN
   \ `$?` stands until a body runs; `case` itself only sets it when no
   \ pattern matched, which the reset here used to hide (Iteration 329).
   0 SWAP 2 XF@ DUP XV# 0 ?DO                ( into? items )
@@ -3381,41 +1936,34 @@ VARIABLE CASE-TEXT#
   FUNC-DEPTH @ 1- FUNC-DEPTH !
   FUNC-DEPTH @ RESTORE-POS-PARAMS ;
 
-: EXEC-BARE ( node --- )   \ a compound command, its redirections applied
-  DUP X@
-  DUP T-IF = IF DROP EXEC-IF EXIT THEN
-  DUP T-WHILE = IF DROP 0 EXEC-LOOP EXIT THEN
-  DUP T-UNTIL = IF DROP -1 EXEC-LOOP EXIT THEN
-  DUP T-FOR = IF DROP EXEC-FOR EXIT THEN
-  DUP T-CASE = IF DROP EXEC-CASE EXIT THEN
-  DROP 1 XF@ EXEC ;                         \ a group
-
-: EXEC-COMPOUND ( node --- )
-  DUP 0 XF@ 0= IF EXEC-BARE EXIT THEN
-  DUP REDIR-SETUP
-  >R BEGIN-REDIRECT R>
-  REDIR-FAILED? @ IF DROP 1 LAST-STATUS ! ELSE EXEC-BARE THEN
-  END-REDIRECT ;
+\ What runs each kind of node. Between commands is where a trap's action runs, and where set -e looks - at a simple
+\ command's status or a subshell's: a compound command's own were looked at as they ran.
+CREATE EXEC-TABLE  T-REDIR 1+ CELLS ALLOT
+: EXEC-NODE ( node --- )   DUP X@ CELLS EXEC-TABLE + @XT EXECUTE ;
+: BETWEEN ( --- )   CHECK-TRAPS ERREXIT-CHECK ;
+: RUN-SIMPLE ( node --- )     EXEC-SIMPLE BETWEEN ;
+: RUN-SUBSHELL ( node --- )   EXEC-SUBSHELL BETWEEN ;
+: EXEC-WHILE ( node --- )     0 EXEC-LOOP ;
+: EXEC-UNTIL ( node --- )     -1 EXEC-LOOP ;
+: EXEC-GROUP ( node --- )     1 XF@ EXEC ;
+: EXEC-COMPOUND ( node --- )   \ its redirections around it
+  DUP 0 XF@ IF
+    DUP REDIR-SETUP  >R BEGIN-REDIRECT R>
+    REDIR-FAILED? @ IF DROP 1 LAST-STATUS ! ELSE EXEC-NODE THEN  END-REDIRECT
+  ELSE EXEC-NODE THEN  CHECK-TRAPS ;
+: RUNS ( xt type --- )   CELLS EXEC-TABLE + !XT ;
+' EXEC-LIST T-LIST RUNS         ' EXEC-ANDOR T-ANDOR RUNS       ' EXEC-PIPE T-PIPE RUNS
+' RUN-SIMPLE T-SIMPLE RUNS      ' RUN-SUBSHELL T-SUBSHELL RUNS  ' EXEC-GROUP T-GROUP RUNS
+' EXEC-IF T-IF RUNS             ' EXEC-WHILE T-WHILE RUNS       ' EXEC-UNTIL T-UNTIL RUNS
+' EXEC-FOR T-FOR RUNS           ' EXEC-CASE T-CASE RUNS         ' EXEC-FUNCDEF T-FUNCDEF RUNS
 
 : EXEC-IMPL ( node --- )
   ?DUP 0= IF EXIT THEN
   STOP? IF DROP EXIT THEN
   \ set -n: a non-interactive shell reads commands and runs none
   OPT-NOEXEC @ IF INTERACTIVE? @ 0= IF DROP EXIT THEN THEN
-  DUP X@
-  DUP T-SIMPLE = IF DROP EXEC-SIMPLE EXIT THEN
-  DUP T-LIST = IF DROP EXEC-LIST EXIT THEN
-  DUP T-ANDOR = IF DROP EXEC-ANDOR EXIT THEN
-  DUP T-PIPE = IF DROP EXEC-PIPE EXIT THEN
-  DUP T-SUBSHELL = IF DROP EXEC-SUBSHELL EXIT THEN
-  DUP T-FUNCDEF = IF DROP EXEC-FUNCDEF EXIT THEN
-  DROP EXEC-COMPOUND ;
+  DUP X@ T-GROUP - [ T-CASEITEM T-GROUP - ] LITERAL U< IF EXEC-COMPOUND ELSE EXEC-NODE THEN ;
 ' EXEC-IMPL IS EXEC
-
-: ONE-PIPELINE ( node --- pipe | 0 )   \ the node IS one pipeline, or holds one
-  DUP X@ T-PIPE = IF EXIT THEN
-  DUP X@ T-ANDOR = IF 0 XF@ DUP XV# 1 = IF 0 XV@ EXIT THEN DROP 0 EXIT THEN
-  DROP 0 ;
 
 : EXEC-FINAL ( node --- )   \ the last thing this process does
   \ ... so the last stage of a pipeline runs HERE rather than in a child
@@ -3425,9 +1973,7 @@ VARIABLE CASE-TEXT#
   \ default ones, so the signal killed it and left the stages running
   \ (Iteration 449, yash param-p.tst:452). Only when the pipeline is the
   \ whole of what is left: in `a | b && c | d`, `a | b` is not.
-  DUP ONE-PIPELINE ?DUP IF
-    DUP 0 XF@ 0= SWAP 1 XF@ XV# 1 > AND STAGES-FINAL? !
-  ELSE 0 STAGES-FINAL? ! THEN
+  DUP X@ T-PIPE = IF DUP 0 XF@ 0= ELSE 0 THEN STAGES-FINAL? !
   DUP ONE-SIMPLE? WANT-EXEC? !  EXEC  0 WANT-EXEC? !  0 STAGES-FINAL? ! ;
 ' EXEC-FINAL IS EXEC-FINAL-CALL
 
@@ -3550,28 +2096,30 @@ VARIABLE VERBOSE-UPTO   \ the source up to here has been echoed by set -v
 
 \ A nested source - eval's text, $(...)'s - saves the shell's on the data
 \ stack: the nested work leaves the stack as it found it, a THROW too.
-: SOURCE@ ( --- x*19 )
+: SOURCE@ ( --- x*17 )
   SRC-ADDR @ SRC-LEN @ SRC-POS @ SRC-LINE @ SRC-STDIN? @
   TK-VALID? @ TK-KIND @ TK-OP @ TK-START @ TK-END @
   TK-FLAGS @ NESTED? @ TREE-TOP @ EXEC-BASE @ HD-PEND#  @
-  SRC-SPLICED @ AL-ACTIVE# @ NO-ALIAS? @ ALIAS-NEXT? @ ;
-: SOURCE! ( x*19 --- )
-  ALIAS-NEXT? ! NO-ALIAS? ! AL-ACTIVE# ! SRC-SPLICED !
+  SRC-SPLICED @ AL-ACTIVE# @ ;
+: SOURCE! ( x*17 --- )
+  AL-ACTIVE# ! SRC-SPLICED !
   HD-PEND# ! EXEC-BASE ! TREE-TOP ! NESTED? ! TK-FLAGS !
-  TK-END ! TK-START ! TK-OP ! TK-KIND ! TK-VALID? !
+  TK-END ! TK-START ! TK-OP ! TK-KIND ! TK-VALID? !  -1 TK-KW !
   SRC-STDIN? ! SRC-LINE ! SRC-POS ! SRC-LEN ! SRC-ADDR ! ;
 : NEST-SOURCE ( c-addr u --- )
   SRC-LEN !  SRC-ADDR !  0 SRC-POS !  1 SRC-LINE !  0 SRC-STDIN? !
   0 TK-VALID? !  0 HD-PEND# !  -1 NESTED? !
-  0 SRC-SPLICED !  0 AL-ACTIVE# !  0 ALIAS-NEXT? ! ;
+  0 SRC-SPLICED !  0 AL-ACTIVE# ! ;
 : END-SOURCE ( --- )   SRC-SPLICED @ ?DUP IF FREE DROP THEN ;
 
-: ENCODE-TEXT ( c-addr u --- node )   \ lex it as one word, for its encoding
-  >R >R SOURCE@ R> R>  NEST-SOURCE
-  SCAN-WORD TOKEN-WORD
-  >R  END-SOURCE SOURCE!  R> ;
-
-' ENCODE-TEXT IS ENCODE-TEXT-CALL
+VARIABLE DQ-XT   ' SCAN-DQ-TEXT DQ-XT !XT
+: ENCODE-DQ ( c-addr u line --- node )
+  \ What is read ahead of its command, a here-document's text, keeps its place among those that wait (HD-PEND).
+  >R >R >R SOURCE@ R> R>  HD-PEND# @ >R NEST-SOURCE R> HD-PEND# !  R> SRC-LINE !
+  0 TK-START !  0 ENC-FROM !  WF-QUOTED TK-FLAGS !  ENC# @ ENC-BASE !  SUB# @ SUB-BASE !
+  DQ-XT @XT CATCH ?DUP IF >R SOURCE! R> THROW THEN
+  ENCODED-WORD  TK-FLAGS @ OVER 1 F!  >R  TREE-TOP @ >R  SOURCE!  R> TREE-TOP !  R> ;
+' ENCODE-DQ IS ENCODE-DQ-TEXT
 
 : TREE-RUN-TEXT ( c-addr u --- )
   >R >R SOURCE@ R> R>  NEST-SOURCE
@@ -3586,31 +2134,15 @@ VARIABLE SUBLIST-XT
 : TREE-EVAL ( --- )   \ eval's arguments, joined with spaces
   0 LAST-STATUS !
   ARGC @ 2 < IF EXIT THEN
-  1 JOIN-ARGV-FROM                          ( a u )
-  DUP 1 MAX ALLOCATE DROP                   ( a u block )
-  DUP >R SWAP DUP >R MOVE R> R>             ( u block )
+  1 32 ARGV>BLOCK 1-                        ( block u )
   EVAL-ACTIVE? @ >R  -1 EVAL-ACTIVE? !
-  SWAP OVER >R TREE-RUN-TEXT R> FREE DROP
+  OVER >R TREE-RUN-TEXT R> FREE DROP
   R> EVAL-ACTIVE? ! ;
 
-: TREE-CMDSUB ( --- )   \ in the child: a parsed subtree, or text
-  \ The word the substitution sits in is the PARENT's business: its
-  \ context does not reach the commands inside. A `case` subject is not
-  \ field-split (Iteration 423), and that leaked in, so `case "$(printf
-  \ %s $v)"` with v a blank left $v unsplit and the subject was " "
-  \ where dash and bash have "" (Iteration 471, found by
-  \ tools/difffuzz.py). A redirection target's joining (458) likewise.
-  0 XE-NOSPLIT? !  0 REDIR-TARGET-WORD? !
-  CMDSUB-NODE @ ?DUP IF
-    EXEC-FINAL-CALL  LAST-STATUS @ SHELL-EXIT
-  THEN
-  \ The line path's length counts a NUL after the text; up to it only.
-  \ The child ends with this text, so its last command may exec: the text
-  \ runs as the child's top-level source, not as a nested one.
-  CMDSUB-LINE-BUF CMDSUB-LINES-LEN @ 0 SCAN DROP CMDSUB-LINE-BUF -
-  CMDSUB-LINE-BUF SWAP
-  -1 EXIT-AFTER? !  -1 SRC-DEPTH +!
-  TREE-RUN-TEXT
+: TREE-CMDSUB ( --- )   \ in the child: a parsed subtree, or a text - copied, for the parse takes the tree it is in
+  CMDSUB-NODE @ ?DUP IF  EXEC-FINAL-CALL  LAST-STATUS @ SHELL-EXIT THEN
+  \ The child ends with this text, so its last command may exec: the text runs as the child's top-level source.
+  CMDSUB-TEXT @ STRDUP DUP CSTRLEN  -1 EXIT-AFTER? !  -1 SRC-DEPTH +!  TREE-RUN-TEXT
   LAST-STATUS @ SHELL-EXIT ;
 
 : READ-WHOLE-FILE ( c-addr --- addr u | 0 0 )
@@ -4034,7 +2566,7 @@ CREATE ENV-NM           CSTR," ENV"
 : READ-ENV-FILE ( --- )   \ an interactive shell's $ENV, parameter-expanded
   ENV-NM LOOKUP-VAR ?DUP 0= IF EXIT THEN
   DUP C@ 0= IF DROP EXIT THEN
-  DUP CSTRLEN EXPAND-DQ-TEXT-SAFE STARTUP-PATH-FROM
+  DUP CSTRLEN EXPAND-DQ-TEXT STARTUP-PATH-FROM
   STARTUP-PATH SOURCE-STARTUP-FILE ;
 
 ' READ-PROFILES IS READ-PROFILES-CALL

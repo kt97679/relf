@@ -22,9 +22,47 @@ spread, 12.6%, belonged to the cell engine - the baseline that divided
 every ratio of its day. So read a single-build figure as ±5%, and
 differences smaller than that as unresolved.
 
-## Where it stands (Iteration 491)
+## Where it stands (Iteration 1009)
 
-DASH.md §1 has today's operation-by-operation comparison with dash. In
+DASH.md §1 compares operation by operation. The shell of 1007 beside
+today's, seconds, best of three:
+
+| workload | 1007 | 1009 | native | dash |
+|---|---|---|---|---|
+| `while [ $i -lt 60000 ]; do i=$((i+1)); done` | 2.264 | 1.035 | 0.096 | 0.086 |
+| `i=$c`, 30,000 times | 0.348 | 0.088 | 0.022 | 0.013 |
+| `: "$x" $x a b c`, 30,000 | 0.493 | 0.166 | 0.030 | 0.022 |
+| `f $x "$x"`, 20,000 | 0.425 | 0.184 | 0.028 | 0.017 |
+| a `case` of three arms, 30,000 | 0.677 | 0.222 | 0.032 | 0.018 |
+| `${p##*/}` and `${p%/*}`, 20,000 | 0.555 | 0.180 | 0.030 | 0.025 |
+| `a=1 b=$x :`, 15,000 | 0.562 | 0.175 | 0.061 | 0.010 |
+| `for w in $s` over 20,000 words, `set -- $s` | 0.326 | 0.127 | 0.034 | 0.029 |
+| `set -- /usr/bin/*`, 5 | 0.240 | 0.018 | 0.015 | 0.006 |
+| reading 755 KB of script, `-n` | 0.845 | 0.457 | 0.059 | 0.018 |
+
+The engines did not change: this is the shell doing less, two to four
+times less of it, and the shell is a tenth smaller. What went:
+
+- **Copies.** A command's words were put in `ARGV` with nine arrays
+  beside it saying what each was, expanded into nine more, and copied back; a
+  redirection was three words there and taken out again. Now each word is
+  expanded straight from its tree node, which knows what it is, and a
+  word with nothing to expand is not copied at all: the argument is the
+  tree's own text.
+- **Work for what is not there.** A character's kind was kept in lists of
+  positions - pattern characters, quotes, regions to split - gone through at
+  each word's end. One byte beside each character replaced them, written
+  by the run, and looked at only when the word can split or match.
+- **Questions asked of each character.** The reader asks one table what a
+  character can be, and goes over the plain ones in one loop.
+
+Both had been measured part by part for five hundred iterations, and each
+part found to be about as good as it could be. It was the arrangement that
+cost, and no profile says that: a flat one says it best.
+
+## Where it stood at Iteration 491
+
+DASH.md §1 had that day's operation-by-operation comparison with dash. In
 short: in-process work is 25 to 120 times dash's, builtins are at parity,
 and anything that starts a process is within 1.1-1.8x. One thing in that
 table is new and unexplained: **an empty loop iteration costs 61 µs,

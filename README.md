@@ -22,15 +22,15 @@ self-hosting (docs/GOALS.md). What it is today:
   POSIX.1-2024 added: `$'...'`, `set -o pipefail`, `;&` in `case`,
   `read -d`, `trap -p`, `cd -e` and `test`'s `<` `>` `-nt` `-ot` `-ef`.
   On yash's and busybox's test suites it passes more cases than dash
-  does (docs/DASH.md). The whole
-  shell is one static file of 132,931 bytes on the assembly engine, and
+  does, and all of yash's that dash passes (docs/DASH.md). The whole
+  shell is one static file of 119,515 bytes on the assembly engine, and
   `forth` drops from it into the live system it is written in: every
   word, compiler included, is there to extend it.
 - **A native back end** (docs/NATIVE.md): the same Forth compiled to
   x86-64 code rather than bytecode. `make relfsh-native` builds the
-  shell that way, one static file of 388,456 bytes compiled to x86-64,
-  which does the shell's own work about nine times as fast as on the
-  bytecode engines.
+  shell that way, one static file of 345,432 bytes compiled to x86-64,
+  which does the shell's own work five to ten times as fast as on the
+  bytecode engines: an ordinary script in dash's time (docs/DASH.md).
 - **A shell language of its own, rill3** (the command model; docs/TUTORIAL.md, then docs/REFERENCE.md) - `bin/cm script.cm`,
   or its prompt (`make rill3-native` builds it as one native x86-64 file): commands whose arguments and pipes carry values (texts,
   numbers, lists, maps, blocks) as well as bytes, words read as Forth reads

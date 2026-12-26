@@ -49,6 +49,8 @@ the targets that run each alone.
    scripts asks (1008). To ask more, write lines in a file and see where
    this shell stands alone: `python3 tools/six-shells.py FILE`; what is
    right goes into `lines/`, `sh tests/shell/run-lines --update` records it.
+   `lines/reading.txt` is run twice, as a file and through standard input,
+   which is read a line at a time (1009).
 3. **The differential cases** (`tests/diff/cases/`, `make diff`) - plain
    scripts run under this shell and bash, outputs compared, **no
    hand-written expectations at all**. The strongest layer, and the one
@@ -76,6 +78,10 @@ the targets that run each alone.
    the job code (GOALS.md, "Tools for finding the next bug"). A clean run
    says the generator's kind of script is right, not that all are: until
    1008 none of them wrote a bad option or a broken expression.
+   `tools/metamorph.py` runs the differential cases rewritten in ways that
+   should change nothing - in a function, a loop, `eval`; and spelled
+   otherwise, a backslash-newline between any two characters where one may
+   stand (1009: 38 differences in the shell of 1007, none since).
    `tools/scaling.py` runs each kind of work at two sizes and says what
    grows faster than its input; with `--cm`, rill3's.
 10. **rill3, the command model** (`sh tests/cm/run`) - its own image built

@@ -473,13 +473,11 @@ work begins.
    says none, but it sees only unreachable words), duplicated logic
    (FORTH-STYLE.md 11), and performance on the way. **Three passes, 510-512**:
    coverage (90% of instructions run; four untested paths now tested),
-   seven duplicates merged, `[`'s error found on stdout. Left, on
-   purpose: the runs `tools/dup-scan.py` still reports are either in the
-   expander's inner loops (`XE-LIT-RUN`/`XE-QUOTED-RUN`, `COPY-LITERAL`/
-   `EW-ENTRY`, `EMIT-*`, `ENC-*-ESCAPE`, `XE-MARK-*`), where a shared word
-   would add calls to the hottest path, or short argument prologues of
-   builtins (`DO-BG`/`DO-FG`, `DO-ALIAS`/`DO-UNALIAS`, `UL-APPLY`/
-   `UL-REPORT`) that read more clearly inline.
+   seven duplicates merged, `[`'s error found on stdout. **And two more,
+   1008-1009**, by scripts of a line each against six shells: what the
+   suites had not asked. The expander's repeats that 512 had left on
+   purpose, `XE-LIT-RUN` beside `XE-QUOTED-RUN` and the rest, went with the
+   expander itself at 1009, and the shell got smaller and faster by it.
 10. **A smaller image**: no buffers in the image - 142 are already
     `BUFFER:`s, allocated on first use, and 7 fixed ones remain, some of
     them tables that need their contents; no full-cell offsets where a

@@ -1406,3 +1406,24 @@ status 0
 1
 1
 status 0
+> trap 'echo x' USR1; a=$(trap); echo "$a"; trap | cat; (trap 'echo y' 0; trap); (trap - INT; trap); trap - USR1; echo "$(trap)"
+trap -- 'echo x' USR1
+trap -- 'echo x' USR1
+trap -- 'echo y' EXIT
+y
+
+status 0
+> trap 'echo x' USR1; trap '' USR2; (trap; kill -s USR2 $$; echo $?); a=$(trap); trap - USR1; eval "$a"; kill -s USR1 $$
+trap -- 'echo x' USR1
+trap -- '' USR2
+0
+x
+status 0
+> mkdir d; : >f; cd ./f/../d; echo $? ${PWD##*/}; cd ./no/../d; echo $? ${PWD##*/}; cd d/../d; echo $? ${PWD##*/}; cd ../../../../../../../../..; pwd
+shell: cd: ./f/../d: no such directory
+1 w
+shell: cd: ./no/../d: no such directory
+1 w
+0 d
+/
+status 0

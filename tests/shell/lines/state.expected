@@ -72,9 +72,8 @@ status 2
 > set -u; (echo $x); echo $?; echo $((y)); echo no
 shell: x: parameter not set
 2
-0
-no
-status 0
+shell: y: parameter not set
+status 2
 > set -f; echo *; set +f; > a; echo *
 *
 a
@@ -175,7 +174,8 @@ alive2
 status 0
 > trap 'echo int' INT; trap; (trap); x=$(trap); echo "$x"
 trap -- 'echo int' INT
-
+trap -- 'echo int' INT
+trap -- 'echo int' INT
 status 0
 > trap 'echo "a b"' INT TERM; trap; trap - INT; trap
 trap -- 'echo "a b"' INT

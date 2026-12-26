@@ -1,0 +1,114 @@
+## a backslash and a newline go before anything else is read, but in single quotes and comments (XCU 2.2.1; 1009)
+ec\¶ho a\¶b 'c\¶d' "e\¶f" $\¶HOM\¶E\¶X ${\¶x\¶-\¶g}
+fo\¶o\¶=\¶b\¶ar; echo $f\¶oo ${foo\¶#\¶b} ${\¶#\¶foo}
+i\¶f true; th\¶en echo a; f\¶i &\¶& echo b |\¶| echo c
+echo $\¶(\¶echo a\¶) $\¶(\¶(\¶1\¶+\¶2\¶)\¶) `echo \¶b`
+echo $\¶(\¶(echo a) | cat\¶)
+cat <\¶<\¶E¶a¶E
+cat <<\¶-\¶E¶	a¶	E
+echo a 2\¶>\¶&\¶1; echo b 1\¶2>/dev/null
+f\¶n() { echo $1\¶$2; }; f\¶n x y
+case a\¶b in a\¶b)\¶ echo y;\¶; esac
+for \¶i in a \¶ b; d\¶o echo $i; done
+alias ab='echo x'; a\¶b y
+# a comment \¶echo it ended
+echo a#b \#c #d¶echo "a # b" # c
+echo $LINENO; echo a\¶b $LINENO¶echo $LINENO; echo "a¶b" $LINENO¶echo $LINENO
+echo a \¶  b¶echo $LINENO
+echo "a\¶b\\¶c" 'a\'\¶'b'
+x='a\¶b'; echo "$x"; echo $x
+## tokens: the longest operator, words that look reserved, numbers before a redirection
+echo a;echo b&&echo c||echo d;(echo e);{ echo f;}
+echo a>f;cat<f;cat<f>g;echo b>>f;cat f g;rm f g
+echo if then else elif fi do done case esac while until for in { } !; echo a}b {a !b
+"if" true; echo $?
+\if true; echo $?
+if=1; echo $if; for=2 in=3; echo $for$in
+for for in in in; do echo $for; done
+for i in do done; do echo $i; done
+case case in case) echo case;; esac; case in in in) echo in;; esac
+case esac in (esac) echo e;; esac
+if ! ! true; then echo a; else echo b; fi
+! echo a; echo $?; ! false; echo $?
+{ echo a; } | { cat; }; echo }
+echo 2>f a 3; cat f; echo 2 >f; cat f; echo a2>f; cat f
+echo x$(echo a)3>f; cat f; x=2; echo a $x>f; cat f
+cat 0<<E 2>&1¶a¶E
+echo a;;
+echo a;&
+;
+&
+|
+echo a|
+echo a &&
+(echo a
+{ echo a;
+if true; then echo a
+while false; do
+for i in a; do echo $i
+case a in a) echo x
+case a in a) echo x;; b
+f(
+f() echo a
+fi
+done; echo a
+)
+}
+echo "a
+echo 'a
+echo $(echo a
+echo ${x
+echo `echo a
+echo $((1+2)
+echo a <
+echo a > ;
+echo a <<
+<<E¶a¶E¶echo $?
+for 1a in b; do echo $1a; done
+for i in a b¶do echo $i¶done
+for i do echo $i; done
+for i; do echo $i; done
+for i¶in a b; do echo $i; done
+while :¶do break¶done¶echo $?
+if :; then :; elif :; then :; else :; fi; echo $?
+if false; then echo a; elif true; then echo b; else echo c; fi
+until true; do echo a; done; echo $?
+{ echo a¶}
+( ( echo a ) ); ((echo b) ; echo c)
+for	i	in	do	a¶do	echo	"$i	."	;	done	;	echo	x	#	y
+	if	true	;	then	echo	a	>f	;	fi	;	cat	<f	|	cat	&&	{	echo	b	;	}
+case	a	in	a	|	b	)	echo	y	;;	esac;	x=1	echo	z	2>&1	&	wait
+## aliases, replaced as the source is read, a command at a time (XCU 2.3.1)
+alias e='echo a'; e b
+alias e='echo a'¶e b; \e c; 'e' d
+alias e='echo '; alias x='y z'¶e x x; e e x
+alias a=b b=a¶a 2>/dev/null; echo $?
+alias if='echo no'¶if true; then echo yes; fi
+alias t='then echo a;'¶if true; t fi
+alias g='{ echo a; }'¶g¶alias h='('¶h echo b)
+alias c='case a in'¶c a) echo x;; esac
+alias c='case a in a) :' e='¶ esac </dev/null | cat -' eb='¶ echo B;; '¶c X; echo A; e¶c X; eb e
+alias n=¶n; echo $?; n echo a; false; n; echo $?
+alias o='echo a; echo b'¶o c
+alias v='x=1 '¶v echo ${x-unset}; echo $x
+alias al='echo now'¶f() { al y; }; f¶unalias al¶f; g() { al y; }; g
+alias p='echo "a b"'¶p | cat; $(echo p) 2>/dev/null; echo $?
+alias q="echo 'q"¶q r'
+alias w='while'¶w false; do :; done; echo $?
+alias f='for ' i=' x '¶f i in a; do echo $x; done
+alias i1='in'¶for x i1 a; do echo $x; done
+alias r='>f '¶r echo a; cat f
+alias a='echo a'¶a#b; a;a&&a||a&wait¶x=1 a; >f a; cat f
+alias a='echo a'¶echo $(a) `a` "$(a)"; eval a; (a); { a; }; if a; then a; fi; ! a
+alias a='echo a'¶a=1; echo $a; case a in a) a;; esac; for a in b; do echo $a; done
+alias -- -x='echo a'¶-x; alias 'b c=d'¶alias b\ c
+alias a='b ' b='echo ' c=d¶a c; alias; unalias -a; alias; a
+alias nl='echo a¶echo b'¶nl c
+alias cm='echo a # '¶cm b¶echo c
+alias echo='e x x ' e='echo ' x=.¶echo echo
+alias echo='\¶echo\¶ ' foo='\¶bar\¶' bar=X¶echo \¶foo
+alias n=¶true && { echo a; n¶}¶true &&¶n¶echo b; case a in a) n;; esac; echo $?
+alias e=:¶f() { alias e=echo; echo "$(e ok)"; }; f; f¶g() { echo "$(e ok)"; }; g
+alias al='echo b'¶cat <<E¶$(al) `al`¶E
+alias b=' ' a='b b '¶a echo x; b echo y
+alias e="echo )"¶v="$(e a)"; echo "[$v]"

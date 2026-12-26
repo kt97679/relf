@@ -1,5 +1,12 @@
 # The order of a simple command's expansions
 
+**Since Iteration 1009 the executor does what this asks, plainly**: the
+tree's items are walked three times - the words, the redirections'
+targets, the assignments - each expanded straight from its node, and
+`EXEC-SIMPLE`, `RUN-NOTHING` and `RUN-WITH-ASSIGNS` (shell/tree.4) are the
+whole of it. What follows is the plan of 479-482, when every item was
+laid out in ARGV as a word, and is kept for its reasoning.
+
 Written at Iteration 479, before any code: the last two yash cases that
 dash passes and this shell does not are this, and it is the one change
 in the plan that reaches the hottest path in the shell. GOALS.md 1c

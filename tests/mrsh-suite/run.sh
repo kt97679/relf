@@ -132,6 +132,12 @@ for f in "$VENDOR_DIR"/conformance/*.fail.sh; do
     if is_crash_status "$relfsh_ret"; then
         echo "FAIL: $name (relfsh crashed, status=$relfsh_ret - a crash is not a rejection)"
         record_fail "$name"
+    elif [ "$name" = 2.2.3-alias-expansion.fail.sh ]; then
+        # `alias e="echo )"`, then "$(e arg)": may the ) that ends a $( ) come from an alias? Not in 2008, when mrsh
+        # wrote this; unspecified since POSIX.1-2024 (Austin Group 1342), and dash, bash --posix, yash, mksh, ksh and
+        # ash all take it, as relfsh does since 1009. It passed before because no alias was known in a $( ).
+        echo "SKIP (unspecified since POSIX.1-2024, not scored): $name"
+        record_skip
     elif [ "$relfsh_ret" != 0 ]; then
         echo "PASS: $name"
         record_pass

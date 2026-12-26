@@ -327,3 +327,10 @@ status 0
 > export a=$((1+2)) b=${nosuch:-u  v}; echo "$a$b"
 3u  v
 status 0
+> set -u; echo $((x)); echo not here
+shell: x: parameter not set
+status 2
+> set -u; echo $((x=1)) $((0&&y)) $((1?2:z)) $((x+=1)); echo $((z++)); echo not here
+1 0 2 2
+shell: z: parameter not set
+status 2

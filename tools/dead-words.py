@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/dead-words.py [--delete] FILE... - definitions nothing can reach.
+"""tools/dead-words.py [--delete] [FILE...] - definitions nothing can reach.
 
 Reads the Forth source files in load order and builds a reference graph:
 every colon definition and every defining word (VARIABLE, CONSTANT,
@@ -50,7 +50,7 @@ why = sys.argv[sys.argv.index('--why') + 1] if '--why' in sys.argv else None
 args = sys.argv[1:]
 if why:
     i = args.index('--why'); del args[i:i + 2]
-files = [f for f in args if f != '--delete']
+files = [f for f in args if f != '--delete'] or ['shell/shell.4', 'shell/edit.4', 'shell/tree.4']   # the shell's, from the top (1009)
 # Each definition is its own node; a name refers to the definition visible
 # where it is used, as the Forth compiler resolves it (a redefinition
 # shadows the earlier one only for what follows).

@@ -1,0 +1,63 @@
+## the parameters in a word, and what a quoted part that gives nothing is (1009)
+set --; x=; printf '%s.' "$@"$x end; echo
+set --; printf '%s.' "$@"${x:+a} end; echo
+set --; printf '%s.' a"$@"b "$@" ''"$@" end; echo
+set --; printf '%s.' "$@""" "${@}" end; echo
+set -- ''; printf '%s.' "$@" end; echo
+set -- '' ''; printf '%s.' "$@" end; echo
+set -- '' b ''; printf '%s.' $@ end; echo; printf '%s.' ""$@ end; echo; printf '%s.' $@"" end; echo
+set -- 'a b' c; printf '%s.' x"$@"y x$@y "x$*y"; echo
+set -- a:b c; IFS=:; printf '%s.' $* "$*" $@; echo; v=$@; echo "$v"
+set -- a b; IFS=:; cat <<E¶$@ $*¶E
+set -- a b; IFS=; cat <<E¶$*¶E
+x=' a  b '; printf '%s.' $x"" ""$x "$x" x$x$x; echo
+x='a: b :c::d:'; IFS=' :'; printf '%s.' $x; echo; printf '%s.' "x"$x; echo
+x=' : a'; IFS=': '; printf '%s.' $x; echo
+printf '%s.' ${u-a 'b c' d} "${u-a 'b c' d}" ${u:-} "${u:-}"; echo
+x='*'; printf '%s.' "$x" "a"$x"" '*'; echo
+x='\*'; cd /; echo $x; case '*' in $x) echo y;; esac; case '\*' in "$x") echo z;; esac
+x=a; IFS=${IFS}a; printf '%s.' b${x}c; echo
+IFS=:; x=a:b; printf '%s.' $x ${IFS:=x} ${x#*:}; echo
+unset IFS; x=axb; printf '%s.' ${IFS:=x} $x; echo
+unset IFS; x=1; printf '%s.' $((IFS=1)) a${x}b; echo
+## in what order a command's parts are expanded and performed (XCU 2.9.1)
+unset x; echo "${x-unset}" <<E; echo "$x"¶${x=set}¶E
+unset x; cat <<E "${x=/dev/stdin}"; echo "$x"¶${x-unset}¶E
+cat </no/such >f; ls f 2>/dev/null; echo $?
+a=1 </no/such; echo "$? ${a-unset}"
+a=1 >f; echo "$? $a"; ls f
+a=$(ls f 2>/dev/null) >f; echo "$a"
+x=1; x=2 y=$x eval 'echo $x $y'; echo $x ${y-unset}
+x=1; x=2 y=$x echo $x; echo $x ${y-unset}
+f() { echo $a $b; }; a=1 b=2; a=3 b=$a f; echo $a $b
+f() { local a=$1; shift; echo $a "$@" $#; }; f 1 '2 3' 4
+f() { eval "$1"; echo "$@"; }; f 'g() { echo "$@"; }; g x y; set -- z' w
+a=1 b=${nosuch?gone} echo x; echo not here
+readonly r=1; r=2 echo x; echo not here
+set -- a b; for i in "$@" $1$2 c; do set -- $i$i; printf '%s.' "$@"; done; echo
+for i in a b; do case $i in $i) for j in 1 2; do echo $i$j; done;; esac; done
+case $(echo a) in $(echo b)|$(echo a)) echo $(case x in x) echo in;; esac);; esac
+echo x >&nofd; echo $?
+echo x >&""; echo $?
+set -x; a=1 b="x y" echo $a; a=2 b=3; set +x
+PS4='$(echo +) '; set -x; echo a$(echo b)
+a=x; set -a; : ${b=y} $((c=5)); a=z; env | grep '^[abc]=' | sort
+echo $- | tr -d hs; set -fu; echo $- | tr -d hs; echo ${-+set} ${#-}
+## here-documents: their text is one word, read with the command (1009)
+cat <<E¶"$(echo "a b")" '$((1+1))' `echo \$((6*7)) \"q\"` \$x \\ \" \a¶E
+x='a  *'; cat <<E¶$x ${x#a} ${y-"q"} ${y-'q'} "${x}"¶E
+cat <<E¶a\¶b¶E
+cat <<E; echo after¶$(cat <<F¶inner $((2*3))¶F¶)¶outer¶E
+cat <<A <<B¶first¶A¶second $((1+2))¶B
+cat <<A; cat <<'B'¶$(echo one)¶A¶$(echo two)¶B
+f() { cat <<E¶$1 ${2:-none}¶E¶}; f a; f b c
+for i in 1 2 3; do cat <<E; done¶line $i¶E
+cat <<E¶${x¶E
+cat <<E¶$(echo a¶E
+cat <<-E¶	tab $((1))¶	E
+while read l; do echo "[$l]"; done <<E¶a b¶$(printf 'c\nd')¶E
+cat <<E¶E
+cat <<E | tr a b¶aaa¶E
+if cat <<E; then echo ok; fi¶in if¶E
+s=; i=0; while [ $i -lt 300 ]; do s="$s\$(echo $i)"; i=$((i+1)); done; eval "x=$s"; echo ${#x}; eval "echo \"$s\"" | cut -c700-
+x=; echo "$(echo ${x:-'a b'})" "$(echo ${x:-"c  d"})" "$(echo ~root)"; echo "${x:-$(echo ${x:-'e'})}"

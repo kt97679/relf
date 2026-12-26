@@ -1,0 +1,413 @@
+> ec\¶ho a\¶b 'c\¶d' "e\¶f" $\¶HOM\¶E\¶X ${\¶x\¶-\¶g}
+ab c\
+d ef g
+status 0
+> fo\¶o\¶=\¶b\¶ar; echo $f\¶oo ${foo\¶#\¶b} ${\¶#\¶foo}
+bar ar 3
+status 0
+> i\¶f true; th\¶en echo a; f\¶i &\¶& echo b |\¶| echo c
+a
+b
+status 0
+> echo $\¶(\¶echo a\¶) $\¶(\¶(\¶1\¶+\¶2\¶)\¶) `echo \¶b`
+a 3 b
+status 0
+> echo $\¶(\¶(echo a) | cat\¶)
+a
+status 0
+> cat <\¶<\¶E¶a¶E
+a
+status 0
+> cat <<\¶-\¶E¶	a¶	E
+a
+status 0
+> echo a 2\¶>\¶&\¶1; echo b 1\¶2>/dev/null
+a
+b
+status 0
+> f\¶n() { echo $1\¶$2; }; f\¶n x y
+xy
+status 0
+> case a\¶b in a\¶b)\¶ echo y;\¶; esac
+y
+status 0
+> for \¶i in a \¶ b; d\¶o echo $i; done
+a
+b
+status 0
+> alias ab='echo x'; a\¶b y
+shell: ab: command not found
+status 127
+> # a comment \¶echo it ended
+it ended
+status 0
+> echo a#b \#c #d¶echo "a # b" # c
+a#b #c
+a # b
+status 0
+> echo $LINENO; echo a\¶b $LINENO¶echo $LINENO; echo "a¶b" $LINENO¶echo $LINENO
+1
+ab 2
+3
+a
+b 4
+5
+status 0
+> echo a \¶  b¶echo $LINENO
+a b
+3
+status 0
+> echo "a\¶b\\¶c" 'a\'\¶'b'
+ab\
+c a\b
+status 0
+> x='a\¶b'; echo "$x"; echo $x
+a\
+b
+a\ b
+status 0
+> echo a;echo b&&echo c||echo d;(echo e);{ echo f;}
+a
+b
+c
+e
+f
+status 0
+> echo a>f;cat<f;cat<f>g;echo b>>f;cat f g;rm f g
+a
+a
+b
+a
+status 0
+> echo if then else elif fi do done case esac while until for in { } !; echo a}b {a !b
+if then else elif fi do done case esac while until for in { } !
+a}b {a !b
+status 0
+> "if" true; echo $?
+shell: if: command not found
+127
+status 0
+> \if true; echo $?
+shell: if: command not found
+127
+status 0
+> if=1; echo $if; for=2 in=3; echo $for$in
+1
+23
+status 0
+> for for in in in; do echo $for; done
+in
+in
+status 0
+> for i in do done; do echo $i; done
+do
+done
+status 0
+> case case in case) echo case;; esac; case in in in) echo in;; esac
+case
+in
+status 0
+> case esac in (esac) echo e;; esac
+e
+status 0
+> if ! ! true; then echo a; else echo b; fi
+shell: !: command not found
+a
+status 0
+> ! echo a; echo $?; ! false; echo $?
+a
+1
+0
+status 0
+> { echo a; } | { cat; }; echo }
+a
+}
+status 0
+> echo 2>f a 3; cat f; echo 2 >f; cat f; echo a2>f; cat f
+a 3
+2
+a2
+status 0
+> echo x$(echo a)3>f; cat f; x=2; echo a $x>f; cat f
+xa3
+a 2
+status 0
+> cat 0<<E 2>&1¶a¶E
+a
+status 0
+> echo a;;
+shell: syntax error at line 1: unexpected token
+status 2
+> echo a;&
+shell: syntax error at line 1: unexpected token
+status 2
+> ;
+shell: syntax error at line 1: expected a command
+status 2
+> &
+shell: syntax error at line 1: expected a command
+status 2
+> |
+shell: syntax error at line 1: expected a command
+status 2
+> echo a|
+shell: syntax error at line 2: unexpected end of input
+status 2
+> echo a &&
+shell: syntax error at line 2: unexpected end of input
+status 2
+> (echo a
+shell: syntax error at line 2: expected ')'
+status 2
+> { echo a;
+shell: syntax error at line 2: expected '}'
+status 2
+> if true; then echo a
+shell: syntax error at line 2: expected 'fi'
+status 2
+> while false; do
+shell: syntax error at line 2: empty command list
+status 2
+> for i in a; do echo $i
+shell: syntax error at line 2: expected 'done'
+status 2
+> case a in a) echo x
+shell: syntax error at line 2: expected ';;' or 'esac'
+status 2
+> case a in a) echo x;; b
+shell: syntax error at line 2: expected ')' after a pattern
+status 2
+> f(
+shell: syntax error at line 2: expected ')' after '('
+status 2
+> f() echo a
+shell: syntax error at line 1: a function body must be a compound command
+status 2
+> fi
+shell: syntax error at line 1: unexpected token
+status 2
+> done; echo a
+shell: syntax error at line 1: unexpected token
+status 2
+> )
+shell: syntax error at line 1: unexpected token
+status 2
+> }
+shell: syntax error at line 1: unexpected token
+status 2
+> echo "a
+shell: syntax error at line 2: unterminated double quote
+status 2
+> echo 'a
+shell: syntax error at line 2: unterminated single quote
+status 2
+> echo $(echo a
+shell: syntax error at line 2: expected ')' to end a command substitution
+status 2
+> echo ${x
+shell: syntax error at line 2: unterminated parameter expansion
+status 2
+> echo `echo a
+shell: syntax error at line 2: unterminated backquote
+status 2
+> echo $((1+2)
+shell: syntax error at line 2: expected ')' to end a command substitution
+status 2
+> echo a <
+shell: syntax error at line 2: expected a word after a redirection
+status 2
+> echo a > ;
+shell: syntax error at line 1: expected a word after a redirection
+status 2
+> echo a <<
+shell: syntax error at line 2: expected a word after a redirection
+status 2
+> <<E¶a¶E¶echo $?
+0
+status 0
+> for 1a in b; do echo $1a; done
+shell: syntax error at line 1: expected a name after 'for'
+status 2
+> for i in a b¶do echo $i¶done
+a
+b
+status 0
+> for i do echo $i; done
+p1
+p 2
+status 0
+> for i; do echo $i; done
+p1
+p 2
+status 0
+> for i¶in a b; do echo $i; done
+a
+b
+status 0
+> while :¶do break¶done¶echo $?
+0
+status 0
+> if :; then :; elif :; then :; else :; fi; echo $?
+0
+status 0
+> if false; then echo a; elif true; then echo b; else echo c; fi
+b
+status 0
+> until true; do echo a; done; echo $?
+0
+status 0
+> { echo a¶}
+a
+status 0
+> ( ( echo a ) ); ((echo b) ; echo c)
+a
+b
+c
+status 0
+> for	i	in	do	a¶do	echo	"$i	."	;	done	;	echo	x	#	y
+do	.
+a	.
+x
+status 0
+> 	if	true	;	then	echo	a	>f	;	fi	;	cat	<f	|	cat	&&	{	echo	b	;	}
+a
+b
+status 0
+> case	a	in	a	|	b	)	echo	y	;;	esac;	x=1	echo	z	2>&1	&	wait
+y
+z
+status 0
+> alias e='echo a'; e b
+shell: e: command not found
+status 127
+> alias e='echo a'¶e b; \e c; 'e' d
+a b
+shell: e: command not found
+shell: e: command not found
+status 127
+> alias e='echo '; alias x='y z'¶e x x; e e x
+y z x
+echo y z
+status 0
+> alias a=b b=a¶a 2>/dev/null; echo $?
+127
+status 0
+> alias if='echo no'¶if true; then echo yes; fi
+yes
+status 0
+> alias t='then echo a;'¶if true; t fi
+a
+status 0
+> alias g='{ echo a; }'¶g¶alias h='('¶h echo b)
+a
+b
+status 0
+> alias c='case a in'¶c a) echo x;; esac
+x
+status 0
+> alias c='case a in a) :' e='¶ esac </dev/null | cat -' eb='¶ echo B;; '¶c X; echo A; e¶c X; eb e
+A
+B
+status 0
+> alias n=¶n; echo $?; n echo a; false; n; echo $?
+shell: syntax error at line 2: expected a command
+status 2
+> alias o='echo a; echo b'¶o c
+a
+b c
+status 0
+> alias v='x=1 '¶v echo ${x-unset}; echo $x
+unset
+
+status 0
+> alias al='echo now'¶f() { al y; }; f¶unalias al¶f; g() { al y; }; g
+now y
+now y
+shell: al: command not found
+status 127
+> alias p='echo "a b"'¶p | cat; $(echo p) 2>/dev/null; echo $?
+a b
+127
+status 0
+> alias q="echo 'q"¶q r'
+q r
+status 0
+> alias w='while'¶w false; do :; done; echo $?
+0
+status 0
+> alias f='for ' i=' x '¶f i in a; do echo $x; done
+a
+status 0
+> alias i1='in'¶for x i1 a; do echo $x; done
+shell: syntax error at line 2: expected 'do'
+status 2
+> alias r='>f '¶r echo a; cat f
+a
+status 0
+> alias a='echo a'¶a#b; a;a&&a||a&wait¶x=1 a; >f a; cat f
+shell: a#b: command not found
+a
+a
+a
+a
+a
+status 0
+> alias a='echo a'¶echo $(a) `a` "$(a)"; eval a; (a); { a; }; if a; then a; fi; ! a
+a a a
+a
+a
+a
+a
+a
+a
+status 1
+> alias a='echo a'¶a=1; echo $a; case a in a) a;; esac; for a in b; do echo $a; done
+1
+a
+b
+status 0
+> alias -- -x='echo a'¶-x; alias 'b c=d'¶alias b\ c
+a
+b c='d'
+status 0
+> alias a='b ' b='echo ' c=d¶a c; alias; unalias -a; alias; a
+d
+a='b '
+b='echo '
+c='d'
+
+status 0
+> alias nl='echo a¶echo b'¶nl c
+a
+b c
+status 0
+> alias cm='echo a # '¶cm b¶echo c
+a
+c
+status 0
+> alias echo='e x x ' e='echo ' x=.¶echo echo
+. x echo . x
+status 0
+> alias echo='\¶echo\¶ ' foo='\¶bar\¶' bar=X¶echo \¶foo
+X
+status 0
+> alias n=¶true && { echo a; n¶}¶true &&¶n¶echo b; case a in a) n;; esac; echo $?
+a
+b
+0
+status 0
+> alias e=:¶f() { alias e=echo; echo "$(e ok)"; }; f; f¶g() { echo "$(e ok)"; }; g
+
+
+ok
+status 0
+> alias al='echo b'¶cat <<E¶$(al) `al`¶E
+b b
+status 0
+> alias b=' ' a='b b '¶a echo x; b echo y
+x
+y
+status 0
+> alias e="echo )"¶v="$(e a)"; echo "[$v]"
+[ a)]
+status 0
