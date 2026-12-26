@@ -215,6 +215,28 @@ assert_output_contains ".\" and ABORT\" of 300 are refused" "longer than 255 cha
 case $out in *aaaa*) z=printed ;; *) z=none ;; esac
 assert_output_equals "and print none of it" "none" "$z"
 
+# Text of any length (Iteration 1007): an argument that took a forth
+# command's text past 1 MB was left out, silently, and the rest ran; and
+# text longer than the dictionary was copied before it was asked for room.
+big() { head -c "$1" /dev/zero | tr '\000' a; }
+script() { "$THIS_SH" "$t/big.sh" 2>&1 < /dev/null; }
+{ printf "forth '1 .' '( "; big 1100000; printf " ) 2 .' '3 .'; echo s=\$?\n"; } > "$t/big.sh"
+assert_output_equals "a forth command of 1.1 MB runs whole" "1 2 3 s=0" "$(script)"
+{ printf "forth 'CREATE XX CSTR,\" "; big 9000000; printf "\" 5 .'; echo s=\$?; forth '1 DROP DEPTH . CR'\n"; } > "$t/big.sh"
+out=$(script)
+assert_output_contains "CSTR,\" of more than the dictionary holds" "dictionary full" "$out"
+assert_output_contains "and the dictionary whole after it" "s=1
+0 " "$out"
+{ printf "forth ': XX S\" "; big 9000000; printf "\" ; 5 .'; echo s=\$?; forth '1 DROP DEPTH . CR'\n"; } > "$t/big.sh"
+out=$(script)
+case $out in    # the native compiler's S\" is as long as there is room for
+    *"longer than 255 characters"*) z="dictionary full" ;;
+    *) z=$out ;;
+esac
+assert_output_contains "a compiled S\" of more than it holds" "dictionary full" "$z"
+assert_output_contains "S\" of 9 MB: refused, and the shell whole" "s=1
+0 " "$out"
+
 # A recursion through the shell (Iteration 602): Forth runs shell text
 # that runs forth again, without end. Each forth command's 16 KB gap was
 # taken in one jump, which cleared the data stack's 4 KB guard page after

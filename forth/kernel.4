@@ -1049,8 +1049,9 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
 \ so a word of 256 characters was an empty line, one of 259 that began
 \ with DUP ran DUP, and a compiled S" of 256 ran its text as code. In a
 \ line of 256 characters only the first can happen; an EVALUATE - the
-\ shell's forth command - has no such limit.
-  DUP 255 > ABORT" longer than 255 characters" ;
+\ shell's forth command - has no such limit. The IF is for speed, WORD
+\ asking this of every word: (ABORT") steps over its message each time.
+  DUP 255 > IF -1 ABORT" longer than 255 characters" THEN ;
 
 : PLACE ( addr len c-addr --- )
 \ Place the string starting at addr with length len at c-addr as

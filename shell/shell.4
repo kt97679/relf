@@ -286,8 +286,7 @@ CREATE SH-NL 10 C,   \ a single newline byte. An empty S" " does not
   \ serve, since it yields an address and a length where every caller of
   \ these wants a C string.
   [CHAR] " PARSE                             ( c-addr u )
-  DUP >R  HERE SWAP MOVE
-  R> ALLOT  0 C, ;
+  HERE OVER ALLOT SWAP MOVE  0 C, ;   \ room first, then the copy (1007)
 : ERR-NL   ( --- )            SH-NL 1 ERR-TYPE ;
 
 \ ==================================================================
@@ -5070,13 +5069,14 @@ VARIABLE FTH-I
 
 : FORTH-APPEND ( c-addr u --- )
   SHADOW{ FA-ADDR FA-LEN }
+  \ The buffer grows to any length. Until Iteration 1007 an argument that
+  \ took the text past LINE-HARD-MAX was left out - the ones around it
+  \ still ran, and nothing said so.
   FTH-LEN @ FA-LEN @ + 2 + ENSURE-BUFFER FORTH-BUF
-  FTH-LEN @ FA-LEN @ + LINE-HARD-MAX < IF
-    FA-ADDR @ FORTH-BUF FTH-LEN @ + FA-LEN @ MOVE
-    FTH-LEN @ FA-LEN @ + FTH-LEN !
-    32 FORTH-BUF FTH-LEN @ + C!
-    FTH-LEN @ 1+ FTH-LEN !
-  THEN ;
+  FA-ADDR @ FORTH-BUF FTH-LEN @ + FA-LEN @ MOVE
+  FTH-LEN @ FA-LEN @ + FTH-LEN !
+  32 FORTH-BUF FTH-LEN @ + C!
+  FTH-LEN @ 1+ FTH-LEN ! ;
 
 : INT-THROWS? ( --- f )   INT-STOPS? ;   \ may ^C be thrown into the Forth? (571)
 \ EVALUATE for DO-FORTH's CATCH, kept as an offset (!XT): ['] compiles an

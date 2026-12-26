@@ -460,7 +460,7 @@ VARIABLE GRP-END    \ HERE when it was laid: the next slot extends it only there
   DUP 128 < OVER 1 <> AND IF 235 C, DUP C, ELSE 233 C, DUP ,4 THEN   \ jmp over the bytes
   \ - never jmp +1, EB 01: at a body's start that reads as the inline
   \ marker, and COMPILE, copied a body beginning `S" !"` for code (666)
-  HERE >R  2DUP HERE SWAP MOVE  DUP ALLOT  SWAP DROP  MARK-TARGET   \ the bytes; the jmp lands here
+  HERE >R  DUP ALLOT  SWAP OVER R@ SWAP MOVE  MARK-TARGET   \ the bytes; the jmp lands here
   73 C, 131 C, 239 C, 16 C,  73 C, 137 C, 95 C, 8 C,      \ sub rbp,16  mov [rbp+8],rbx
   72 C, 141 C, 5 C,  R> HERE 4 + - ,4                     \ lea rax,[rip - back to the bytes]
   73 C, 137 C, 7 C,                                 \ mov [rbp],rax
