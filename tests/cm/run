@@ -17,7 +17,7 @@ if python3 tools/reference-check.py > /tmp/cm-out.$$ 2>&1; then pass=$((pass + 1
 else fail=$((fail + 1)); echo "FAIL tools/reference-check.py"; cat /tmp/cm-out.$$; fi
 if python3 tools/reference-check.py docs/TUTORIAL.md tests/cm/scripts/tutorial.cm > /tmp/cm-out.$$ 2>&1; then pass=$((pass + 1))   # the tutorial's (932)
 else fail=$((fail + 1)); echo "FAIL tools/reference-check.py docs/TUTORIAL.md"; cat /tmp/cm-out.$$; fi
-if sh tools/build-cm-image.sh "$E" forth/kernel64.img /tmp/cm.$$.img > /dev/null 2>&1; then
+if sh tools/build-cm-image.sh "${CM_BUILDER:-$E}" forth/kernel64.img /tmp/cm.$$.img > /dev/null 2>&1; then
     for t in tests/cm/*.4; do                                           # the runtime, driven from Forth (855-857)
         printf 'S" %s" INCLUDED\n' "$t" > /tmp/cm-run.$$.4
         timeout 60 "$E" /tmp/cm.$$.img /tmp/cm-run.$$.4 2>&1 | tr -d '\r' > /tmp/cm-out.$$
@@ -37,6 +37,12 @@ if sh tools/build-cm-image.sh "$E" forth/kernel64.img /tmp/cm.$$.img > /dev/null
         { timeout 60 "$E" /tmp/cm.$$.img < "$t" 2>&1; echo "status $?"; } > /tmp/cm-out.$$
         if cmp -s /tmp/cm-out.$$ "${t%.in}.expected"; then pass=$((pass + 1))
         else fail=$((fail + 1)); echo "FAIL $t"; diff "${t%.in}.expected" /tmp/cm-out.$$ | head -5; fi
+    done
+    for t in tests/cm/lines/*.txt; do                                   # errors, a script a line (1008)
+        case $E in /*) e=$E ;; *) e=$PWD/$E ;; esac
+        sh tests/each-line "$t" "$e" /tmp/cm.$$.img > /tmp/cm-out.$$ 2>&1
+        if cmp -s /tmp/cm-out.$$ "${t%.txt}.expected"; then pass=$((pass + 1))
+        else fail=$((fail + 1)); echo "FAIL $t"; diff "${t%.txt}.expected" /tmp/cm-out.$$ | head -5; fi
     done
     if python3 tools/cm-tab-check.py /tmp/cm.$$.img > /tmp/cm-out.$$ 2>&1; then pass=$((pass + 1))    # TAB at the prompt, in a terminal (911) - on the image built here (933)
     else fail=$((fail + 1)); echo "FAIL tools/cm-tab-check.py"; cat /tmp/cm-out.$$; fi

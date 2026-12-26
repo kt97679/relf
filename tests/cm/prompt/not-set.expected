@@ -1,0 +1,13 @@
+cm: nosuch-program-here: no such program (line 1)
+cm: : no such program (line 1)
+cm: a word in $(( )) - a text there is quoted, a variable has its $ (line 1)
+cm: no variable $x - var makes one (line 1)
+cm: index 9 past a list of 2 (line 1)
+cm: a variable read before its var has run (line 1)
+cm: a variable read before its var has run (line 1)
+5
+cm: a variable read before its var has run (line 1)
+cm: a variable read before its var has run (line 1)
+f 5
+not there
+status 0

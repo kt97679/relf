@@ -6,4 +6,9 @@ mixed-ok
 ascii-ok
 bracket-ok
 literal-ok
+star-neg-ok
+star-neg-2-ok
+star-neg-3-ok
+star-one-ok
+star-two-ok
 status 0

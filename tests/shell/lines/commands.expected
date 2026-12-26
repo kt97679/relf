@@ -1,0 +1,709 @@
+> case a in a) echo 1;& b) echo 2;& c) echo 3; esac; echo $?
+1
+2
+3
+0
+status 0
+> case a in a) echo 1;& esac; echo $?
+1
+0
+status 0
+> case a in a) ;& b) echo 2;; esac
+2
+status 0
+> case a in a) false;& b) ;; esac; echo $?
+0
+status 0
+> for i in 1 2; do case a in a) echo $i; continue;& b) echo no;; esac; done
+1
+2
+status 0
+> f() { case a in a) return 3;& b) echo no;; esac; }; f; echo $?
+3
+status 0
+> case x in a) echo 1;& b) echo 2;; *) echo 3;; esac
+3
+status 0
+> case x in a) echo a;; esac; echo $?
+0
+status 0
+> false; case x in x) ;; esac; echo $?
+0
+status 0
+> false; case x in y) ;; esac; echo $?
+0
+status 0
+> case a in (a) echo p;; esac
+p
+status 0
+> case a in a|b) echo ab;; esac; case b in a | b) echo ab;; esac
+ab
+ab
+status 0
+> case "a b" in a\ b) echo y;; esac; case 'a*' in 'a*') echo lit;; esac; case abc in 'a*') echo n;; a*) echo g;; esac
+y
+lit
+g
+status 0
+> case $nosuch in '') echo empty;; esac; case '' in *) echo star;; esac
+empty
+star
+status 0
+> case a in [a-c]) echo r;; esac; case ] in []]) echo rb;; esac; case - in [a-]) echo d;; esac; case b in [!a]) echo neg;; esac
+r
+rb
+d
+neg
+status 0
+> case a in a) case b in b) echo nested;; esac;; esac
+nested
+status 0
+> x='a*'; case abc in $x) echo pat;; esac; case abc in "$x") echo no;; *) echo quoted;; esac
+pat
+quoted
+status 0
+> case esac in esac) echo e;; esac
+shell: syntax error at line 1: unexpected token
+status 2
+> case in in in) echo i;; esac
+i
+status 0
+> echo a ;& echo b
+shell: syntax error at line 1: unexpected token
+status 2
+> echo a;&
+shell: syntax error at line 1: unexpected token
+status 2
+> case a in a) echo 1 ;; & b) echo 2;; esac
+shell: syntax error at line 1: expected a pattern
+status 2
+> if true; then echo a; else echo b; fi; if false; then echo a; elif true; then echo c; fi
+a
+c
+status 0
+> if false; then echo a; fi; echo $?
+0
+status 0
+> while false; do :; done; echo $?; until true; do :; done; echo $?
+0
+0
+status 0
+> i=0; while :; do i=$((i+1)); [ $i -gt 3 ] && break; [ $i -eq 2 ] && continue; echo $i; done
+1
+3
+status 0
+> for i in a b; do for j in 1 2; do [ $j = 2 ] && continue 2; echo $i$j; done; done
+a1
+b1
+status 0
+> for i in; do echo x; done; echo $?; for i in '' ' '; do echo "[$i]"; done
+0
+[]
+[ ]
+status 0
+> for i do echo $i; done; for i¶do echo $i; done; for i in a; do :; done; echo $i
+p1
+p 2
+p1
+p 2
+a
+status 0
+> { echo a; }; { echo b¶}; (echo c); (echo d¶); ( (echo e) )
+a
+b
+c
+d
+e
+status 0
+> { echo a; } > f; cat f; (echo b; echo c) >> f; cat f; while read x; do echo "<$x>"; done < f
+a
+a
+b
+c
+<a>
+<b>
+<c>
+status 0
+> true && echo a || echo b; false && echo a || echo b; true || echo c && echo d; false || false; echo $?
+a
+b
+d
+1
+status 0
+> ! true; echo $?; ! false; echo $?; ! false | true; echo $?; ! true && echo n || echo y
+1
+0
+1
+y
+status 0
+> echo a | cat | cat; echo a | { read x; echo $x; }; x=1; echo 2 | read x; echo $x
+a
+a
+1
+status 0
+> false | true; echo $?; true | false; echo $?
+0
+1
+status 0
+> echo a; echo b & wait; echo c
+a
+b
+c
+status 0
+> (exit 3); echo $?; (exit 3) || echo $?; { (exit 4); }; echo $?
+3
+3
+4
+status 0
+> sh -c 'exit 300'; echo $?; sh -c 'kill $$'; echo $?; sh -c 'kill -9 $$'; echo $?
+44
+Terminated
+143
+Killed
+137
+status 0
+> cat <<E¶a $((1+1)) `echo b` $(echo c) \$x "q" 'r' \\ \a¶E
+a 2 b c $x "q" 'r' \ \a
+status 0
+> cat <<'E'¶a $x `b` \$¶E
+a $x `b` \$
+status 0
+> cat <<-E¶	tab¶		two¶	E
+tab
+two
+status 0
+> cat <<A; cat <<B¶1¶A¶2¶B
+1
+2
+status 0
+> cat <<E | tr a-z A-Z¶piped¶E
+PIPED
+status 0
+> x=$(cat <<E¶in sub¶E¶); echo "$x"
+in sub
+status 0
+> cat <<"E F"¶sp¶E F
+sp
+status 0
+> cat <<E¶line \¶joined¶E
+line joined
+status 0
+> f() { cat <<E¶$1¶E¶}; f x; f y
+x
+y
+status 0
+> if true; then cat <<E¶in if¶E¶fi
+in if
+status 0
+> echo "$(cat <<E¶a "b" c¶E¶)"
+a "b" c
+status 0
+> cat <<E 3<<F; cat <&3¶e¶E¶f¶F
+e
+shell: 3: bad file descriptor
+status 1
+> cat <<\E¶$x¶E
+$x
+status 0
+> cat <<E$x¶v¶E$x
+v
+status 0
+> echo x > a; echo y >> a; cat a; > a; wc -c < a; cat < a > b; ls
+x
+y
+0
+a
+b
+status 0
+> echo a 1>&2 2>/dev/null; echo b 2>&1 >/dev/null | cat; { echo c >&2; } 2>&1
+a
+c
+status 0
+> exec 4>f; echo hi >&4; exec 4>&-; cat f; echo x >&4 2>/dev/null; echo $?
+hi
+shell: 4: bad file descriptor
+1
+status 0
+> exec 5<<E; cat <&5¶here¶E
+here
+status 0
+> echo abc > f; exec 3<f; read x <&3; echo $x; exec 3<&-
+abc
+status 0
+> echo a > /no/such/f; echo $?; cat < /no/such; echo $?
+shell: cannot open /no/such/f
+1
+shell: cannot open /no/such
+1
+status 0
+> : > /no/such/f; echo $?
+shell: cannot open /no/such/f
+status 2
+> { echo a; } > /no/such/f; echo $?; echo go
+shell: cannot open /no/such/f
+1
+go
+status 0
+> f() { echo hi; }; f > /no/such/f; echo $?
+shell: cannot open /no/such/f
+1
+status 0
+> while :; do break; done > /no/such/f; echo $?
+shell: cannot open /no/such/f
+1
+status 0
+> echo x 2> f >&2; cat f
+x
+status 0
+> echo x > f 2>&1 < /dev/null; cat f
+x
+status 0
+> 2>f; ls; echo $?; <f cat; echo $?
+f
+0
+0
+status 0
+> echo a > "f g"; ls; cat "f g"
+f g
+a
+status 0
+> set -C; echo a > f; echo b > f; echo $?; echo c >| f; cat f; echo d >> f; cat f; echo e > /dev/null; echo $?
+shell: cannot create f: file exists
+1
+c
+c
+d
+0
+status 0
+> f()¶{¶echo nl¶}¶f
+nl
+status 0
+> echo a # b; echo c¶# c; echo d¶echo e#f; echo '#' \# "#"; #
+a
+e#f
+# # #
+status 0
+> cat <&- 2>/dev/null; echo $?
+1
+status 0
+> set -o pipefail; false | true; echo $?; true | false | true; echo $?; (exit 3) | (exit 4) | true; echo $?; ! false | true; echo $?; set +o pipefail; false | true; echo $?
+1
+1
+4
+0
+0
+status 0
+> set -eo pipefail; false | true; echo no
+shell: set: -eo: invalid option
+status 2
+> echo $LINENO; echo $LINENO¶echo $LINENO
+1
+1
+2
+status 0
+> f() {¶echo $LINENO¶}¶f¶echo $LINENO
+2
+5
+status 0
+> echo a \¶$LINENO; x="a¶b"; echo $LINENO; eval 'echo $LINENO'; (echo $LINENO)
+a 1
+3
+1
+3
+status 0
+> LINENO=5; echo $LINENO; unset LINENO; echo "[$LINENO]"
+5
+[1]
+status 0
+> echo $'a\tb\n\x41\101\'\"\\' "$'x'" $'\e[' | od -c | head -3
+0000000   a  \t   b  \n   A   A   '   "   \       $   '   x   '     033
+0000020   [  \n
+0000022
+status 0
+> echo $'\cA\u' | od -c | head -2
+0000000 001   \   u  \n
+0000004
+status 0
+> for o in allexport errexit ignoreeof monitor noclobber noglob noexec nolog notify nounset pipefail verbose vi xtrace; do (set -o $o 2>/dev/null; echo $o $?); done
+allexport 0
+errexit 0
+ignoreeof 0
+monitor 0
+noclobber 0
+noglob 0
+notify 0
+nounset 0
+pipefail 0
+verbose 0
++ echo xtrace 0
+xtrace 0
+status 0
+> set -b; echo $?; set -h; echo $?; set -m; echo $?
+0
+0
+0
+status 0
+> set -o | sort | head -40 | awk '{print $2}' | sort | uniq -c | wc -l
+2
+status 0
+> > .h; > a1; > b1; > 'a b'; echo *; echo a*; echo .*; echo [ab]1; echo ?1; echo [!a]1; echo [^a]1; echo *x; echo "*" \* '?1'
+a b a1 b1
+a b a1
+.h
+a1 b1
+a1 b1
+b1
+b1
+*x
+* * ?1
+status 0
+> mkdir d; > d/x; > d/y; echo */*; echo d/*; echo ./*; echo d/; echo */; echo d//x; echo */x*; echo 'd'/*; echo "d/"x*
+d/x d/y
+d/x d/y
+./d
+d/
+d/
+d//x
+d/x
+d/x d/y
+d/x
+status 0
+> > a; echo [a; echo [; echo []; echo [!; echo [a-; echo [[:alpha:]]; echo [[:nosuch:]]; echo [[:alpha:]; echo [a/b]; echo '['a]
+[a
+[
+[]
+[!
+[a-
+a
+[[:nosuch:]]
+[[:alpha:]
+[a/b]
+[a]
+status 0
+> > -; > ']'; > '\'; echo [-]; echo []]; echo [\\]; echo [']']; echo [a\]]; echo ["-"]
+-
+]
+\
+]
+]
+-
+status 0
+> ln -s nosuch bl; echo *; echo b*; [ -e bl ]; echo $?; [ -L bl ]; echo $?; [ -h bl ]; echo $?
+bl
+bl
+1
+0
+0
+status 0
+> > a; x='*'; echo $x "$x"; for i in $x; do echo $i; done; case a in $x) echo m;; esac; y=$x; echo "$y"; echo ${x} ${x:-*}
+a *
+a
+m
+*
+a a
+status 0
+> > 'a*b'; > axb; echo a\*b; echo a'*'b; echo a*b; x='a\*b'; echo $x; echo "a"*
+a*b
+a*b
+a*b axb
+a\*b
+a*b axb
+status 0
+> > a; > b; set -- *; echo $#; set -- * c; echo $#; x=*; echo "$x"; export y=*; echo "$y"; echo > c* ; ls
+2
+3
+*
+*
+a
+b
+c*
+status 0
+> mkdir -p a/b/c; > a/b/c/f; echo a/*/c/*; echo a/*/*/f; echo */b; echo a/b/c/*/; echo a/**/c; cd a; echo ../*; echo b/../*
+a/b/c/f
+a/b/c/f
+a/b
+a/b/c/*/
+a/b/c
+../a
+b/../b
+status 0
+> echo ~ | grep -c /; echo ~/x | grep -c '/x$'; echo "~" '~' \~ a~ ~nosuchuser; x=~; [ "$x" = "$HOME" ]; echo $?; x=a:~:~/b; echo "$x" | grep -c '~'
+1
+1
+~ ~ ~ a~ ~nosuchuser
+0
+0
+status 1
+> HOME=/h; echo ~ ~/ ~/a "~"/a ~"/a" ~\/a; x=~/a:~; echo $x; y=a~; echo $y; case /h in ~) echo m;; esac; echo ${n-~} "${n-~}" ${n:=~/z}
+/h /h/ /h/a ~/a ~/a ~/a
+/h/a:/h
+a~
+m
+/h ~ /h/z
+status 0
+> HOME=; echo ~ ~/a; unset HOME; echo ~/a > /dev/null; echo $?
+/a
+0
+status 0
+> HOME='/a b'; echo ~; set -- ~; echo $#; HOME='*'; echo ~
+/a b
+1
+*
+status 0
+> x='a  b'; echo $x"$x"$x; echo a$x; echo ""$x""; echo $e""$e | od -c | head -2; set -- $e "$e" ''$e; echo $#
+a ba  ba b
+aa b
+a b
+0000000  \n
+0000001
+2
+status 0
+> set -- 'a b' c; for i in "$@"; do echo "[$i]"; done; for i in $@; do echo "[$i]"; done; for i in "$*"; do echo "[$i]"; done; for i in x"$@"y; do echo "[$i]"; done
+[a b]
+[c]
+[a]
+[b]
+[c]
+[a b c]
+[xa b]
+[cy]
+status 0
+> set --; for i in "$@"; do echo "[$i]"; done; for i in "$*"; do echo "[$i]"; done; for i in "a$@"; do echo "[$i]"; done; for i in "$@$@"; do echo "[$i]"; done; for i in ""$@; do echo "[$i]"; done
+[]
+[a]
+[]
+[]
+status 0
+> set -- a b c d e f g h i j k; echo $10 ${10} ${11} ${#} $#; shift 10; echo $1
+a0 j k 11 11
+k
+status 0
+> echo `echo a` `echo \`echo b\`` "`echo "c d"`" `echo '\\\\x'` "`echo \"q\"`"; echo $(echo $(echo $(echo n)))
+a b c d \\x q
+n
+status 0
+> x=$(printf 'a\n\n\n'); echo "[$x]"; x=$(printf '\n\na'); echo "[$x]"; echo $(echo a; echo b) "$(echo a; echo b)"
+[a]
+[
+
+a]
+a b a
+b
+status 0
+> x=$(exit 5); echo $?; x=$(exit 5) y=1; echo $?; echo $(exit 5); echo $?; $(exit 6); echo $?; $(true); echo $?; x=$(exit 5) true; echo $?
+5
+5
+
+0
+6
+0
+0
+status 0
+> echo $(case a in a) echo x;; esac); echo $(case a in (a) echo y;; esac); echo "$(case a in a) echo ")";; esac)"
+x
+y
+)
+status 0
+> echo $( (echo a) ); echo $((echo a) ); echo $(# c¶echo d); echo $(cat <<E¶here )¶E¶)
+a
+a
+d
+here )
+status 0
+> a=1 b=$a; echo "[$b]"; a=2 b=$a c=$b; echo $a$b$c; a=x$(echo y)z; echo $a; a=$(echo 'p  q'); echo "$a"; =x; echo $?
+[1]
+222
+xyz
+p  q
+shell: =x: command not found
+127
+status 0
+> a='x y' b=c; echo $a$b; a= b=; echo "[$a$b]"; a=b=c; echo $a; a=b c=d echo $a; a+=1; echo $?
+x yc
+[]
+b=c
+b=c
+shell: a+=1: command not found
+127
+status 0
+> a=$(printf 'x\0y'); echo "$a" | od -c | head -1; printf 'a\0b' | od -c | head -1
+0000000   x  \n
+0000000   a  \0   b
+status 0
+> if echo a; [ 1 = 2 ]; then echo t; elif [ 1 = 1 ]; then echo e; fi; if ! false; then echo n; fi; while [ "$#" -gt 0 ]; do shift; done; echo $#
+a
+e
+n
+0
+status 0
+> f() { echo $# "$@"; return 3; }; f a 'b c'; echo $?; f; g() { f "$@" x; }; g 1; f() (exit 2); f; echo $?; f() { echo r; } > o; f; cat o
+2 a b c
+3
+0
+2 1 x
+2
+r
+status 0
+> f() { if [ $1 -gt 0 ]; then echo $1; f $(($1-1)); fi; }; f 3; f() { unset -f f; echo o; }; f; f 2>/dev/null; echo $?
+3
+2
+1
+o
+127
+status 0
+> f() { set -- x; echo $1; }; f a; echo $1; f() { shift; echo $1; }; f a b; echo $1; f() { echo $0; }; f
+x
+p1
+b
+p1
+../s.cm
+status 0
+> echo() { command echo "e:$@"; }; echo a; unset -f echo; echo b; f () { :; }; f; echo $?; f(){ :; }; f; echo $?
+e:a
+b
+0
+0
+status 0
+> export() { :; }; exit() { :; }; :() { echo x; }
+shell: syntax error at line 1: unexpected token
+status 2
+> true() { echo t; }; true; if() { :; }
+shell: syntax error at line 1: empty command list
+status 2
+> return() { :; }
+status 0
+> sleep 0; { sleep 0.1; echo late; } & echo first; wait; echo end; (sleep 0 & wait); echo $?; x=$!; [ "$x" ]; echo $?
+first
+late
+end
+0
+0
+status 0
+> sh -c 'trap "echo got; exit 3" TERM; kill -TERM $$; sleep 1; echo no'; echo $?; (trap 'echo sub' TERM; kill -TERM $(sh -c 'echo $PPID'); echo k); echo $?
+got
+3
+sub
+k
+0
+status 0
+> printf 'a\nb\n' | while read x; do echo "<$x>"; done; i=0; printf 'a\nb\n' | while read x; do i=$((i+1)); done; echo $i
+<a>
+<b>
+0
+status 0
+> printf 'a b\nc d\n' > f; while read x y; do echo "$y $x"; done < f; exec < f; read x; echo $x; cat
+b a
+d c
+a b
+c d
+status 0
+> PATH=/nosuch; ls; echo $?; PATH=; ls; echo $?; unset PATH; command -v ls; /bin/echo a
+shell: ls: command not found
+127
+shell: ls: command not found
+127
+a
+status 0
+> PATH=/nosuch:/usr/bin:/bin; ls / > /dev/null; echo $?; mkdir b; printf '#!/bin/sh\necho mine\n' > b/ls; chmod +x b/ls; PATH=b:$PATH; ls; hash -r; ls; PATH=/usr/bin:/bin ls
+0
+mine
+mine
+b
+status 0
+> > x; ./x; echo $?; chmod +x x; ./x; echo $?; mkdir d; ./d; echo $?; ./nosuch; echo $?; /; echo $?; ''; echo $?; printf 'echo s $0 $1\n' > y; chmod +x y; ./y a
+shell: ./x: permission denied
+126
+0
+shell: ./d: permission denied
+126
+shell: ./nosuch: command not found
+127
+shell: /: permission denied
+126
+shell: : command not found
+127
+s ./y a
+status 0
+> echo -n a; echo; echo -e 'a\tb'; echo 'a\tb'; echo -- a; echo - a; echo '' a ''; echo; echo 'a\c'; echo b; echo -E a; echo 'a\0101'
+a
+a	b
+a\tb
+-- a
+- a
+ a 
+
+a\c
+b
+a
+a\0101
+status 0
+> printf; echo $?; printf a; printf '%s\n' a b c; printf '%s %s\n' a b c; printf '%d\n' 0x10 010 "'a" '"b' -3; printf '\101\n'; printf 'a%%b\n'; printf '%s\n'; printf '%d\n'
+printf: usage: printf format [arguments]
+2
+aa
+b
+c
+a b
+c 
+16
+8
+97
+98
+-3
+A
+a%b
+
+0
+status 0
+> printf '%b\n' 'a\tb' 'c\0101' 'd\ce' f; echo; printf '%5d|%-5d|%05d|%+d|% d|%.3d\n' 1 2 3 4 5 6; printf '%c%c\n' abc d; printf '%*d|%-*d|\n' 5 1 5 2; printf '%.*s\n' 2 abc
+a	b
+cA
+d
+    1|2    |00003|+4| 5|006
+ad
+    1|2    |
+ab
+status 0
+> printf '%s' a > f; read x < f; echo $? $x; echo 'a b' > f; read x y z < f; echo "$x$y[$z]"; read < f; echo $?; read x y < /dev/null; echo "$?[$x][$y]"
+1 a
+ab[]
+0
+1[][]
+status 0
+> a() { echo a; }; b() { echo b; }; c() { echo c; }; unset -f a; d() { echo d; }; e() { echo eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; }; b; c; d; e; a
+b
+c
+d
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+shell: a: command not found
+status 127
+> f() { echo one; unset -f f; f() { echo two; }; echo still; }; f; f; unset -f f; f
+one
+still
+two
+shell: f: command not found
+status 127
+> n=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; eval "$n() { echo 63; }"; $n; eval "a$n() { echo 64; }"; echo $?
+63
+shell: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: name too long
+1
+status 0
+> i=0; while [ $i -lt 40 ]; do eval "f$i() { echo $i; }"; i=$((i+1)); done; f0; f39; unset -f f0 f20; f39; f38; f1; f20
+0
+39
+39
+38
+1
+shell: f20: command not found
+status 127
+> i=0; while [ $i -lt 40 ]; do eval "v$i=$i"; i=$((i+1)); done; unset v0 v5 v39; echo "$v0$v1$v5$v38$v39$v20"; v5=x; v0=y; echo $v0$v5$v37; f() { local v1=l new=n; echo $v1$new; }; f; echo $v1$new; v2=t echo a; echo $v2
+13820
+yx37
+ln
+1
+a
+2
+status 0
+> true() { echo mine; }; true; command true; unset -f true; true; echo $?; :() { echo no; }; :; echo $?
+shell: syntax error at line 1: unexpected token
+status 2

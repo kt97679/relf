@@ -141,45 +141,12 @@ VARIABLE LAST-STATUS   ( exit status of the last foreground command, decoded to 
 \ this file already requires for SHADOW{ itself.
 
 DEFER TREE-EVAL-CALL  \ eval's text, parsed and run as a tree
-VARIABLE SUPPRESS-EXEC?  \ true when an enclosing if's own then/else
-                          \ branch has already determined this whole
-                          \ region shouldn't execute anything (either
-                          \ because its own condition didn't permit
-                          \ this branch, or because an even further
-                          \ enclosing if was itself already
-                          \ suppressed). A suppressed region still
-                          \ needs to be *read* line by line, so a
-                          \ nested if/while inside it correctly
-                          \ consumes its own then/body/fi rather than
-                          \ having its "fi" mistaken for the enclosing
-                          \ if's own - it just must not actually run
-                          \ anything while doing so. Checked at every
-                          \ point that would otherwise execute a
-                          \ command (TRY-ASSIGNMENT, RUN-SIMPLE-OR-PIPELINE)
-                          \ rather than only gating whether
-                          \ RUN-TOKENIZED-CALL is invoked at all, which
-                          \ is what let a nested if inside a false
-                          \ branch go unparsed and corrupt the
-                          \ enclosing if's own fi/else detection -
-                          \ found by testing directly, not by
-                          \ inspection.
 0 LAST-STATUS !        ( defensive: don't rely on a VARIABLE's initial content )
 
 VARIABLE RETURN-PENDING?  \ true from the moment a "return" builtin
                            \ runs (see DISPATCH) until the innermost
                            \ still-executing function's own
                            \ RUN-FUNC-BODY notices and resets it.
-                           \ Checked alongside SUPPRESS-EXEC? in
-                           \ RUN-SIMPLE-OR-PIPELINE, so it short-
-                           \ circuits any further command in the same
-                           \ logical line regardless of ';'/'&&'/'||'
-                           \ structure - all of those eventually run
-                           \ their own piece through
-                           \ RUN-SIMPLE-OR-PIPELINE, the one place
-                           \ this needs to be checked, the same reason
-                           \ SUPPRESS-EXEC? is checked only there
-                           \ (and TRY-ASSIGNMENT) rather than at every
-                           \ splitting word individually.
 VARIABLE FUNC-DEPTH        \ how many RUN-FUNC-BODY calls are
                            \ currently on the way down (0 at the top
                            \ level) - "return" outside any function is
@@ -363,6 +330,10 @@ VARIABLE GL-ANY
   WHILE REPEAT
   GL-N @ GL-ANY @ ;
 
+: DIGITS-ONLY? ( c-addr u --- f )   \ at least one digit, and nothing else
+  DUP 0= IF 2DROP 0 EXIT THEN
+  OVER + SWAP DO I C@ 48 58 WITHIN 0= IF UNLOOP 0 EXIT THEN LOOP -1 ;
+
 VARIABLE PARSE-N
 
 : PARSE-DECIMAL ( c-addr u --- n )
@@ -537,9 +508,9 @@ CREATE EMPTY-CSTR CSTR," "
 \ hashes (DASH.md). SHVAR-INDEX is open addressing over the
 \ table: each slot holds a variable's number plus one, or 0; it is at
 \ least twice the table's capacity, so never more than half full. An
-\ added variable is inserted; a removal (which moves the last entry) or
-\ a growing table marks the index stale, and the next lookup rebuilds
-\ it. SHVAR-HASHES keeps each name's hash, so most slots are rejected
+\ added variable is inserted, a removed one taken out - until 1008 a
+\ removal, which every function's `local` is, had the next lookup build
+\ all of it again; a growing table still does. SHVAR-HASHES keeps each name's hash, so most slots are rejected
 \ without comparing names.
 256 CONSTANT INDEX-START
 INDEX-START CELLS BUFFER: SHVAR-INDEX
@@ -559,6 +530,12 @@ VARIABLE SHVAR-INDEX-OK?    0 SHVAR-INDEX-OK? !
   DUP CELLS SHVAR-HASHES + @ IDX-MASK AND
   BEGIN DUP IDX-SLOT @ WHILE 1+ IDX-MASK AND REPEAT
   IDX-SLOT SWAP 1+ SWAP ! ;
+: INDEX-FIND ( i --- k )   \ the slot variable i is in
+  DUP CELLS SHVAR-HASHES + @ IDX-MASK AND
+  BEGIN DUP IDX-SLOT @ 2 PICK 1+ <> WHILE 1+ IDX-MASK AND REPEAT NIP ;
+: INDEX-REMOVE ( i --- )   \ out of its slot; those after it, up to an empty one, put in again
+  INDEX-FIND  0 OVER IDX-SLOT !
+  BEGIN 1+ IDX-MASK AND DUP IDX-SLOT @ ?DUP WHILE 0 2 PICK IDX-SLOT !  1- INDEX-INSERT REPEAT DROP ;
 : INDEX-REBUILD ( --- )
   INDEX-START BEGIN DUP SHVAR-CAP @ 2* < WHILE 2* REPEAT
   DUP CELLS ENSURE-BUFFER SHVAR-INDEX
@@ -610,9 +587,9 @@ VARIABLE SVV-NEW
   SHVAR-NAMES SHVAR-COUNT @ SHVAR-NAME-MAX CTABLE-FIND ;
 
 : FIND-SHVAR ( name-addr --- i | -1 )   \ through the index
-  \ Up to eight variables a scan is cheaper than hashing the name - the
-  \ loop benchmark ran 9% slower through the index alone.
-  SHVAR-COUNT @ 8 > 0= IF FIND-SHVAR-SCAN EXIT THEN
+  \ Up to a hundred or so the primitive's scan is cheaper than hashing
+  \ the name in Forth (1008; it was eight, measured when both were).
+  SHVAR-COUNT @ 128 > 0= IF FIND-SHVAR-SCAN EXIT THEN
   SHVAR-INDEX-OK? @ 0= IF INDEX-REBUILD THEN
   DUP NAME-HASH                             ( name h )
   DUP IDX-MASK AND                          ( name h k )
@@ -821,7 +798,9 @@ VARIABLE RU#
   FIND-SHVAR
   DUP -1 = IF DROP EXIT THEN
   DUP CELLS SHVAR-VALS + @ ?DUP IF FREE DROP THEN
+  SHVAR-INDEX-OK? @ IF DUP INDEX-REMOVE THEN
   SHVAR-COUNT @ 1- 2DUP <> IF              ( i last )
+    SHVAR-INDEX-OK? @ IF OVER 1+ OVER INDEX-FIND IDX-SLOT ! THEN
     \ The last entry moves into the hole - its readonly flag too,
     \ which until Iteration 252 stayed behind.
     DUP SHVAR-NAME-SLOT 2 PICK SHVAR-NAME-SLOT SHVAR-NAME-MAX MOVE
@@ -831,7 +810,6 @@ VARIABLE RU#
     DUP SHVAR-NOENV + C@       2 PICK SHVAR-NOENV + C!
     DUP CELLS SHVAR-HASHES + @ 2 PICK CELLS SHVAR-HASHES + !
   THEN
-  0 SHVAR-INDEX-OK? !
   \ The last slot is free now: no block, so the next variable to take
   \ it allocates its own instead of freeing one it does not own.
   0 OVER CELLS SHVAR-VALS + !  0 OVER CELLS SHVAR-VCAPS + !
@@ -1180,8 +1158,7 @@ NAME-TABLE-FILL
 \ so no new quote-tracking is needed here at all.
 \ ==================================================================
 
-VARIABLE IFS-RUN-START       \ where the current run of IFS whitespace began
-VARIABLE AFTER-RUN-BREAK?    \ ... and a quoted break has already split it
+VARIABLE AFTER-RUN-BREAK?    \ a quoted break has already split the current run of IFS whitespace
 VARIABLE QUOTE-IN-RUN?       \ quoting happened while whitespace was pending
 VARIABLE QUOTE-BEFORE-RUN?   \ ... or before it, in this same field
 VARIABLE IFS-SPLIT-PENDING?  \ true once an IFS character has been
@@ -1289,17 +1266,13 @@ VARIABLE IFS-CACHED?
   THEN ;
 
 VARIABLE PATTERN-CAPTURE?   \ a trim's pattern is being captured (EMIT-QUOTED)
-VARIABLE QUOTE-DEPTH        \ inside real double quotes
-
 \ Quoted characters in a trim's pattern are literal (XCU 2.6.2): while
-\ one is captured, a quoted * ? [ or \ is written with a backslash before
-\ it, and the trim matches with GM-ESCAPES? on. QUOTE-DEPTH counts real
-\ double quotes, which CAPTURE-BRACED-WORD's forced IN-DQ-CONTEXT? hides.
+\ one is captured, a quoted * ? [ ] \ ! ^ or - (] and - since 1008: a
+\ member of a bracket, no end and no range) is written with a backslash before it.
 \ (Iteration 273: `${x#*\*}` and `${z#\[ab\]}` treated them as patterns.)
 : EMIT-QUOTED ( c --- )
   PATTERN-CAPTURE? @ IF
-    DUP 42 = OVER 63 = OR OVER 91 = OR OVER 92 = OR
-    OVER 33 = OR OVER 94 = OR IF 92 EMIT-TOK-CHAR THEN
+    S" *?[]\!^-" 2 PICK SCAN NIP IF 92 EMIT-TOK-CHAR THEN
   THEN
   EMIT-TOK-CHAR ;
 
@@ -1325,6 +1298,8 @@ VARIABLE OPT-STDIN     \ commands read from standard input: `s` in $- (713)
 VARIABLE OPT-NOTIFY    \ set -b: the same - a finished job is reported at the
                        \ next prompt either way (Iteration 386)
 VARIABLE OPT-ERREXIT
+VARIABLE OPT-HASHALL   \ set -h: accepted - a command's path is remembered either way (1008)
+VARIABLE OPT-IGNOREEOF \ set -o ignoreeof: ^D at a prompt does not leave the shell (1008)
 VARIABLE OPT-NOUNSET
 VARIABLE OPT-XTRACE
 VARIABLE OPT-NOGLOB
@@ -1397,8 +1372,7 @@ VARIABLE XE-NOSPLIT?      \ capturing a word as a string: no field splitting
   \ Like EMIT-TOK-CHAR, but for a character coming from an unquoted
   \ expansion result, subject to IFS field splitting.
   IN-DQ-CONTEXT? @ TOKEN-IS-ASSIGN-PREFIX? OR IF
-    QUOTE-DEPTH @ IF EMIT-QUOTED ELSE EMIT-TOK-CHAR THEN
-    EXIT
+    EMIT-TOK-CHAR EXIT
   THEN
   \ Where a word is captured whole - a `case` subject (Iteration 423) - an
   \ IFS character is an ordinary one: `set -- ' lead'; case $@ in` has
@@ -1425,7 +1399,6 @@ VARIABLE XE-NOSPLIT?      \ capturing a word as a string: no field splitting
         TOK-OUT @ ARGV ARGC @ CELLS + @ <> QUOTE-BEFORE-RUN? @ OR AND IF
           IFS-SPLIT-HERE
           0 QUOTE-IN-RUN? !
-          TOK-OUT @ OUT-BASE - IFS-RUN-START !
           \ the whitespace after the break is still a delimiter, so the
           \ next content starts a field of its own even though this one
           \ is empty
@@ -1434,7 +1407,6 @@ VARIABLE XE-NOSPLIT?      \ capturing a word as a string: no field splitting
       ELSE
         -1 IFS-SPLIT-PENDING? !
         0 QUOTE-IN-RUN? !
-        TOK-OUT @ OUT-BASE - IFS-RUN-START !
       THEN
     ELSE
       IFS-SPLIT-HERE
@@ -1755,513 +1727,67 @@ VARIABLE CMDSUB-PID
   0= UNTIL ;
 
 \ ==================================================================
-\ The body arena
-\ ==================================================================
-\ Defined here rather than down with while/for because the replay
-\ machinery below is its first user - the same file-ordering care the
-\ deferred-word patches elsewhere in this file exist for.
-
-4096 CONSTANT BODY-ARENA-INIT
-
-VARIABLE BODY-ARENA-BASE    \ heap address, 0 until first use
-VARIABLE BODY-ARENA-SIZE    \ current capacity in bytes
-VARIABLE BODY-ARENA-TOP     \ bump pointer, an OFFSET not an address
-VARIABLE BA-NEED
-VARIABLE BA-NEWSIZE
-
-: BODY@ ( offset --- addr )  BODY-ARENA-BASE @ + ;
-
-: BODY-GROW ( needed --- )
-  \ Grow (or first create) the arena to at least `needed` bytes,
-  \ doubling so repeated growth stays amortized. RESIZE is allowed to
-  \ MOVE the block - measured, not assumed: growing a blocked
-  \ allocation past glibc's mmap threshold relocates it nearly every
-  \ time. That is safe here precisely because nothing outside holds a
-  \ raw pointer into the arena; everything holds an offset and goes
-  \ through BODY@.
-  SHADOW{ BA-NEED }
-  BODY-ARENA-SIZE @ DUP 0= IF DROP BODY-ARENA-INIT THEN BA-NEWSIZE !
-  BEGIN BA-NEWSIZE @ BA-NEED @ < WHILE
-    BA-NEWSIZE @ 2 * BA-NEWSIZE !
-  REPEAT
-  BODY-ARENA-BASE @ 0= IF
-    BA-NEWSIZE @ ALLOCATE ABORT" shell: body arena out of memory"
-  ELSE
-    BODY-ARENA-BASE @ BA-NEWSIZE @ RESIZE ABORT" shell: body arena out of memory"
-  THEN
-  BODY-ARENA-BASE !
-  BA-NEWSIZE @ BODY-ARENA-SIZE ! ;
-
-: BODY-ALLOC ( n --- offset )
-  BODY-ARENA-TOP @ SWAP OVER +            ( old new )
-  DUP BODY-ARENA-SIZE @ > IF DUP BODY-GROW THEN
-  BODY-ARENA-TOP !                        ( old )
-  ;
-
-\ ==================================================================
-\ Arithmetic expansion: $((expression)) - a real, precedence-climbing
-\ recursive-descent expression grammar (each level below binds
-\ tighter than the one above it, matching C/POSIX precedence):
-\   AE-OR   := AE-AND ( "||" AE-AND )*
-\   AE-AND  := AE-EQ ( "&&" AE-EQ )*
-\   AE-EQ   := AE-REL ( ("=="|"!=") AE-REL )*
-\   AE-REL  := AE-ADD ( ("<"|">"|"<="|">=") AE-ADD )*
-\   AE-ADD  := AE-MUL ( ("+"|"-") AE-MUL )*
-\   AE-MUL  := AE-PRIMARY ( ("*"|"/"|"%") AE-PRIMARY )*
-\   AE-PRIMARY := NUMBER | NAME | "(" AE-OR ")" | ("-"|"+"|"!") AE-PRIMARY
-\ Scope limits, all deliberate: no bitwise operators (&, |, ^, <<, >>,
-\ ~), no ternary (?:), no assignment forms (=, +=, etc.) or ++/--
-\ within the expression, no octal/hex literals (decimal only). A
-\ variable that's unset, or whose value doesn't start with an optional
-\ '-' followed by digits, is treated as 0 - matching how POSIX
-\ arithmetic treats a non-numeric operand as an error in principle,
-\ but this shell's own established style favors a harmless fallback
-\ over a hard error throughout (see LOOKUP-VAR/EMIT-DECIMAL and
-\ friends elsewhere in this file). Operates on ARITH-BUF, a private
-\ copy of the expression text (extracted by EXPAND-ARITH below,
-\ tracking paren depth so a nested "(...)" inside the expression
-\ itself isn't mistaken for the arithmetic expansion's own closing
-\ "))"), with its own AE-POS/AE-END position tracking, entirely
-\ separate from the main tokenizer's own TOK-POS/TOK-END - this
-\ evaluator has no awareness of quoting, $VAR expansion, or anything
-\ else about the outer command line at all, only of the extracted
-\ expression text itself.
+\ Arithmetic expansion: $((expression)), XCU 2.6.4. Written anew in Iteration 1008: twelve words, one an operator
+\ level, had each their own loop, and what none of them took was passed over in silence - `$((1 2))` was 1,
+\ `$((5 ** 2))` 0 - while a variable's value was read as decimal digits whatever it held: x=0x1f; $((x)) gave 7264,
+\ x=abc 5451, x=' 7' -214. Now one loop climbs a table of precedences, what is left over is a syntax error, and a
+\ variable's value is a constant as written in the expression, a sign before it and blanks round it, or an error,
+\ as dash has it.
+\
+\ The operators are C's: , = op= ?: || && | ^ & == != < <= > >= << >> + - * / % and ! ~ + - ++ --. Constants are
+\ C's too - 0x hexadecimal, 0 octal - and base#digits, up to 36. A blank expression is 0, as in bash (dash calls it
+\ an error, POSIX does not say), as an unset variable is.
 \ ==================================================================
 
-256 BUFFER: ARITH-BUF
-VARIABLE AE-POS
-VARIABLE AE-END
+: AE-DIGIT? ( c --- f )   48 - 10 U< ;
 
-: AE-SKIP-WS ( --- )
-  BEGIN
-    AE-POS @ AE-END @ < IF AE-POS @ C@ WS? ELSE 0 THEN
-  WHILE
-    AE-POS @ 1+ AE-POS !
-  REPEAT ;
-
-: AE-DIGIT? ( c --- f )
-  DUP 48 < 0= SWAP 58 < AND ;
-
-: HEX-DIGIT ( c --- n | -1 )   \ also printf's and echo's (Iteration 510: HEX-DIGIT was a copy)
+: HEX-DIGIT ( c --- n | -1 )   \ printf's and echo's
   DUP 48 - 10 U< IF 48 - EXIT THEN
   32 OR DUP 97 - 6 U< IF 87 - EXIT THEN
   DROP -1 ;
 
 VARIABLE EXPANSION-FAILED?   \ an expansion error: the command must not run
-VARIABLE AE-BASE
+VARIABLE AE-S       \ the expression, a C string
+VARIABLE AE-P       \ where reading is
+VARIABLE AE-QUIET   \ >0: in a part whose value is not wanted, as 1 ? 2 : 1/0's end - no assignment, no wrong value
+
+: AE-FAIL ( c-addr u --- )   \ an error, said once; what is left is passed over. It ends a script (XCU 2.8.1)
+  EXPANSION-FAILED? @ IF 2DROP ELSE
+    S" shell: $((" ERR-TYPE  AE-S @ ERR-CSTR  S" )): " ERR-TYPE  ERR-TYPE  ERR-NL THEN
+  -1 EXPANSION-FAILED? !  -1 UNSET-FATAL? !  AE-P @ DUP CSTRLEN + AE-P ! ;
+
+: AE-C ( --- c )   AE-P @ C@ ;
+: AE-GO ( --- )   1 AE-P +! ;
+: AE-NEXT ( --- c )   BEGIN AE-C 1 33 WITHIN WHILE AE-GO REPEAT AE-C ;   \ past blanks and line ends
+
 : AE-BASE-DIGIT ( c --- n | -1 )   \ 0-9 a-z A-Z, for `base#digits`
   DUP 48 - 10 U< IF 48 - EXIT THEN
-  DUP 97 - 26 U< IF 97 - 10 + EXIT THEN
-  DUP 65 - 26 U< IF 65 - 10 + EXIT THEN
+  32 OR DUP 97 - 26 U< IF 87 - EXIT THEN
   DROP -1 ;
+: AE-DIGITS ( base --- n )
+  >R 0 BEGIN AE-C AE-BASE-DIGIT DUP R@ U< WHILE SWAP R@ * + AE-GO REPEAT DROP  R> DROP ;
+: AE-NUMBER ( --- n f )   \ f: at least a digit, and no letter or digit after it - 09, 0x, 1a are none
+  10  AE-C 48 = IF DROP 8  AE-P @ 1+ C@ 32 OR 120 = IF DROP 16  2 AE-P +! THEN THEN
+  AE-P @ >R  AE-DIGITS
+  AE-C 35 = OVER 2 37 WITHIN AND IF  AE-GO  R> DROP AE-P @ >R  AE-DIGITS  THEN     \ 2#101 (331)
+  R> AE-P @ <>  AE-C NAME-CHAR? 0= AND ;
 
-: AE-PARSE-NUMBER ( --- n )
-  \ C's constants, as POSIX asks (XCU 2.6.4): 0x.. hexadecimal, a leading
-  \ 0 octal, otherwise decimal. Only decimal was read until Iteration
-  \ 286, so `$(( 010 + 0x10 ))` came to 10 rather than 24.
-  10 AE-BASE !
-  AE-POS @ C@ 48 = IF
-    AE-POS @ 1+ AE-END @ < IF AE-POS @ 1+ C@ 32 OR 120 = ELSE 0 THEN IF
-      16 AE-BASE !  AE-POS @ 2 + AE-POS !
-    ELSE
-      8 AE-BASE !   AE-POS @ 1+ AE-POS !
-    THEN
-  THEN
-  0
-  BEGIN
-    AE-POS @ AE-END @ < IF AE-POS @ C@ HEX-DIGIT ELSE -1 THEN
-    DUP 0< 0= OVER AE-BASE @ < AND
-  WHILE
-    SWAP AE-BASE @ * +
-    AE-POS @ 1+ AE-POS !
-  REPEAT DROP
-  \ `09` is not an octal constant: both references reject it
-  \ `base#digits` (Iteration 331): the number just read was the base,
-  \ and this took it for the whole value - `$((2#101))` gave 2.
-  AE-POS @ AE-END @ < IF
-    AE-POS @ C@ 35 = IF
-      DUP 2 < 0= OVER 37 < AND IF   \ a base between 2 and 36
-        AE-BASE !
-        AE-POS @ 1+ AE-POS !
-        0
-        BEGIN
-          AE-POS @ AE-END @ < IF AE-POS @ C@ AE-BASE-DIGIT ELSE -1 THEN
-          DUP 0< 0= OVER AE-BASE @ < AND
-        WHILE
-          SWAP AE-BASE @ * +
-          AE-POS @ 1+ AE-POS !
-        REPEAT DROP
-        EXIT
-      THEN
-    THEN
-  THEN
-  AE-POS @ AE-END @ < IF
-    AE-POS @ C@ HEX-DIGIT 0< 0= IF
-      S" shell: bad arithmetic constant" ERR-TYPE ERR-NL
-      -1 EXPANSION-FAILED? !  -1 UNSET-FATAL? !   \ fatal too (427)
-    THEN
-  THEN ;
-64 BUFFER: AE-VARNAME-BUF
-VARIABLE AE-VN-LEN
+: AE-VALUE ( c-addr --- n )   \ a variable's: a constant, or blank, 0
+  AE-P @ >R  DUP AE-P !
+  AE-NEXT 0= IF DROP R> AE-P !  0 EXIT THEN
+  AE-C 45 =  DUP AE-C 43 = OR IF AE-GO THEN                       ( value neg? )
+  AE-NUMBER  AE-NEXT 0= AND  R> AE-P !
+  IF SWAP IF NEGATE THEN NIP EXIT THEN  2DROP
+  AE-QUIET @ EXPANSION-FAILED? @ OR 0= IF  S" shell: " ERR-TYPE ERR-CSTR S" : not a number in $((" ERR-TYPE
+    AE-S @ ERR-CSTR S" ))" ERR-TYPE ERR-NL  -1 EXPANSION-FAILED? ! 0 0 AE-FAIL  ELSE DROP THEN  0 ;
 
-: AE-READ-VARNAME ( --- )
-  0 AE-VN-LEN !
-  BEGIN
-    AE-POS @ AE-END @ < IF AE-POS @ C@ NAME-CHAR? ELSE 0 THEN
-  WHILE
-    AE-POS @ C@ AE-VARNAME-BUF AE-VN-LEN @ + C!
-    AE-VN-LEN @ 1+ AE-VN-LEN !
-    AE-POS @ 1+ AE-POS !
-  REPEAT
-  0 AE-VARNAME-BUF AE-VN-LEN @ + C! ;
-
-: AE-LOOKUP-NUMERIC ( --- n )
-  \ An unset variable, or one whose value isn't itself a (possibly
-  \ "-"-prefixed) run of digits, is treated as 0.
-  AE-VARNAME-BUF LOOKUP-VAR DUP 0= IF
-    DROP 0
-  ELSE
-    DUP C@ 45 = IF
-      1+ DUP CSTRLEN PARSE-DECIMAL NEGATE
-    ELSE
-      \ A leading `+` is as valid as a leading `-`: `p=+1; $((p))`
-      \ is 1, and read as characters it was -49 (Iteration 380).
-      DUP C@ 43 = IF 1+ THEN
-      DUP CSTRLEN PARSE-DECIMAL
-    THEN
-  THEN ;
-
-: AE-BOOL-TO-INT ( f --- n )  \ Forth's own -1/0 boolean convention to
-                                \ POSIX arithmetic's 1/0
-  NEGATE ;
-: AE-TRUTHY? ( n --- f )  0= 0= ;
-
-: AE-MUL-OP? ( c --- f )
-  DUP 42 = OVER 47 = OR SWAP 37 = OR ;
-
-: AE-ADD-OP? ( c --- f )
-  DUP 43 = SWAP 45 = OR ;
-
-DEFER AE-OR-CALL   \ AE-PRIMARY (a parenthesized subexpression is a
-                      \ full expression in its own right) and AE-OR
-                      \ (the top of the grammar) are mutually
-                      \ recursive across several intervening levels -
-                      \ rather than defining all seven levels as one
-                      \ giant, deeply-nested word, AE-PRIMARY reaches
-                      \ AE-OR through this deferred call, patched
-                      \ right after AE-OR itself is defined below.
-
-VARIABLE AE-QUIET   \ >0: in the branch of ?: whose value is discarded
-
-32 BUFFER: AE-NUMBUF
-VARIABLE AE-SN-NAME
-
-: AE-STORE-NUMBER ( c-addr n --- )   \ name = n, as an assignment would
-  \ Formats the number here rather than with N>STR, which is defined
-  \ further down with the rest of the assignment machinery.
-  AE-QUIET @ IF 2DROP EXIT THEN
-  SWAP AE-SN-NAME !
-  DUP 0< >R ABS 0 <# #S R> IF 45 HOLD THEN #>   ( a u )
-  DUP >R AE-NUMBUF SWAP MOVE
-  0 AE-NUMBUF R> + C!
-  AE-SN-NAME @ AE-NUMBUF SET-SHVAR ;
-
-: AE-NO-OPERAND ( --- 0 )   \ an operator with nothing after it
-  \ `$((1 +))`, `$((-))`, `$((--))` and `$(( () ))` were 1, 0, -1 and 0;
-  \ they are syntax errors in dash and bash, and an expansion error ends
-  \ a non-interactive shell (Iteration 440, yash arith-p.tst:367). Said
-  \ once, however deep the recursion that found it.
-  EXPANSION-FAILED? @ 0= IF
-    S" shell: arithmetic: an operand is missing" ERR-TYPE ERR-NL
-  THEN
-  -1 EXPANSION-FAILED? !  -1 UNSET-FATAL? !  0 ;
-
-: AE-PREFIX-STEP ( up? --- n )   \ ++a / --a: assign, then yield
-  AE-POS @ 2 + AE-POS !
-  AE-SKIP-WS
-  AE-POS @ C@ 36 = IF AE-POS @ 1+ AE-POS ! THEN
-  AE-READ-VARNAME
-  AE-VARNAME-BUF C@ 0= IF DROP AE-NO-OPERAND EXIT THEN   \ `--` alone (440)
-  AE-LOOKUP-NUMERIC
-  SWAP IF 1+ ELSE 1- THEN
-  DUP AE-VARNAME-BUF SWAP AE-STORE-NUMBER ;
-
-: AE-PRIMARY ( --- n )
-  AE-SKIP-WS
-  AE-POS @ AE-END @ < 0= IF AE-NO-OPERAND EXIT THEN
-  AE-POS @ C@ 41 = IF AE-NO-OPERAND EXIT THEN   \ `()`, or an operator before `)`
-  AE-POS @ C@ 40 = IF                    ( '(' )
-    AE-POS @ 1+ AE-POS !
-    AE-OR-CALL
-    AE-SKIP-WS
-    AE-POS @ AE-END @ < IF AE-POS @ C@ 41 = IF AE-POS @ 1+ AE-POS ! THEN THEN
-    EXIT
-  THEN
-  \ `++a` and `--a` assign before yielding the value
-  AE-POS @ 1+ AE-END @ < IF
-    AE-POS @ C@ DUP 43 = SWAP 45 = OR
-    AE-POS @ C@ AE-POS @ 1+ C@ = AND IF
-      AE-POS @ C@ 43 = AE-PREFIX-STEP EXIT
-    THEN
-  THEN
-  AE-POS @ C@ 45 = IF                    ( unary '-' )
-    AE-POS @ 1+ AE-POS !
-    RECURSE NEGATE
-    EXIT
-  THEN
-  AE-POS @ C@ 43 = IF                    ( unary '+' )
-    AE-POS @ 1+ AE-POS !
-    RECURSE
-    EXIT
-  THEN
-  AE-POS @ C@ 33 = IF                    ( unary '!' logical not )
-    AE-POS @ 1+ AE-POS !
-    RECURSE AE-TRUTHY? 0= AE-BOOL-TO-INT
-    EXIT
-  THEN
-  AE-POS @ C@ 126 = IF                   ( unary '~' bitwise not )
-    AE-POS @ 1+ AE-POS !
-    RECURSE INVERT
-    EXIT
-  THEN
-  AE-POS @ C@ AE-DIGIT? IF
-    AE-PARSE-NUMBER
-    EXIT
-  THEN
-  \ "$((  $a + 2 ))" - a '$' before a name inside an arithmetic
-  \ expression. The text reaches here unexpanded, because
-  \ NORMALIZE-OPERATORS copies a $((...)) region verbatim, so the
-  \ sigil is simply skipped: POSIX allows a variable to be written
-  \ with or without it here and both mean the same thing.
-  AE-POS @ C@ 36 = IF AE-POS @ 1+ AE-POS ! THEN
-  AE-READ-VARNAME
-  AE-LOOKUP-NUMERIC
-  \ `a++` and `a--` (Iteration 331): these parsed as a variable followed
-  \ by two unary signs and assigned nothing, so `$((a++))` left a alone.
-  AE-POS @ 1+ AE-END @ < IF
-    AE-POS @ C@ DUP 43 = SWAP 45 = OR
-    AE-POS @ C@ AE-POS @ 1+ C@ = AND IF
-      AE-POS @ C@ 43 = IF DUP 1+ ELSE DUP 1- THEN
-      AE-VARNAME-BUF SWAP AE-STORE-NUMBER
-      AE-POS @ 2 + AE-POS !
-    THEN
-  THEN ;
-
-
-
-: AE-DIV ( n1 n2 --- quot rem )
-\ Division as C and POSIX arithmetic do it: the quotient truncated
-\ toward zero (SM/REM - the kernel's / floors, so $((-7/2)) was -4).
-\ A zero divisor is reported and gives 0; it used to reach the CPU's
-\ divide and kill the shell with SIGFPE (Iteration 257).
-  DUP 0= IF
-    AE-QUIET @ IF 2DROP 0 0 EXIT THEN         \ `1?2:1/0` must not complain
-    2DROP S" shell: division by zero" ERR-TYPE ERR-NL
-    \ An expansion error ends a non-interactive shell (XCU 2.8.1), as
-    \ `${x?}` and `set -u` already did; this one only failed the
-    \ command, so a script ran on past it - into an infinite loop, in
-    \ the case tools/crashfuzz.py found (Iteration 427).
-    -1 EXPANSION-FAILED? !  -1 UNSET-FATAL? !
-    0 0 EXIT
-  THEN
-  SWAP S>D ROT SM/REM SWAP ;
-
-: AE-MUL ( --- n )
-  AE-PRIMARY
-  BEGIN
-    AE-SKIP-WS
-    AE-POS @ AE-END @ < IF AE-POS @ C@ AE-MUL-OP? ELSE 0 THEN
-  WHILE
-    AE-POS @ C@
-    DUP 42 = IF
-      DROP AE-POS @ 1+ AE-POS ! AE-PRIMARY *
-    ELSE DUP 47 = IF
-      DROP AE-POS @ 1+ AE-POS ! AE-PRIMARY AE-DIV DROP
-    ELSE
-      DROP AE-POS @ 1+ AE-POS ! AE-PRIMARY AE-DIV SWAP DROP
-    THEN THEN
-  REPEAT ;
-
-: AE-ADD ( --- n )
-  AE-MUL
-  BEGIN
-    AE-SKIP-WS
-    AE-POS @ AE-END @ < IF AE-POS @ C@ AE-ADD-OP? ELSE 0 THEN
-  WHILE
-    AE-POS @ C@ 43 = IF
-      AE-POS @ 1+ AE-POS ! AE-MUL +
-    ELSE
-      AE-POS @ 1+ AE-POS ! AE-MUL -
-    THEN
-  REPEAT ;
-
-VARIABLE AE-SH-C
-
-: AE-SHIFT-OP? ( --- f )   \ "<<" or ">>" at AE-POS?
-  AE-POS @ 1+ AE-END @ < 0= IF 0 EXIT THEN
-  AE-POS @ C@ AE-SH-C !
-  AE-SH-C @ 60 = AE-SH-C @ 62 = OR
-  AE-POS @ 1+ C@ AE-SH-C @ = AND ;
-
-: AE-ARSHIFT ( n k --- n' )
-  \ An arithmetic shift: `-14 >> 3` is -2, not a huge positive number.
-  \ Forth's RSHIFT is logical, so the sign bit was shifted in as data
-  \ (Iteration 380). A floored division by two to the k, which is what
-  \ an arithmetic right shift is.
-  1 SWAP LSHIFT DUP 0= IF 2DROP 0 EXIT THEN
-  SWAP S>D ROT FM/MOD NIP ;
-
-: AE-SHIFT ( --- n )
-  \ C/POSIX precedence: shifts bind tighter than the relational
-  \ operators and looser than "+"/"-". AE-REL below now calls this
-  \ instead of AE-ADD, and must not mistake "<<" for "<".
-  AE-ADD
-  BEGIN
-    AE-SKIP-WS
-    AE-SHIFT-OP?
-  WHILE
-    AE-POS @ C@ 60 = IF
-      AE-POS @ 2 + AE-POS !  AE-ADD LSHIFT
-    ELSE
-      AE-POS @ 2 + AE-POS !  AE-ADD AE-ARSHIFT
-    THEN
-  REPEAT ;
-
-: AE-REL ( --- n )
-  \ "<="/">=" checked by matching the leading '<'/'>' first, then
-  \ peeking one further character for a following '=' - matching how
-  \ AE-EQ itself distinguishes "==<"/"!=" from a bare '='/'!' (which
-  \ don't appear in this grammar at all, so a bare one is simply not
-  \ matched by anything here and left for the caller to report as an
-  \ unmatched trailing character, the same sparse-error-handling style
-  \ used throughout this shell).
-  AE-SHIFT
-  BEGIN
-    AE-SKIP-WS
-    AE-POS @ AE-END @ < IF
-      AE-POS @ C@ DUP 60 = SWAP 62 = OR
-      AE-SHIFT-OP? 0= AND
-    ELSE 0 THEN
-  WHILE
-    AE-POS @ C@ 60 = IF                      ( starts with '<' )
-      AE-POS @ 1+ AE-POS !
-      AE-POS @ AE-END @ < AE-POS @ C@ 61 = AND IF
-        AE-POS @ 1+ AE-POS !
-        AE-SHIFT SWAP < 0= AE-BOOL-TO-INT     ( "<=" )
-      ELSE
-        AE-SHIFT < AE-BOOL-TO-INT             ( "<" )
-      THEN
-    ELSE                                       ( starts with '>' )
-      AE-POS @ 1+ AE-POS !
-      AE-POS @ AE-END @ < AE-POS @ C@ 61 = AND IF
-        AE-POS @ 1+ AE-POS !
-        AE-SHIFT < 0= AE-BOOL-TO-INT           ( ">=" )
-      ELSE
-        AE-SHIFT SWAP < AE-BOOL-TO-INT         ( ">" )
-      THEN
-    THEN
-  REPEAT ;
-
-: AE-EQ ( --- n )
-  AE-REL
-  BEGIN
-    AE-SKIP-WS
-    AE-POS @ AE-END @ < IF
-      AE-POS @ C@ DUP 61 = SWAP 33 = OR
-      AE-POS @ 1+ AE-END @ < IF AE-POS @ 1+ C@ 61 = ELSE 0 THEN AND
-    ELSE 0 THEN
-  WHILE
-    AE-POS @ C@ 61 = IF
-      AE-POS @ 2 + AE-POS !
-      AE-REL = AE-BOOL-TO-INT
-    ELSE
-      AE-POS @ 2 + AE-POS !
-      AE-REL = 0= AE-BOOL-TO-INT
-    THEN
-  REPEAT ;
-
-VARIABLE AE-BIT-C
-
-: AE-SINGLE-OP? ( c --- f )
-  \ Is character c present at AE-POS and NOT doubled? Distinguishes
-  \ the bitwise "&"/"|" from the logical "&&"/"||", which bind looser
-  \ and are handled further out.
-  AE-BIT-C !
-  AE-POS @ AE-END @ < 0= IF 0 EXIT THEN
-  AE-POS @ C@ AE-BIT-C @ = 0= IF 0 EXIT THEN
-  AE-POS @ 1+ AE-END @ < IF AE-POS @ 1+ C@ AE-BIT-C @ <> ELSE -1 THEN ;
-
-: AE-BITAND ( --- n )
-  AE-EQ
-  BEGIN AE-SKIP-WS 38 AE-SINGLE-OP? WHILE
-    AE-POS @ 1+ AE-POS !  AE-EQ AND
-  REPEAT ;
-
-: AE-BITXOR ( --- n )
-  AE-BITAND
-  BEGIN
-    AE-SKIP-WS
-    AE-POS @ AE-END @ < IF AE-POS @ C@ 94 = ELSE 0 THEN
-  WHILE
-    AE-POS @ 1+ AE-POS !  AE-BITAND XOR
-  REPEAT ;
-
-: AE-BITOR ( --- n )
-  AE-BITXOR
-  BEGIN AE-SKIP-WS 124 AE-SINGLE-OP? WHILE
-    AE-POS @ 1+ AE-POS !  AE-BITXOR OR
-  REPEAT ;
-
-: AE-AND ( --- n )
-  AE-BITOR
-  BEGIN
-    AE-SKIP-WS
-    AE-POS @ AE-END @ < AE-POS @ 1+ AE-END @ < AND IF
-      AE-POS @ C@ 38 = AE-POS @ 1+ C@ 38 = AND
-    ELSE 0 THEN
-  WHILE
-    AE-POS @ 2 + AE-POS !
-    \ `&&` evaluates its right operand only when the left is true, so
-    \ `x=0; $((x && 1/0))` is 0 rather than a complaint. The right side
-    \ is still PARSED, to move the cursor past it, with AE-QUIET set -
-    \ the same flag the untaken branch of `?:` uses (Iteration 380).
-    AE-TRUTHY? IF
-      AE-BITOR AE-TRUTHY? AE-BOOL-TO-INT
-    ELSE
-      1 AE-QUIET +!  AE-BITOR DROP  -1 AE-QUIET +!
-      0
-    THEN
-  REPEAT ;
-
-: AE-OR ( --- n )
-  AE-AND
-  BEGIN
-    AE-SKIP-WS
-    AE-POS @ AE-END @ < AE-POS @ 1+ AE-END @ < AND IF
-      AE-POS @ C@ 124 = AE-POS @ 1+ C@ 124 = AND
-    ELSE 0 THEN
-  WHILE
-    AE-POS @ 2 + AE-POS !
-    \ ... and `||` evaluates its right operand only when the left is
-    \ false.
-    AE-TRUTHY? IF
-      1 AE-QUIET +!  AE-AND DROP  -1 AE-QUIET +!
-      1
-    ELSE
-      AE-AND AE-TRUTHY? AE-BOOL-TO-INT
-    THEN
-  REPEAT ;
-
-VARIABLE AE-EVAL-LEN
+\ A name is where it stands in the text, its length known; the character after it is a NUL while it is looked up
+: AE-NAME? ( --- f )   AE-C NAME-CHAR?  AE-C AE-DIGIT? 0= AND ;
+: AE-NAME ( --- c-addr u )   AE-P @ BEGIN AE-C NAME-CHAR? WHILE AE-GO REPEAT  AE-P @ OVER - ;
+: AE-VAR ( c-addr u --- n )   \ its value; unset, 0
+  OVER + DUP C@ OVER >R >R  0 SWAP C!  LOOKUP-VAR  R> R> C!  DUP IF AE-VALUE THEN ;
 
 24 BUFFER: AE-NUMBUF
-64 BUFFER: AE-ASGN-NAME
-VARIABLE AE-ASGN-OP
-VARIABLE AE-SAVE-POS
-VARIABLE AE-ASGN-C
-VARIABLE AE-SLOT
-
-
 : N>STR ( n --- c-addr )
   \ The same double-cell conversion as EMIT-DECIMAL, for the same
   \ reason: NEGATE cannot make the most negative cell positive, and
@@ -2274,141 +1800,84 @@ VARIABLE AE-SLOT
   R> DROP  AE-NUMBUF ;
 ' N>STR IS LINENO>STR
 
-: AE-ASGN-OP? ( --- f )
-  \ At AE-POS: "=" (not "=="), or one of "+= -= *= /= %=".
-  \ Consumes the operator and records it in AE-ASGN-OP (0 for plain
-  \ "="), or leaves AE-POS untouched and answers false.
-  AE-POS @ AE-END @ < 0= IF 0 EXIT THEN
-  AE-POS @ C@ AE-ASGN-C !
-  AE-ASGN-C @ 61 = IF
-    AE-POS @ 1+ AE-END @ < IF AE-POS @ 1+ C@ 61 = IF 0 EXIT THEN THEN
-    0 AE-ASGN-OP !  AE-POS @ 1+ AE-POS !  -1 EXIT
-  THEN
-  \ `<<=` and `>>=`: three characters, and the first two must match, so
-  \ `x <= 3` stays a comparison (Iteration 380).
-  AE-ASGN-C @ 60 = AE-ASGN-C @ 62 = OR IF
-    AE-POS @ 2 + AE-END @ < IF
-      AE-POS @ 1+ C@ AE-ASGN-C @ =  AE-POS @ 2 + C@ 61 =  AND IF
-        AE-ASGN-C @ AE-ASGN-OP !  AE-POS @ 3 + AE-POS !  -1 EXIT
-      THEN
-    THEN
-    0 EXIT
-  THEN
-  \ `&=`, `^=` and `|=`: two characters, and `&&` or `||` is not one.
-  AE-ASGN-C @ 38 = AE-ASGN-C @ 94 = OR AE-ASGN-C @ 124 = OR IF
-    AE-POS @ 1+ AE-END @ < IF
-      AE-POS @ 1+ C@ 61 = IF
-        AE-ASGN-C @ AE-ASGN-OP !  AE-POS @ 2 + AE-POS !  -1 EXIT
-      THEN
-    THEN
-    0 EXIT
-  THEN
-  AE-ASGN-C @ AE-MUL-OP? AE-ASGN-C @ AE-ADD-OP? OR 0= IF 0 EXIT THEN
-  AE-POS @ 1+ AE-END @ < 0= IF 0 EXIT THEN
-  AE-POS @ 1+ C@ 61 = 0= IF 0 EXIT THEN
-  AE-ASGN-C @ AE-ASGN-OP !  AE-POS @ 2 + AE-POS !  -1 ;
+: AE-STORE ( n c-addr u --- n )   \ name = n, as an assignment would
+  AE-QUIET @ EXPANSION-FAILED? @ OR IF 2DROP EXIT THEN
+  OVER + DUP C@ OVER >R >R  0 SWAP C!  OVER N>STR SET-SHVAR  R> R> C! ;
 
-: AE-TRY-ASSIGN? ( --- f )
-  \ Lookahead for "NAME op= ...". Restores AE-POS on any mismatch, so
-  \ an ordinary expression starting with a name is unaffected.
-  AE-POS @ AE-SAVE-POS !
-  AE-SKIP-WS
-  AE-POS @ AE-END @ < 0= IF AE-SAVE-POS @ AE-POS ! 0 EXIT THEN
-  AE-POS @ C@ NAME-CHAR? 0= IF AE-SAVE-POS @ AE-POS ! 0 EXIT THEN
-  AE-POS @ C@ AE-DIGIT?   IF AE-SAVE-POS @ AE-POS ! 0 EXIT THEN
-  AE-READ-VARNAME
-  AE-VARNAME-BUF AE-ASGN-NAME 64 SAFE-CSTR-COPY DROP
-  AE-SKIP-WS
-  AE-ASGN-OP? 0= IF AE-SAVE-POS @ AE-POS ! 0 EXIT THEN
-  -1 ;
+: AE-DIV ( n1 n2 --- quot rem )   \ truncated toward zero, C's: the kernel's / floors, so $((-7/2)) was -4
+  DUP 0= IF  DROP  AE-QUIET @ 0= IF S" division by zero" AE-FAIL THEN  0 EXIT THEN
+  DUP -1 = IF DROP NEGATE 0 EXIT THEN                     \ the least number by -1: a trap in the CPU's divide (1008)
+  SWAP S>D ROT SM/REM SWAP ;
+: AE-ARSHIFT ( n k --- n' )   \ RSHIFT is logical: -14 >> 3 is -2 (380)
+  OVER 0< IF SWAP INVERT SWAP RSHIFT INVERT ELSE RSHIFT THEN ;
 
-: AE-ASGN-OLD ( --- n )   \ current numeric value of the target
-  AE-ASGN-NAME AE-VARNAME-BUF 64 SAFE-CSTR-COPY DROP
-  AE-LOOKUP-NUMERIC ;
+: AE-OP ( --- op prec )   \ the operator here, not passed: its number and precedence - 0 none, -1 an assignment's
+  AE-NEXT DUP 0= IF 0 EXIT THEN DROP
+  S" |&=<>" AE-P @ 1+ C@ SCAN NIP IF                    \ the second character of one of two
+    8 0 DO  AE-P @ 2  S" ||&&==!=<=>=<<>>" DROP I 2* +  2 COMPARE 0= IF
+      I DUP 5 > AE-P @ 2 + C@ 61 = AND IF -1 ELSE S" 12667788" DROP I + C@ 48 - THEN  UNLOOP EXIT THEN  LOOP THEN
+  S" |^&<>+-*/%=" AE-C SCAN NIP DUP 0= IF 0 EXIT THEN
+  19 SWAP -  DUP 18 = AE-P @ 1+ C@ 61 = OR IF -1 ELSE S" 3457799:::" DROP OVER 8 - + C@ 48 - THEN ;
+: AE-PASS ( op prec --- )   \ past it: two characters, or one - and op='s =
+  0< OVER 18 <> AND NEGATE  SWAP 8 < IF 2 ELSE 1 THEN + AE-P +! ;
+: AE-APPLY ( n1 n2 op --- n )
+  CASE
+    2 OF = NEGATE ENDOF      3 OF <> NEGATE ENDOF     4 OF > 1+ ENDOF         5 OF < 1+ ENDOF
+    6 OF LSHIFT ENDOF        7 OF AE-ARSHIFT ENDOF    8 OF OR ENDOF           9 OF XOR ENDOF
+    10 OF AND ENDOF          11 OF < NEGATE ENDOF     12 OF > NEGATE ENDOF    13 OF + ENDOF
+    14 OF - ENDOF            15 OF * ENDOF            16 OF AE-DIV DROP ENDOF 17 OF AE-DIV NIP ENDOF
+  ENDCASE ;
 
-DEFER AE-EXPR-CALL   ( --- n )
+DEFER AE-COMMA-CALL ( --- n )
+: AE-STEP ( --- 1 | -1 | 0 )   \ past a ++ or a --, and which; 0, neither
+  AE-C 43 = AE-C 45 = OR  AE-C AE-P @ 1+ C@ =  AND IF 44 AE-C -  2 AE-P +! ELSE 0 THEN ;
+: AE-UNARY ( --- n )
+  AE-NEXT
+  AE-C AE-DIGIT? IF  DROP AE-NUMBER 0= IF S" a bad number" AE-FAIL THEN  EXIT THEN
+  AE-NAME? IF  DROP  AE-NAME 2DUP AE-VAR                           ( name u n )
+    AE-NEXT DROP  AE-STEP ?DUP IF OVER + 2SWAP AE-STORE DROP EXIT THEN  NIP NIP EXIT THEN     \ a++ (331)
+  DUP 40 = IF  DROP AE-GO AE-COMMA-CALL  AE-NEXT 41 = IF AE-GO ELSE S" a ) is missing" AE-FAIL THEN  EXIT THEN
+  AE-P @ >R  AE-STEP ?DUP IF  AE-NEXT DROP  AE-NAME? IF            \ ++a; else two signs, --1 is 1
+      R> DROP NIP  AE-NAME  ROT 2 PICK 2 PICK AE-VAR +  ROT ROT AE-STORE EXIT THEN  DROP THEN  R> AE-P !
+  DUP 45 = IF DROP AE-GO RECURSE NEGATE EXIT THEN
+  DUP 43 = IF DROP AE-GO RECURSE EXIT THEN
+  DUP 33 = IF DROP AE-GO RECURSE 0= NEGATE EXIT THEN
+  126 = IF AE-GO RECURSE INVERT EXIT THEN
+  0 S" an operand is missing" AE-FAIL ;
 
-: AE-COND ( --- n )   \ XCU 2.6.4's ternary, which was missing entirely
-  AE-OR
-  AE-SKIP-WS
-  AE-POS @ AE-END @ < IF AE-POS @ C@ 63 = ELSE 0 THEN 0= IF EXIT THEN
-  AE-POS @ 1+ AE-POS !
-  AE-TRUTHY? >R                              \ was it taken: on the return stack
-  R@ 0= IF 1 AE-QUIET +! THEN
-  AE-EXPR-CALL                               ( then )
-  R@ 0= IF -1 AE-QUIET +! THEN
-  AE-SKIP-WS
-  AE-POS @ AE-END @ < IF
-    AE-POS @ C@ 58 = IF AE-POS @ 1+ AE-POS ! THEN
-  THEN
-  R@ IF 1 AE-QUIET +! THEN
-  RECURSE                                    ( then else )
-  R@ IF -1 AE-QUIET +! THEN
-  R> IF DROP ELSE NIP THEN ;
+: AE-BINARY ( min --- n )   \ operators of precedence min and up, the left first
+  >R AE-UNARY
+  BEGIN  AE-OP DUP R@ < 0= WHILE                                    ( n op prec )
+    2DUP AE-PASS  1+ SWAP                                           ( n prec' op )
+    DUP 2 < IF                               \ || and &&: the right side read, and not run when the left decides (380)
+      ROT 0<> NEGATE  2DUP <> NEGATE  DUP >R AE-QUIET +!            ( prec' op t )
+      NIP SWAP RECURSE  R> IF DROP -1 AE-QUIET +! ELSE NIP 0<> NEGATE THEN
+    ELSE  >R RECURSE R> AE-APPLY  THEN
+  REPEAT  2DROP R> DROP ;
 
-: AE-EXPR ( --- n )
-  \ Lowest precedence level: assignment, right-associative. Anything
-  \ that is not an assignment falls straight through to AE-OR, so this
-  \ costs one lookahead per expression.
-  BODY-ARENA-TOP @
-  SHADOW{ BODY-ARENA-TOP | AE-SLOT }
-  AE-TRY-ASSIGN? 0= IF AE-COND EXIT THEN
-  \ The target name and the operator both have to survive the
-  \ recursive evaluation of the right-hand side, which may itself be
-  \ an assignment ("a=b=1") and overwrite AE-ASGN-NAME/AE-ASGN-OP.
-  \ The operator rides on the data stack; the name gets a slot in the
-  \ body arena, released by the local holding the bump pointer.
-  64 BODY-ALLOC AE-SLOT !
-  AE-ASGN-NAME AE-SLOT @ BODY@ 64 SAFE-CSTR-COPY DROP
-  AE-ASGN-OP @
-  RECURSE                                   ( op rhs )
-  AE-SLOT @ BODY@ AE-ASGN-NAME 64 SAFE-CSTR-COPY DROP
-  SWAP ?DUP IF
-    DUP 43 = IF DROP AE-ASGN-OLD + ELSE
-    DUP 45 = IF DROP AE-ASGN-OLD SWAP - ELSE
-    DUP 42 = IF DROP AE-ASGN-OLD * ELSE
-    DUP 47 = IF DROP AE-ASGN-OLD SWAP / ELSE
-    DUP 60 = IF DROP AE-ASGN-OLD SWAP LSHIFT ELSE
-    DUP 62 = IF DROP AE-ASGN-OLD SWAP AE-ARSHIFT ELSE
-    DUP 38 = IF DROP AE-ASGN-OLD AND ELSE
-    DUP 94 = IF DROP AE-ASGN-OLD XOR ELSE
-    DUP 124 = IF DROP AE-ASGN-OLD OR ELSE
-                DROP AE-ASGN-OLD SWAP MOD
-    THEN THEN THEN THEN THEN THEN THEN THEN THEN
-  THEN
-  AE-QUIET @ IF EXIT THEN                    \ the untaken branch assigns nothing
-  DUP N>STR
-  AE-ASGN-NAME SWAP SET-SHVAR ;
+: AE-COND ( --- n )   \ c ? x : y
+  1 AE-BINARY  AE-NEXT 63 <> IF EXIT THEN  AE-GO
+  0= >R                                                             \ -1: y's is the value
+  R@ NEGATE AE-QUIET +!  AE-COMMA-CALL  R@ AE-QUIET +!
+  AE-NEXT 58 = IF AE-GO ELSE S" a : is missing" AE-FAIL THEN
+  R@ 1+ AE-QUIET +!  RECURSE  R@ 1+ NEGATE AE-QUIET +!
+  R> IF NIP ELSE DROP THEN ;
 
-\ Patched here, not next to AE-OR: the deferred call must resolve to
-\ AE-EXPR, which is defined above only now.
-: AE-COMMA ( --- n )   \ expr [ , expr ]... - the last one's value (bash's;
-  \ dash rejects it, POSIX does not require it, and giving the FIRST
-  \ value quietly, as this did, is the worst of the three).
-  AE-EXPR
-  BEGIN
-    AE-SKIP-WS
-    AE-POS @ AE-END @ < IF AE-POS @ C@ 44 = ELSE 0 THEN
-  WHILE
-    DROP  AE-POS @ 1+ AE-POS !  AE-EXPR
-  REPEAT ;
+: AE-ASSIGN ( --- n )   \ name = x, name op= x, from the right; else a condition
+  AE-NEXT DROP  AE-NAME? IF
+    AE-P @ >R  AE-NAME  AE-OP DUP 0< IF                             ( name u op prec )
+      R> DROP  OVER SWAP AE-PASS  RECURSE                           ( name u op x )
+      OVER 18 = IF NIP ELSE  3 PICK 3 PICK AE-VAR SWAP ROT AE-APPLY  THEN
+      ROT ROT AE-STORE EXIT THEN
+    2DROP 2DROP  R> AE-P ! THEN
+  AE-COND ;
+: AE-COMMA ( --- n )   \ x , y: the last one's value, as bash's; dash has none
+  AE-ASSIGN BEGIN AE-NEXT 44 = WHILE DROP AE-GO AE-ASSIGN REPEAT ;
+' AE-COMMA IS AE-COMMA-CALL
 
-' AE-COMMA IS AE-OR-CALL    \ a parenthesized subexpression may assign
-' AE-EXPR IS AE-EXPR-CALL   \ the middle of ?: is a whole expression
-
-: AE-EVAL ( c-addr u --- n )
-  \ Copies (c-addr u) into ARITH-BUF (a private copy, so the
-  \ evaluator's own AE-POS/AE-END never alias the main tokenizer's
-  \ LINE-BUF/TOK-POS/TOK-END) and evaluates it as a full expression.
-  \ A blank expression is 0, as in bash - not a missing operand (dash
-  \ calls it an error; POSIX does not say).
-  2DUP BEGIN DUP IF OVER C@ DUP 32 = OVER 9 = OR SWAP 10 = OR ELSE 0 THEN WHILE SWAP 1+ SWAP 1- REPEAT
-  NIP 0= IF 2DROP 0 EXIT THEN
-  DUP AE-EVAL-LEN !
-  ARITH-BUF SWAP MOVE
-  ARITH-BUF AE-POS !
-  ARITH-BUF AE-EVAL-LEN @ + AE-END !
-  AE-COMMA ;
+: AE-EVAL ( c-addr --- n )   \ a C string - changed under it, a name at a time, and as it was after
+  DUP AE-S ! AE-P !  0 AE-QUIET !
+  AE-NEXT 0= IF 0 EXIT THEN  AE-COMMA  AE-NEXT IF S" syntax error" AE-FAIL THEN ;
 
 VARIABLE CMDSUB-STATUS   \ the LAST command substitution's exit status
 VARIABLE CMDSUB-RAN?     \ ... and whether one ran in this command
@@ -2552,6 +2021,9 @@ VARIABLE REDIR-TARGET-WORD?   \ expanding a redirection's target
   TOK-WAS-QUOTED? @ 0= AND IF EXIT THEN
   IFS-SPLIT-HERE ;
 
+VARIABLE EAP-TRIM?   \ each less what a pattern matches: ${@%.c} (1008; tree.4)
+DEFER EAP-TRIMMED ( c-addr --- )
+
 : EMIT-ALL-POS-PARAMS ( at? --- )
   \ Emits every positional parameter. at? distinguishes $@ from $*,
   \ which differ only INSIDE double quotes: "$@" gives one field per
@@ -2614,7 +2086,7 @@ VARIABLE REDIR-TARGET-WORD?   \ expanding a redirection's target
         IFS-FIRST DUP 0< IF DROP ELSE EMIT-EXPANDED-CHAR THEN
       THEN
     THEN
-    EAP-I @ POS-PARAM-SLOT TYPE0-TO-TOK-SPLIT
+    EAP-I @ POS-PARAM-SLOT  EAP-TRIM? @ IF EAP-TRIMMED ELSE TYPE0-TO-TOK-SPLIT THEN
     EAP-I @ 1+ EAP-I !
   REPEAT ;
 
@@ -2640,21 +2112,30 @@ VARIABLE REDIR-TARGET-WORD?   \ expanding a redirection's target
 \ exactly the same machinery as any other, rather than by a second
 \ copy of it.
 
+\ set's options: the flag, as !XT keeps an address; the letter, or 0; the
+\ name, NUL-terminated. One table for `set -e`, `set -o errexit`, `set -o`
+\ alone and `$-`, which had each their own list of eleven (1008).
+1 CELLS 12 + CONSTANT OPT-SIZE
+: OPT, ( flag c "name" --- )
+  HERE  OPT-SIZE ALLOT  DUP OPT-SIZE 0 FILL
+  TUCK CELL+ C!  TUCK !XT  BL WORD COUNT ROT CELL+ 1+ SWAP MOVE ;
+CREATE OPT-TABLE
+  OPT-ALLEXPORT 97 OPT, allexport   OPT-ERREXIT 101 OPT, errexit
+  OPT-HASHALL 104 OPT, hashall      OPT-IGNOREEOF 0 OPT, ignoreeof
+  OPT-MONITOR 109 OPT, monitor      OPT-NOCLOBBER 67 OPT, noclobber
+  OPT-NOEXEC 110 OPT, noexec        OPT-NOGLOB 102 OPT, noglob
+  OPT-NOTIFY 98 OPT, notify         OPT-NOUNSET 117 OPT, nounset
+  OPT-PIPEFAIL 0 OPT, pipefail      OPT-VERBOSE 118 OPT, verbose
+  OPT-XTRACE 120 OPT, xtrace        HERE OPT-SIZE ALLOT OPT-SIZE 0 FILL
+
 : EMIT-OPTION-FLAGS ( --- )   \ $-
-  OPT-NOTIFY @ IF 98 EMIT-TOK-CHAR THEN      \ -b (Iteration 386)
-  OPT-ERREXIT @ IF 101 EMIT-TOK-CHAR THEN
-  OPT-NOGLOB @ IF 102 EMIT-TOK-CHAR THEN
-  OPT-NOEXEC @ IF 110 EMIT-TOK-CHAR THEN
-  OPT-NOUNSET @ IF 117 EMIT-TOK-CHAR THEN
-  OPT-ALLEXPORT @ IF 97 EMIT-TOK-CHAR THEN
-  OPT-NOCLOBBER @ IF 67 EMIT-TOK-CHAR THEN
-  OPT-VERBOSE @ IF 118 EMIT-TOK-CHAR THEN
-  OPT-XTRACE @ IF 120 EMIT-TOK-CHAR THEN
   \ s and i (Iteration 713, GOALS.md 6b): dash shows `si` for
   \ `echo 'echo $-' | dash -i`, and a script testing `case $- in *i*)` to
   \ learn whether it is interactive found no i here
   OPT-STDIN @ IF 115 EMIT-TOK-CHAR THEN
-  OPT-MONITOR @ IF 109 EMIT-TOK-CHAR THEN       \ -m, set by set -m and job control
+  OPT-TABLE BEGIN DUP @ WHILE
+    DUP @XT @ IF DUP CELL+ C@ ?DUP IF EMIT-TOK-CHAR THEN THEN  OPT-SIZE +
+  REPEAT DROP
   INTERACTIVE? @ IF 105 EMIT-TOK-CHAR THEN ;
 
 : NOUNSET-CHECK ( c-addr u --- )   \ an unset parameter was expanded
@@ -2700,7 +2181,7 @@ VARIABLE PW-LEN
   PW-HOME ;
 
 
-1 ARGS-BUFFER: ARGV-ASSIGN        \ the parser's verdict, per word
+1 ARGS-BUFFER: ARGV-ASSIGN        \ the parser's verdict, per word: 1 an assignment, 4 a declaration's (1008)
 1 ARGS-BUFFER: ARGV-REDIR-TGT     \ this word is a redirection's target
 1 ARGS-BUFFER: ARGV-IONUM         \ ... or the descriptor the PARSER read
 1 ARGS-BUFFER: EW-ASSIGN
@@ -3000,7 +2481,7 @@ VARIABLE PEND#
 1 ARGS-BUFFER: PEND-QUOT
 1 ARGS-BUFFER: PEND-LIT
 : EW-NASSIGN ( --- n )   \ how many entries the parser tagged assignments
-  0  EW-ARGC @ 0 ?DO EW-ASSIGN I + C@ IF 1+ THEN LOOP ;
+  0  EW-ARGC @ 0 ?DO EW-ASSIGN I + C@ 1 AND + LOOP ;
 
 : EXPAND-WORDS ( --- )
   \ ARGV holds the line's raw words. Expands each one into EXP-BUF and
@@ -3078,7 +2559,7 @@ VARIABLE PEND#
   ELSE
     ARGC !
     BEGIN EW-I @ EW-ARGC @ < WHILE
-      EW-ASSIGN EW-I @ + C@ 0= IF EW-ENTRY THEN
+      EW-ASSIGN EW-I @ + C@ 1 AND 0= IF EW-ENTRY THEN
       EW-I @ 1+ EW-I !
     REPEAT
     ARGC @ EW-END !  0 ARGC !  0 EW-I !
@@ -3089,7 +2570,7 @@ VARIABLE PEND#
       \ raw text meanwhile, which is no operator and no descriptor.
       0 PEND# !
       BEGIN EW-I @ EW-ARGC @ < WHILE
-        EW-ASSIGN EW-I @ + C@ IF
+        EW-ASSIGN EW-I @ + C@ 1 AND IF
           EW-ARGV EW-I @ CELLS + @  DUP PEND-ARGV PEND# @ CELLS + !
           ARGV PEND# @ CELLS + !
           EW-NODES EW-I @ CELLS + @  PEND-NODES PEND# @ CELLS + !
@@ -3105,7 +2586,7 @@ VARIABLE PEND#
       PEND# @ EW-PENDING# !
     ELSE
       BEGIN EW-I @ EW-ARGC @ < WHILE
-        EW-ASSIGN EW-I @ + C@ IF EW-ENTRY EW-EWA THEN
+        EW-ASSIGN EW-I @ + C@ 1 AND IF EW-ENTRY EW-EWA THEN
         EW-I @ 1+ EW-I !
       REPEAT
     THEN
@@ -3636,12 +3117,153 @@ CREATE CDPATH-NM  CSTR," CDPATH"
 \ resolving symlinks - and only then changes directory. `-P` asks for the
 \ old behaviour; `-L` is the default.
 
+\ ==================================================================
+\ A builtin's arguments (Iteration 1008): its options, its numbers and its names, read and refused in one way.
+\ Each builtin had read its own, and most passed over what they did not know: `cd -x` went home, `read -p` read
+\ into a variable called -p, `export a-b=1` and `exit x` did what they could, and `kill %9` signalled process
+\ group 101 - the digits of whatever it was given. An error now: said, status 2, and from a special builtin the
+\ end of a script (XCU 2.8.1), as dash has it.
+\ ==================================================================
+
+: DROP-ARGV-AT ( i --- )   \ the i-th word, out of the list
+  1+ ARGC @ SWAP ?DO
+    I ARGV@  ARGV I 1- CELLS + !
+    I ARGV-QUOTED + C@  ARGV-QUOTED I 1- + C!
+  LOOP
+  ARGC @ 1- ARGC !  0 ARGV ARGC @ CELLS + ! ;
+: DROP-ARGV0 ( --- )   0 DROP-ARGV-AT ;   \ the command's words without its name
+: DROP-ARGV1 ( --- )   1 DROP-ARGV-AT ;   \ ... without the first after it
+
+: /STRING ( c-addr u n --- c-addr' u' )   ROT OVER + ROT ROT - ;
+
+\ ==================================================================
+\ The builtin table
+\ ==================================================================
+\ DISPATCH used to be sixty lines of
+\ `S" name" ARGV @ STR0= IF DO-name -1 EXIT THEN`, one per builtin,
+\ and `command -v` needed a second hand-maintained copy of the same
+\ name list. Both are replaced by one table: registering a builtin is
+\ adding a row, and every consumer reads the same rows.
+\
+\ A linked list built in the dictionary rather than a fixed array, so
+\ there is no maximum number of builtins to pick and get wrong. Each
+\ entry is [ link | xt | len | name bytes ], where link and xt are
+\ OFFSETS from START - they are written into an image, and an
+\ absolute address there is stale the moment it reloads (see
+\ FORTH-STYLE.md).
+\
+\ Because registration is a runtime call rather than compiled-in
+\ syntax, Forth code loaded later can add builtins the same way -
+\ which is the mechanism the `forth` builtin discussed in Iteration
+\ 38 needs.
+
+VARIABLE BUILTIN-LIST   0 BUILTIN-LIST !
+VARIABLE BUILTINS-CHANGED?   \ the names are listed anew at the next lookup
+
+: BUILTIN ( xt c-addr u --- )
+  \ ALIGN first: HERE after a colon definition is not aligned, and the
+  \ entry is cells read with @ (PROGRESS.md 212).
+  ALIGN HERE >R  BUILTIN-LIST @ ,  ROT START @ - ,  DUP ,
+  HERE OVER ALLOT SWAP MOVE  ALIGN
+  R> START @ - BUILTIN-LIST !
+  -1 BUILTINS-CHANGED? ! ;    \ a builtin registered later is found as well
+256 CONSTANT BI-SPECIAL       \ in the length's cell: a special builtin (XCU 2.14)
+: SPECIAL ( --- )   BI-SPECIAL BUILTIN-LIST @ START @ + 2 CELLS + +! ;   \ the last one registered is
+: BI-NAME ( entry --- c-addr u )   2 CELLS + DUP CELL+ SWAP @ 255 AND ;
+
+\ ---- the builtins' names, a table CTABLE-FIND looks through ----
+\ The list was walked, comparing names in Forth: 532 dispatches of every
+\ loop iteration in tests/bench-vm; hashed from Iteration 292, the hash
+\ itself in Forth. The primitive that finds a variable (676) goes over
+\ all fifty in less than that took (1008).
+32 CONSTANT BI-WIDTH          \ a row: a name of at most 31 characters, a NUL after it
+64 BI-WIDTH * BUFFER: BI-NAMES
+64 CELLS BUFFER: BI-ENTRIES   \ and its entry
+VARIABLE BI#
+: LIST-BUILTINS ( --- )
+  0 BI# !  BUILTIN-LIST @ BEGIN ?DUP WHILE START @ +                 ( entry )
+    BI# @ 1+ DUP BI-WIDTH * ENSURE-BUFFER BI-NAMES  CELLS ENSURE-BUFFER BI-ENTRIES
+    DUP BI# @ CELLS BI-ENTRIES + !
+    DUP BI-NAME BI-WIDTH 1- MIN  BI# @ BI-WIDTH * BI-NAMES +          ( entry c-addr u row )
+    DUP BI-WIDTH 0 FILL  SWAP MOVE
+    1 BI# +!  @
+  REPEAT  0 BUILTINS-CHANGED? ! ;
+: BUILTIN-ENTRY ( c-addr --- entry | 0 )
+  BUILTINS-CHANGED? @ IF LIST-BUILTINS THEN
+  BI-NAMES BI# @ BI-WIDTH CTABLE-FIND DUP 0< IF DROP 0 ELSE CELLS BI-ENTRIES + @ THEN ;
+: BI-XT ( entry --- xt )   CELL+ @ START @ + ;
+: FIND-BUILTIN ( c-addr --- xt | 0 )   BUILTIN-ENTRY DUP IF BI-XT THEN ;
+: BI-SPECIAL? ( entry | 0 --- f )   DUP IF 2 CELLS + @ BI-SPECIAL AND THEN ;
+
+: SPECIAL-BUILTIN? ( c-addr --- f )
+  \ XCU 2.14: the special builtins are found BEFORE functions and
+  \ everything else after, so a function may override `true` but not
+  \ `exit`. This shell looked up every builtin first, so no function
+  \ could override one at all (Iteration 330).
+  BUILTIN-ENTRY BI-SPECIAL? ;
+
+: BI-ERR ( --- )   \ an error of the running builtin begins: its name
+  S" shell: " ERR-TYPE  0 ARGV@ ERR-CSTR  S" : " ERR-TYPE ;
+: BI-WRONG ( c-addr u c-addr2 u2 --- )   \ ... is told: the argument c-addr u, and what is wrong with it - a usage error
+  2SWAP BI-ERR ERR-TYPE  S" : " ERR-TYPE  ERR-TYPE  ERR-NL
+  2 LAST-STATUS !  0 ARGV@ SPECIAL-BUILTIN? IF 2 SPECIAL-ERROR THEN ;
+
+: FIND-EQ-OR-END ( c-addr --- offset )   \ the first '=', or the length
+  \ CSTRLEN and SCAN are both engine primitives, so this is a handful of
+  \ dispatches whatever the word's length; the loop it replaces cost
+  \ three a character and was 3.6% of a realistic script
+  \ (Iteration 365).
+  DUP CSTRLEN  2DUP 61 SCAN  NIP  -  NIP ;
+
+: VALID-NAME? ( c-addr u --- f )  \ a non-empty, POSIX-valid name?
+  \ The table NAME-CHAR? reads is indexed straight from here, so the
+  \ loop is two dispatches a character rather than five (Iteration 366).
+  DUP 0= IF 2DROP 0 EXIT THEN
+  OVER C@ DUP 48 < 0= SWAP 58 < AND IF 2DROP 0 EXIT THEN
+  OVER + SWAP ?DO
+    I C@ NAME-CHAR-TABLE + C@ 0= IF UNLOOP 0 EXIT THEN
+  LOOP -1 ;
+
+: NAME-ARG ( c-addr u --- ok? )   \ a variable's name - or said to be none
+  2DUP VALID-NAME? IF 2DROP -1 ELSE S" bad variable name" BI-WRONG 0 THEN ;
+: NUM-ARG ( i --- n -1 | 0 )   \ the i-th argument, a number - or the same
+  ARGV@ DUP CSTRLEN 2DUP DIGITS-ONLY? IF PARSE-DECIMAL -1 ELSE S" bad number" BI-WRONG 0 THEN ;
+
+64 BUFFER: OPTS-SEEN                   \ the option letters given, in their order
+64 CELLS BUFFER: OPTS-ARGS             \ and each one's argument
+VARIABLE OPTS#
+CREATE OPT-WORD 45 C, 0 C,
+: OPT? ( c --- n )   \ where option c was given last, 1 up - so of two that exclude each other the later wins; 0, not
+  0  OPTS# @ 0 ?DO  OVER OPTS-SEEN I + C@ = IF DROP I 1+ THEN  LOOP NIP ;
+: OPT-ARG ( n --- c-addr )   1- CELLS OPTS-ARGS + @ ;
+: OPT-IN ( c-addr u c --- arg? known? )   \ c among the letters, and whether a : follows it there
+  DUP 58 = IF 2DROP DROP 0 0 EXIT THEN
+  SCAN DUP IF  1 > IF 1+ C@ 58 = ELSE DROP 0 THEN -1 ELSE NIP 0 THEN ;
+
+: OPTIONS ( c-addr u --- ok? )   \ the options taken out of ARGV: letters of c-addr u, a : after one with an argument
+  0 OPTS# !
+  BEGIN  ARGC @ 1 > IF 1 ARGV@ DUP C@ 45 = SWAP 1+ C@ 0<> AND ELSE 0 THEN  WHILE
+    1 ARGV@ 1+  DROP-ARGV1                                              ( c-addr u p )
+    S" -" 2 PICK STR0= IF 2DROP DROP -1 EXIT THEN                       \ --
+    BEGIN DUP C@ WHILE
+      DUP C@ OPT-WORD 1+ C!
+      2 PICK 2 PICK 2 PICK C@ OPT-IN 0= IF
+        2DROP 2DROP  OPT-WORD 2 S" invalid option" BI-WRONG  0 EXIT THEN  ( c-addr u p arg? )
+      OPTS# @ 63 MIN OPTS# !  OVER C@ OPTS-SEEN OPTS# @ + C!
+      IF  1+ DUP C@ 0= IF  DROP
+            ARGC @ 2 < IF 2DROP  OPT-WORD 2 S" an argument is missing" BI-WRONG  0 EXIT THEN
+            1 ARGV@ DROP-ARGV1 THEN
+        DUP OPTS-ARGS OPTS# @ CELLS + !  DUP CSTRLEN +
+      ELSE 1+ THEN
+      1 OPTS# +!
+    REPEAT DROP
+  REPEAT 2DROP -1 ;
+
 PATH-MAX BUFFER: CD-PATH        \ the logical path being built
 PATH-MAX BUFFER: CD-TMP         \ CD-CANON writes into CD-PATH, so its input
                                 \ cannot be CD-PATH itself
 VARIABLE CD-LEN
 VARIABLE CD-PHYS?               \ -P was given
-VARIABLE CD-I
 VARIABLE CD-SEG                 \ where the current component starts
 VARIABLE CD-PRINT?              \ the destination came from CDPATH
 VARIABLE CD-FROM-DOT?           \ ... from an empty entry, which means "."
@@ -3801,35 +3423,13 @@ CREATE DOT-CSTR  46 C, 0 C,   \ ".", NUL-terminated, for FILE-MODE
   REPEAT
   DROP R> DROP 0 ;
 
-VARIABLE CD-OPTS-DONE?   \ `--` was seen: what follows is the directory
-
 : DO-CD ( --- )
-  0 CD-PHYS? !  0 CD-PRINT? !
-  1 CD-I !
-  \ Every letter of every option word, the last -L or -P winning: only
-  \ the first letter was read, and only -P ever set anything, so
-  \ `cd -P -L dir` and `cd -PL dir` were physical where dash is logical
-  \ (Iteration 441, yash cd-p.tst:354). `--` ends the options.
-  0 CD-OPTS-DONE? !
-  BEGIN
-    CD-OPTS-DONE? @ 0=  CD-I @ ARGC @ < AND IF
-      CD-I @ ARGV@ C@ 45 = CD-I @ ARGV@ 1+ C@ 0<> AND
-    ELSE 0 THEN
-  WHILE
-    S" --" CD-I @ ARGV@ STR0= IF
-      -1 CD-OPTS-DONE? !                        \ past it, and no more options
-    ELSE
-      CD-I @ ARGV@ 1+
-      BEGIN DUP C@ WHILE
-        DUP C@ 80 = IF -1 CD-PHYS? ! THEN     \ -P
-        DUP C@ 76 = IF 0 CD-PHYS? ! THEN      \ -L
-        1+
-      REPEAT DROP
-    THEN
-    CD-I @ 1+ CD-I !
-  REPEAT
-  CD-I @ ARGC @ < IF
-    CD-I @ ARGV@ S" -" ROT STR0= IF                 \ `cd -`
+  \ -L and -P, the later winning; -e, POSIX.1-2024's beside -P, asks for a status when the new directory's
+  \ name cannot be found, which this shell always gives
+  S" LPe" OPTIONS 0= IF EXIT THEN
+  80 OPT? 76 OPT? > CD-PHYS? !  0 CD-PRINT? !
+  ARGC @ 1 > IF
+    1 ARGV@ S" -" ROT STR0= IF                 \ `cd -`
       OLDPWD-NM LOOKUP-VAR ?DUP 0= IF
         S" shell: cd: OLDPWD not set" ERR-TYPE ERR-NL  1 LAST-STATUS ! EXIT
       THEN
@@ -3839,7 +3439,7 @@ VARIABLE CD-OPTS-DONE?   \ `--` was seen: what follows is the directory
       ELSE CD-FAILED THEN
       EXIT
     THEN
-    CD-I @ ARGV@ DUP CD-TRY-CDPATH IF
+    1 ARGV@ DUP CD-TRY-CDPATH IF
       DROP 0 LAST-STATUS !
       \ Announced only when the operand was found somewhere other than
       \ the current directory: an empty CDPATH entry means `.`, and
@@ -3861,11 +3461,8 @@ VARIABLE CD-OPTS-DONE?   \ `--` was seen: what follows is the directory
 : DO-PWD ( --- )
   \ `pwd` prints the LOGICAL path - $PWD - unless -P asks for the
   \ resolved one (XCU pwd). It always resolved until Iteration 319.
-  0 CD-PHYS? !
-  ARGC @ 1 > IF
-    1 ARGV@ 1+ C@ 80 = IF -1 CD-PHYS? ! THEN
-  THEN
-  CD-PHYS? @ 0= IF
+  S" LP" OPTIONS 0= IF EXIT THEN
+  80 OPT? 76 OPT? > 0= IF
     PWD-NM LOOKUP-VAR ?DUP IF
       DUP C@ 47 = IF DUP CSTRLEN TYPE CR 0 LAST-STATUS ! EXIT THEN
       DROP
@@ -3905,15 +3502,10 @@ VARIABLE EX-I
   0 LAST-STATUS ! ;
 
 : EXPORT-ONE ( c-addr --- )   \ one operand: NAME=value, or NAME
-  DUP CSTRLEN 0 ?DO
-    DUP I + C@ 61 = IF               \ NAME=value: split at the '=' in place
-      DUP I + 0 SWAP C!
-      DUP I CHARS + CHAR+            ( name value )
-      2DUP SET-SHVAR
-      SWAP SETENV DROP
-      UNLOOP EXIT
-    THEN
-  LOOP
+  DUP FIND-EQ-OR-END 2DUP NAME-ARG 0= IF 2DROP EXIT THEN  OVER +     ( name end )
+  DUP C@ IF                                  \ NAME=value: split at the '=' in place
+    0 OVER C!  1+  2DUP SET-SHVAR  SWAP SETENV DROP EXIT
+  THEN DROP
   \ A bare NAME exports the value it has; one with none is remembered
   \ until it gets one (XP-ADD, Iteration 469). A name that is only in the
   \ environment already is exported already.
@@ -3925,15 +3517,13 @@ VARIABLE EX-I
   \ EVERY operand. This handled ARGV[1] and ignored the rest, so
   \ `export a=A b c=C` set a and left b unexported and c unassigned -
   \ found by yash's export-p.tst (Iteration 422).
+  S" p" OPTIONS 0= IF EXIT THEN
   ARGC @ 1 = IF EXPORT-LIST EXIT THEN
-  ARGC @ 2 = IF S" -p" 1 ARGV@ STR0= IF EXPORT-LIST EXIT THEN THEN
-  ARGC @ 1 ?DO I ARGV@ EXPORT-ONE LOOP
-  0 LAST-STATUS ! ;
+  0 LAST-STATUS !  ARGC @ 1 ?DO I ARGV@ EXPORT-ONE LOOP ;
 
 VARIABLE UN-I
 VARIABLE UN-FUNCS?
-DEFER REMOVE-FUNC-CALL   ( name-addr --- )   \ the function table is below
-DEFER FT-SHIFT-CALL      ( i --- i )   \ tree.4 moves its own row
+DEFER REMOVE-FUNC-CALL   ( name-addr --- )   \ tree.4's
 
 : DO-UNSET ( --- )
   \ unset NAME - removes an exported environment variable and, if
@@ -3945,71 +3535,30 @@ DEFER FT-SHIFT-CALL      ( i --- i )   \ tree.4 moves its own row
   \ a readonly variable cannot be unset at all (XCU unset).
   0 LAST-STATUS !
   ARGC @ 1 = IF EXIT THEN
-  1 UN-I !  0 UN-FUNCS? !
-  S" -f" 1 ARGV@ STR0= IF -1 UN-FUNCS? !  2 UN-I ! THEN
-  S" -v" 1 ARGV@ STR0= IF 2 UN-I ! THEN
+  S" fv" OPTIONS 0= IF EXIT THEN
+  1 UN-I !  102 OPT? 118 OPT? > UN-FUNCS? !
   BEGIN UN-I @ ARGC @ < WHILE
-    UN-FUNCS? @ IF
-      UN-I @ ARGV@ REMOVE-FUNC-CALL
-    ELSE
-      UN-I @ ARGV@ FIND-SHVAR DUP 0< 0= IF
-        DUP SHVAR-RO + C@ IF
-          DROP
-          S" shell: unset: " ERR-TYPE UN-I @ ARGV@ ERR-CSTR
-          S" : is read only" ERR-TYPE ERR-NL  1 SPECIAL-ERROR
-        ELSE
-          DROP UN-I @ ARGV@ DUP REMOVE-SHVAR UNSETENV DROP
-          UN-I @ ARGV@ XP-REMOVE              \ unset drops the attribute
-        THEN
+    UN-I @ ARGV@  UN-FUNCS? @ IF REMOVE-FUNC-CALL ELSE         ( name )
+      DUP FIND-SHVAR DUP 0< IF DROP DUP RU-FIND 0< 0= ELSE SHVAR-RO + C@ THEN IF   \ RU-FIND: read-only while unset (603)
+        S" shell: unset: " ERR-TYPE ERR-CSTR  S" : is read only" ERR-TYPE ERR-NL  1 SPECIAL-ERROR
       ELSE
-        DROP
-        UN-I @ ARGV@ RU-FIND 0< 0= IF          \ read-only while unset (603)
-          S" shell: unset: " ERR-TYPE UN-I @ ARGV@ ERR-CSTR
-          S" : is read only" ERR-TYPE ERR-NL  1 SPECIAL-ERROR
-        ELSE
-          UN-I @ ARGV@ DUP REMOVE-SHVAR UNSETENV DROP
-          UN-I @ ARGV@ XP-REMOVE
-        THEN
+        DUP REMOVE-SHVAR  DUP UNSETENV DROP  XP-REMOVE           \ and the attribute
       THEN
     THEN
-    UN-I @ 1+ UN-I !
+    1 UN-I +!
   REPEAT ;
 
-16 CONSTANT MAX-FUNCS           \ the table's FIRST size; it doubles when full
+\ The functions: a row each - its name, NUL-terminated, and three cells of
+\ tree.4's: the block its body is in, that block's base and the node. The
+\ rows were seven arrays that grew together, and `unset -f` moved each a
+\ row up; the last row kept its block, which the next function defined
+\ then freed - under the function that had it (1008).
 64 CONSTANT FUNC-NAME-MAX
-VARIABLE FUNC-CAP                \ how many rows the arrays hold now
-MAX-FUNCS FUNC-CAP !
-DEFER FUNC-GROW-CALL   ( cap --- )   \ tree.4's three arrays, grown alongside
-
-MAX-FUNCS FUNC-NAME-MAX * BUFFER: FUNC-NAMES
+FUNC-NAME-MAX 3 CELLS + CONSTANT FUNC-ROW
+16 FUNC-ROW * BUFFER: FUNCS
 VARIABLE FUNC-COUNT
-
-: FUNC-NAME-SLOT ( i --- addr )  FUNC-NAME-MAX * FUNC-NAMES + ;
-
-VARIABLE FF-NAME
-VARIABLE FF-I
-
-: FIND-FUNC ( name-addr --- i | -1 )  \ linear scan, matching
-                                        \ FIND-SHVAR's own style.
-                                        \ Declared here, well before
-                                        \ SET-FUNC/RUN-FUNC-BODY define
-                                        \ the rest of a function's own
-                                        \ storage (a function's body
-                                        \ can be arbitrarily large, so
-                                        \ that part of the table lives
-                                        \ down near RUN-STORED-LINE
-                                        \ instead), since DISPATCH
-                                        \ needs FIND-FUNC to check
-                                        \ whether a command name is
-                                        \ actually a defined function
-                                        \ before falling through to a
-                                        \ builtin or external command.
-  SHADOW{ FF-NAME | FF-I }
-  BEGIN FF-I @ FUNC-COUNT @ < WHILE
-    FF-I @ FUNC-NAME-SLOT FF-NAME @ CSTR= IF FF-I @ EXIT THEN
-    FF-I @ 1+ FF-I !
-  REPEAT
-  -1 ;
+: FUNC-NAME-SLOT ( i --- addr )  FUNC-ROW * FUNCS + ;
+: FIND-FUNC ( name-addr --- i | -1 )   FUNCS FUNC-COUNT @ FUNC-ROW CTABLE-FIND ;
 
 DEFER RUN-FUNC-BODY-CALL   \ patched to RUN-FUNC-BODY's own xt right
                               \ after it's defined, much further down -
@@ -4083,44 +3632,30 @@ VARIABLE TPI-DIGITS
 : TEST-IS-BANG? ( c-addr --- f )
   S" !" ROT STR0= ;
 
-VARIABLE TEST-OP
-VARIABLE TEST-A
-VARIABLE TEST-B
+\ The two-operand operators, four bytes each for CTABLE-FIND: those before
+\ -ef take text or numbers, the rest files; -nt -ot -ef < > are
+\ POSIX.1-2024's, which every shell here had but this (1008).
+: TOP, ( "name" --- )   HERE 4 ALLOT  DUP 4 0 FILL  BL WORD COUNT ROT SWAP MOVE ;
+CREATE TEST-OPS  TOP, =  TOP, !=  TOP, <  TOP, >  TOP, -eq  TOP, -ne  TOP, -le  TOP, -ge  TOP, -lt  TOP, -gt
+  TOP, -ef  TOP, -nt  TOP, -ot
+: TEST-BINARY-OP ( c-addr | 0 --- i | 0 )   \ which of them, 1 the first
+  DUP IF TEST-OPS 13 4 CTABLE-FIND 1+ THEN ;
 
-: TEST-BINARY? ( a-addr op-addr b-addr --- f )
-  SHADOW{ TEST-A TEST-OP TEST-B }
-  S" ="   TEST-OP @ STR0= IF TEST-A @ TEST-B @ CSTR= EXIT THEN
-  S" !="  TEST-OP @ STR0= IF TEST-A @ TEST-B @ CSTR= 0= EXIT THEN
-  S" -eq" TEST-OP @ STR0= IF
-    TEST-A @ TEST-PARSE-INT TEST-B @ TEST-PARSE-INT = EXIT
-  THEN
-  S" -ne" TEST-OP @ STR0= IF
-    TEST-A @ TEST-PARSE-INT TEST-B @ TEST-PARSE-INT = 0= EXIT
-  THEN
-  S" -lt" TEST-OP @ STR0= IF
-    TEST-A @ TEST-PARSE-INT TEST-B @ TEST-PARSE-INT < EXIT
-  THEN
-  S" -le" TEST-OP @ STR0= IF
-    TEST-B @ TEST-PARSE-INT TEST-A @ TEST-PARSE-INT < 0= EXIT
-  THEN
-  S" -gt" TEST-OP @ STR0= IF
-    TEST-B @ TEST-PARSE-INT TEST-A @ TEST-PARSE-INT < EXIT
-  THEN
-  S" -ge" TEST-OP @ STR0= IF
-    TEST-A @ TEST-PARSE-INT TEST-B @ TEST-PARSE-INT < 0= EXIT
-  THEN
-  0 ;
+: FILE-NEWER? ( a b --- f )   \ a was written after b, or b is not there: -nt, and turned round -ot
+  OVER TEST-FILE-EXISTS? 0= IF 2DROP 0 EXIT THEN
+  DUP TEST-FILE-EXISTS? 0= IF 2DROP -1 EXIT THEN
+  OVER 5 FILE-MODE OVER 5 FILE-MODE 2DUP = IF 2DROP 6 FILE-MODE SWAP 6 FILE-MODE SWAP ELSE 2SWAP 2DROP THEN > ;
 
-VARIABLE TEST-U-OP
-VARIABLE TEST-U-OPERAND
-
-: TEST-FILE-SIZE ( c-addr --- u )   \ 0 if it cannot be opened
-  \ Only a regular file or a directory is opened: a FIFO would block
-  \ and a device has no size to report, and dash answers 0 for both
-  \ (Iteration 378).
-  DUP -1 FILE-MODE 61440 AND DUP 32768 = SWAP 16384 = OR 0= IF DROP 0 EXIT THEN
-  DUP CSTRLEN R/O OPEN-FILE IF DROP 0 EXIT THEN
-  >R R@ FILE-SIZE 2DROP R> CLOSE-FILE DROP ;
+: TEST-BINARY? ( a-addr i b-addr --- f )   \ i, TEST-BINARY-OP's
+  SWAP                                                    ( a b i )
+  DUP 5 < IF >R DUP CSTRLEN ROT DUP CSTRLEN 2SWAP COMPARE  R> CASE       ( -1 0 1, a against b )
+      1 OF 0= ENDOF  2 OF 0<> ENDOF  3 OF 0< ENDOF  >R 0 > R>  ENDCASE EXIT THEN
+  DUP 11 < IF >R SWAP TEST-PARSE-INT SWAP TEST-PARSE-INT  R> DUP 9 < IF 3 - ELSE 2 + THEN AE-APPLY EXIT THEN
+  CASE
+    11 OF  OVER TEST-FILE-EXISTS? 0= IF 2DROP 0 EXIT THEN
+           OVER 1 FILE-MODE OVER 1 FILE-MODE = >R  2 FILE-MODE SWAP 2 FILE-MODE = R> AND ENDOF
+    12 OF FILE-NEWER? ENDOF
+    >R SWAP FILE-NEWER? R>  ENDCASE ;
 
 : FILE-KIND-IS ( c-addr --- kind-bits )   \ S_IFMT of the file itself
   -1 FILE-MODE 61440 AND ;
@@ -4163,48 +3698,27 @@ VARIABLE EGID-V   -2 EGID-V !
   OVER TEST-FILE-EXISTS? IF FILE-MODE ELSE 2DROP -2 THEN ;
 
 : TEST-UNARY? ( op-addr operand-addr --- f )
-  \ -f/-d are approximated as "does this path exist at all" (same as
-  \ -e) - this kernel has no real stat/access primitive to actually
-  \ distinguish a regular file from a directory, only OPEN-FILE.
-  SHADOW{ TEST-U-OP TEST-U-OPERAND }
-  S" -z" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ CSTRLEN 0= EXIT THEN
-  S" -n" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ CSTRLEN 0= 0= EXIT THEN
-  S" -e" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ TEST-FILE-EXISTS? EXIT THEN
-  S" -f" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ FILE-KIND 1 = EXIT THEN
-  \ -f and -d answered "does it exist" until Iteration 317; FILE-KIND
-  \ (added in 307 for `set -C`) can tell them apart, and ACCESS answers
-  \ -r -w -x, which were missing altogether.
-  S" -d" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ FILE-KIND 2 = EXIT THEN
-  S" -r" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ 4 ACCESS 0= EXIT THEN
-  S" -w" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ 2 ACCESS 0= EXIT THEN
-  S" -x" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ 1 ACCESS 0= EXIT THEN
-  S" -s" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ TEST-FILE-SIZE 0 > EXIT THEN
-  \ The rest read the mode bits. `FILE-MODE` is an engine primitive
-  \ added in Iteration 378 because `FILE-KIND` answers only none,
-  \ regular, directory or other, which cannot tell a block device from
-  \ a socket or see the set-user bit. The constants are the ones
-  \ <sys/stat.h> fixes: this shell targets Linux, and a port would
-  \ have to check them.
-  S" -b" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ FILE-KIND-IS 24576 = EXIT THEN
-  S" -c" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ FILE-KIND-IS 8192  = EXIT THEN
-  S" -p" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ FILE-KIND-IS 4096  = EXIT THEN
-  S" -S" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ FILE-KIND-IS 49152 = EXIT THEN
-  S" -h" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ LINK-KIND-IS 40960 = EXIT THEN
-  S" -L" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ LINK-KIND-IS 40960 = EXIT THEN
-  S" -u" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ -1 FILE-MODE 2048 AND 0<> EXIT THEN
-  S" -g" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ -1 FILE-MODE 1024 AND 0<> EXIT THEN
-  S" -k" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ -1 FILE-MODE 512  AND 0<> EXIT THEN
-  \ -t fd: open on a terminal (XCU test). Missing until 958: `[ -t 1 ]`
-  \ was false even at a terminal. Its operand is read as -eq's are.
-  S" -t" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ TEST-PARSE-INT ISATTY 0<> EXIT THEN
-  S" -O" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ 3 TEST-FILE-ID EUID = EXIT THEN   \ 958, as dash's
-  S" -G" TEST-U-OP @ STR0= IF TEST-U-OPERAND @ 4 TEST-FILE-ID EGID = EXIT THEN
-  \ An operator it does not know is an error, 2, as in dash and bash; it
-  \ was false, silently, until 958 - `test -O f` said 1 of a file the
-  \ shell's own user owns.
-  S" test: " ERR-TYPE TEST-U-OP @ ERR-CSTR S" : unknown operator" ERR-TYPE ERR-NL
-  -1 TEST-NUM-BAD? !
-  0 ;
+  \ FILE-MODE's bits are the ones <sys/stat.h> fixes: this shell targets
+  \ Linux, and a port would have to check them (Iteration 378).
+  OVER C@ 45 = 2 PICK CSTRLEN 2 = AND IF OVER 1+ C@ ELSE 0 THEN     ( op s letter )
+  CASE
+    [CHAR] z OF CSTRLEN 0= ENDOF                      [CHAR] n OF CSTRLEN 0<> ENDOF
+    [CHAR] e OF TEST-FILE-EXISTS? ENDOF               [CHAR] s OF 7 FILE-MODE 0<> ENDOF
+    [CHAR] f OF FILE-KIND 1 = ENDOF                   [CHAR] d OF FILE-KIND 2 = ENDOF
+    [CHAR] r OF 4 ACCESS 0= ENDOF                     [CHAR] w OF 2 ACCESS 0= ENDOF
+    [CHAR] x OF 1 ACCESS 0= ENDOF                     [CHAR] p OF FILE-KIND-IS 4096 = ENDOF
+    [CHAR] b OF FILE-KIND-IS 24576 = ENDOF            [CHAR] c OF FILE-KIND-IS 8192 = ENDOF
+    [CHAR] S OF FILE-KIND-IS 49152 = ENDOF            [CHAR] h OF LINK-KIND-IS 40960 = ENDOF
+    [CHAR] L OF LINK-KIND-IS 40960 = ENDOF            [CHAR] u OF -1 FILE-MODE 2048 AND 0<> ENDOF
+    [CHAR] g OF -1 FILE-MODE 1024 AND 0<> ENDOF       [CHAR] k OF -1 FILE-MODE 512 AND 0<> ENDOF
+    [CHAR] t OF TEST-PARSE-INT ISATTY 0<> ENDOF       \ open on a terminal; its operand as -eq's are (958)
+    [CHAR] O OF 3 TEST-FILE-ID EUID = ENDOF           [CHAR] G OF 4 TEST-FILE-ID EGID = ENDOF   \ 958, as dash's
+    \ One it does not know is an error, 2, as in dash and bash; it was
+    \ false, silently, until 958 - `test -O f` said 1 of a file the
+    \ shell's own user owns.
+    SWAP  S" test: " ERR-TYPE 2 PICK ERR-CSTR S" : unknown operator" ERR-TYPE ERR-NL
+    -1 TEST-NUM-BAD? !  0 AND SWAP
+  ENDCASE NIP ;
 
 VARIABLE TP-I          \ the cursor, an index from TEST-START
 VARIABLE TP-BAD?       \ a malformed expression
@@ -4222,17 +3736,6 @@ VARIABLE TP-TU
   ?DUP 0= IF 0 EXIT THEN
   DUP CSTRLEN TP-T @ TP-TU @ STR= ;
 
-: TP-BINARY-OP? ( c-addr --- f )   \ one of the two-operand operators
-  ?DUP 0= IF 0 EXIT THEN
-  DUP S" =" TP-IS? IF DROP -1 EXIT THEN
-  DUP S" !=" TP-IS? IF DROP -1 EXIT THEN
-  DUP S" -eq" TP-IS? IF DROP -1 EXIT THEN
-  DUP S" -ne" TP-IS? IF DROP -1 EXIT THEN
-  DUP S" -lt" TP-IS? IF DROP -1 EXIT THEN
-  DUP S" -le" TP-IS? IF DROP -1 EXIT THEN
-  DUP S" -gt" TP-IS? IF DROP -1 EXIT THEN
-      S" -ge" TP-IS? ;
-
 DEFER TP-EXPR-CALL   ( --- f )
 
 : TP-PRIMARY ( --- f )
@@ -4247,8 +3750,8 @@ DEFER TP-EXPR-CALL   ( --- f )
     DROP 1 TP-I +!  RECURSE 0= EXIT           \ a Forth word names itself so
   THEN
   \ a binary operator in the middle makes this three arguments
-  1 TP-ARG-AT TP-BINARY-OP? IF
-    1 TP-ARG-AT  2 TP-ARG-AT                 ( a op b )
+  1 TP-ARG-AT TEST-BINARY-OP ?DUP IF
+    2 TP-ARG-AT                              ( a op b )
     DUP 0= IF 2DROP DROP -1 TP-BAD? ! 0 EXIT THEN
     TEST-BINARY? 3 TP-I +! EXIT
   THEN
@@ -4301,8 +3804,8 @@ DEFER TP-EXPR-CALL   ( --- f )
   TEST-NARGS 2 = IF 0 TP-ARG-AT C@ 45 = IF
     0 TP-ARG-AT 1 TP-ARG-AT TEST-UNARY? EXIT
   THEN THEN
-  TEST-NARGS 3 = IF 1 TP-ARG-AT TP-BINARY-OP? IF
-    0 TP-ARG-AT 1 TP-ARG-AT 2 TP-ARG-AT TEST-BINARY? EXIT
+  TEST-NARGS 3 = IF 1 TP-ARG-AT TEST-BINARY-OP ?DUP IF
+    0 TP-ARG-AT SWAP 2 TP-ARG-AT TEST-BINARY? EXIT
   THEN THEN
   \ With three, -a and -o in the middle are binary too: the AND or OR of
   \ two one-argument tests - `test ! -a ""` is "!" AND "", false (POSIX,
@@ -4317,8 +3820,8 @@ DEFER TP-EXPR-CALL   ( --- f )
   \ binds it tighter: ( ! "" ) -a "" (Iteration 436, yash test-p.tst:362,
   \ :363).
   TEST-NARGS 4 = IF 0 TP-ARG-AT TEST-IS-BANG? IF
-    2 TP-ARG-AT TP-BINARY-OP? IF
-      1 TP-ARG-AT 2 TP-ARG-AT 3 TP-ARG-AT TEST-BINARY? 0= EXIT
+    2 TP-ARG-AT TEST-BINARY-OP ?DUP IF
+      1 TP-ARG-AT SWAP 3 TP-ARG-AT TEST-BINARY? 0= EXIT
     THEN
     S" -a" 2 TP-ARG-AT STR0= IF 1 TP-ARG-AT CSTRLEN 0<> 3 TP-ARG-AT CSTRLEN 0<> AND 0= EXIT THEN
     S" -o" 2 TP-ARG-AT STR0= IF 1 TP-ARG-AT CSTRLEN 0<> 3 TP-ARG-AT CSTRLEN 0<> OR 0= EXIT THEN
@@ -4357,22 +3860,6 @@ DEFER TP-EXPR-CALL   ( --- f )
 \ can reuse it instead of reimplementing the split (Iteration 51).
 \ ==================================================================
 
-
-: FIND-EQ-OR-END ( c-addr --- offset )   \ the first '=', or the length
-  \ CSTRLEN and SCAN are both engine primitives, so this is a handful of
-  \ dispatches whatever the word's length; the loop it replaces cost
-  \ three a character and was 3.6% of a realistic script
-  \ (Iteration 365).
-  DUP CSTRLEN  2DUP 61 SCAN  NIP  -  NIP ;
-
-: VALID-NAME? ( c-addr u --- f )  \ a non-empty, POSIX-valid name?
-  \ The table NAME-CHAR? reads is indexed straight from here, so the
-  \ loop is two dispatches a character rather than five (Iteration 366).
-  DUP 0= IF 2DROP 0 EXIT THEN
-  OVER C@ DUP 48 < 0= SWAP 58 < AND IF 2DROP 0 EXIT THEN
-  OVER + SWAP ?DO
-    I C@ NAME-CHAR-TABLE + C@ 0= IF UNLOOP 0 EXIT THEN
-  LOOP -1 ;
 
 : ASSIGNMENT-EQPOS ( c-addr --- eqpos | -1 )  \ c-addr: a NUL-
                                                 \ terminated string
@@ -4419,159 +3906,32 @@ VARIABLE DA-EQ
   \ set -a: an assignment exports as well (XCU 2.14 `set`, Iteration 305)
   OPT-ALLEXPORT @ IF ASSIGN-VALUE-BUF ASSIGN-NAME-BUF SETENV DROP THEN ;
 
-\ ==================================================================
-\ The builtin table
-\ ==================================================================
-\ DISPATCH used to be sixty lines of
-\ `S" name" ARGV @ STR0= IF DO-name -1 EXIT THEN`, one per builtin,
-\ and `command -v` needed a second hand-maintained copy of the same
-\ name list. Both are replaced by one table: registering a builtin is
-\ adding a row, and every consumer reads the same rows.
-\
-\ A linked list built in the dictionary rather than a fixed array, so
-\ there is no maximum number of builtins to pick and get wrong. Each
-\ entry is [ link | xt | len | name bytes ], where link and xt are
-\ OFFSETS from START - they are written into an image, and an
-\ absolute address there is stale the moment it reloads (see
-\ FORTH-STYLE.md).
-\
-\ Because registration is a runtime call rather than compiled-in
-\ syntax, Forth code loaded later can add builtins the same way -
-\ which is the mechanism the `forth` builtin discussed in Iteration
-\ 38 needs.
-
-VARIABLE BUILTIN-LIST   0 BUILTIN-LIST !
-VARIABLE BI-XT
-VARIABLE BI-ADDR
-VARIABLE BI-LEN
-VARIABLE BI-HERE
-
-VARIABLE BUILTINS-CHANGED?   \ the index is rebuilt at the next lookup
-
-: BUILTIN ( xt c-addr u --- )
-  SHADOW{ BI-XT BI-ADDR BI-LEN | BI-HERE }
-  \ ALIGN first: HERE after a colon definition is not aligned, and the
-  \ entry is cells read with @ (PROGRESS.md 212).
-  ALIGN HERE BI-HERE !
-  BUILTIN-LIST @ ,
-  BI-XT @ START @ - ,
-  BI-LEN @ ,
-  BI-ADDR @ HERE BI-LEN @ MOVE
-  BI-LEN @ ALLOT
-  ALIGN
-  BI-HERE @ START @ - BUILTIN-LIST !
-  -1 BUILTINS-CHANGED? ! ;    \ a builtin registered later joins the index
-
-DEFER FIND-BUILTIN-CALL   ( c-addr --- xt | 0 )
-: BUILTIN-NAME? ( c-addr --- f )  FIND-BUILTIN-CALL 0= 0= ;
-
-\ ---- the builtin index (Iteration 292) ----
-\ FIND-BUILTIN walked the whole list comparing names: 532 dispatches of
-\ every loop iteration in tests/bench-vm, 6% of it, where dash bsearches
-\ a sorted table in about six comparisons. The table is fixed once the
-\ file has loaded, so it is hashed once, the same way the variables are
-\ (Iteration 272) - open addressing, at least twice the entries.
-128 CELLS BUFFER: BI-INDEX
-VARIABLE BI-INDEX-SIZE
-VARIABLE BI-COUNT
-VARIABLE BI-E
-VARIABLE BI-H
-
-: BI-SLOT ( k --- addr )   CELLS BI-INDEX + ;
-: BI-MASK ( --- m )        BI-INDEX-SIZE @ 1- ;
-: BI-ENTRY-NAME ( entry --- c-addr )   3 CELLS + ;
-
-: BI-NAME-HASH ( c-addr u --- h )   \ FNV-1a over exactly u bytes
-  \ NAME-HASH reads to a NUL, and a builtin's name is stored WITHOUT
-  \ one: for a name that exactly fills a cell - `continue` is eight
-  \ characters - it ran on into the next entry, so the table's hash and
-  \ the lookup's disagreed and that one builtin went missing.
-  \ The accumulator is a variable, not the return stack: the loop index
-  \ lives there, so an R> inside a ?DO would take that instead.
-  2166136261 BI-H !
-  OVER + SWAP ?DO I C@ BI-H @ XOR 16777619 * BI-H ! LOOP
-  BI-H @ DUP 16 RSHIFT XOR  73244475 *  DUP 16 RSHIFT XOR ;
-
-: BI-INSERT ( entry --- )
-  DUP DUP BI-ENTRY-NAME SWAP 2 CELLS + @ BI-NAME-HASH BI-MASK AND
-  BEGIN DUP BI-SLOT @ WHILE 1+ BI-MASK AND REPEAT
-  BI-SLOT ! ;
-
-: BUILD-BUILTIN-INDEX ( --- )
-  0 BI-COUNT !
-  BUILTIN-LIST @ BI-E !
-  BEGIN BI-E @ WHILE 1 BI-COUNT +!  BI-E @ START @ + @ BI-E ! REPEAT
-  16 BEGIN DUP BI-COUNT @ 2* < WHILE 2* REPEAT
-  DUP BI-INDEX-SIZE !  CELLS ENSURE-BUFFER BI-INDEX
-  BI-INDEX BI-INDEX-SIZE @ CELLS 0 FILL
-  BUILTIN-LIST @ BI-E !
-  BEGIN BI-E @ WHILE
-    BI-E @ START @ + DUP BI-INSERT  @ BI-E !
-  REPEAT ;
-
-: FIND-BUILTIN-HASHED ( c-addr --- xt | 0 )
-  BUILTINS-CHANGED? @ IF BUILD-BUILTIN-INDEX 0 BUILTINS-CHANGED? ! THEN
-  DUP DUP CSTRLEN BI-NAME-HASH BI-MASK AND   ( name k )
-  BEGIN
-    DUP BI-SLOT @ ?DUP WHILE                 ( name k entry )
-    DUP BI-ENTRY-NAME OVER 2 CELLS + @       ( name k entry addr len )
-    4 PICK STR0= IF
-      NIP NIP CELL+ @ START @ + EXIT         \ its xt
-    THEN
-    DROP 1+ BI-MASK AND
-  REPEAT
-  2DROP 0 ;
-' FIND-BUILTIN-HASHED IS FIND-BUILTIN-CALL
-
 \ The alias TABLE lives here, ahead of DO-COMMAND, which has to
 \ report an alias. The expansion machinery (TRY-ALIAS/DO-ALIAS)
 \ stays further down, where NORMALIZE-OPERATORS and TOKENIZE are
 \ available.
 
-32  CONSTANT MAX-ALIASES          \ the FIRST size; it doubles when full (419)
 64  CONSTANT ALIAS-NAME-MAX
 256 CONSTANT ALIAS-VALUE-MAX
-MAX-ALIASES ALIAS-NAME-MAX  * BUFFER: ALIAS-NAMES
-MAX-ALIASES ALIAS-VALUE-MAX * BUFFER: ALIAS-VALUES
+ALIAS-NAME-MAX ALIAS-VALUE-MAX + CONSTANT ALIAS-ROW   \ the name, then the value
+32 ALIAS-ROW * BUFFER: ALIASES                        \ grown when full (419)
 VARIABLE ALIAS-COUNT
 VARIABLE AL-I
-VARIABLE AL-NAME
-VARIABLE AL-VALUE
 
-VARIABLE ALIAS-CAP
-MAX-ALIASES ALIAS-CAP !
-
-: ALIAS-GROW ( --- )   \ the alias table doubles rather than refusing
-  ALIAS-CAP @ 2* ALIAS-CAP !
-  ALIAS-CAP @ ALIAS-NAME-MAX  * ENSURE-BUFFER ALIAS-NAMES
-  ALIAS-CAP @ ALIAS-VALUE-MAX * ENSURE-BUFFER ALIAS-VALUES ;
-
-: ALIAS-NAME-SLOT  ( i --- addr )  ALIAS-NAME-MAX  * ALIAS-NAMES  + ;
-: ALIAS-VALUE-SLOT ( i --- addr )  ALIAS-VALUE-MAX * ALIAS-VALUES + ;
-
-: FIND-ALIAS ( name-addr --- i | -1 )
-  SHADOW{ AL-NAME | AL-I }
-  BEGIN AL-I @ ALIAS-COUNT @ < WHILE
-    AL-I @ ALIAS-NAME-SLOT AL-NAME @ CSTR= IF AL-I @ EXIT THEN
-    AL-I @ 1+ AL-I !
-  REPEAT
-  -1 ;
+: ALIAS-NAME-SLOT  ( i --- addr )  ALIAS-ROW * ALIASES + ;
+: ALIAS-VALUE-SLOT ( i --- addr )  ALIAS-NAME-SLOT ALIAS-NAME-MAX + ;
+: FIND-ALIAS ( name-addr --- i | -1 )   ALIASES ALIAS-COUNT @ ALIAS-ROW CTABLE-FIND ;
 
 : SET-ALIAS ( name-addr value-addr --- )
-  SHADOW{ AL-NAME AL-VALUE | AL-I }
-  AL-NAME @ CSTRLEN ALIAS-NAME-MAX < 0= IF
-    S" alias: name too long" ERR-TYPE ERR-NL  2 LAST-STATUS !
-    EXIT
+  OVER CSTRLEN ALIAS-NAME-MAX < 0= IF
+    2DROP  S" alias: name too long" ERR-TYPE ERR-NL  2 LAST-STATUS ! EXIT
   THEN
-  AL-NAME @ FIND-ALIAS AL-I !
-  AL-I @ -1 = IF
-    ALIAS-COUNT @ ALIAS-CAP @ < 0= IF ALIAS-GROW THEN
-    ALIAS-COUNT @ AL-I !
-    ALIAS-COUNT @ 1+ ALIAS-COUNT !
-  THEN
-  AL-NAME  @ AL-I @ ALIAS-NAME-SLOT  ALIAS-NAME-MAX  SAFE-CSTR-COPY DROP
+  OVER FIND-ALIAS DUP 0< IF DROP
+    ALIAS-COUNT @  1 ALIAS-COUNT +!  ALIAS-COUNT @ ALIAS-ROW * ENSURE-BUFFER ALIASES
+  THEN                                                ( name value i )
+  ROT OVER ALIAS-NAME-SLOT ALIAS-NAME-MAX SAFE-CSTR-COPY DROP
   \ Reported when too long, never left stale (Iteration 252).
-  AL-VALUE @ DUP CSTRLEN AL-I @ ALIAS-VALUE-SLOT ALIAS-VALUE-MAX VALUE-COPY ;
+  >R DUP CSTRLEN R> ALIAS-VALUE-SLOT ALIAS-VALUE-MAX VALUE-COPY ;
 
 VARIABLE DO-I
 
@@ -4624,14 +3984,12 @@ VARIABLE DO-I
   \ readonly NAME | readonly NAME=value | readonly -p. With a value it
   \ assigns first, then marks; the mark must come second or the
   \ assignment would be refused by its own flag.
+  S" p" OPTIONS 0= IF EXIT THEN
   0 LAST-STATUS !
   ARGC @ 1 = IF PRINT-READONLY EXIT THEN
-  ARGC @ 2 = IF
-    S" -p" 1 ARGV@ STR0= IF PRINT-READONLY EXIT THEN
-  THEN
-  ARGC @ 1 < IF EXIT THEN
   1 DO-I !
   BEGIN DO-I @ ARGC @ < WHILE
+    DO-I @ ARGV@ DUP FIND-EQ-OR-END NAME-ARG 0= IF EXIT THEN
     DO-I @ ARGV@ ASSIGNMENT-EQPOS
     DUP -1 = IF
       DROP
@@ -4660,27 +4018,14 @@ VARIABLE VIA-COMMAND?   \ `command` is running this: no special properties
 : DO-SHIFT ( --- )
   \ shift [n]: drop the first n positional parameters. Out-of-range
   \ n is an error and leaves the parameters untouched, per POSIX.
-  1
-  ARGC @ 1 > IF DROP ARGV 1 CELLS + @ DUP CSTRLEN PARSE-DECIMAL THEN
+  ARGC @ 1 > IF 1 NUM-ARG 0= IF EXIT THEN ELSE 1 THEN
   DUP POS-PARAM-COUNT @ > IF
     DROP S" shell: shift: count out of range" ERR-TYPE ERR-NL
     2 SPECIAL-ERROR EXIT
   THEN
-  \ "shift 0" is valid and a no-op. Without this guard the count of 0
-  \ reaches DO as "0 0 DO", which in this kernel runs the entire
-  \ unsigned range - the same hazard as TYPE-N-TO-TOK in Iteration 88,
-  \ found by auditing every DO here rather than by anything hitting it.
-  DUP 0 > IF
-  DUP 0 DO
-    0 DO-I !
-    BEGIN DO-I @ 1+ POS-PARAM-COUNT @ < WHILE
-      DO-I @ 1+ CELLS POS-BLOCK @ + @  DO-I @ CELLS POS-BLOCK @ + !
-      DO-I @ 1+ DO-I !
-    REPEAT
-    POS-PARAM-COUNT @ 1- POS-PARAM-COUNT !
-  LOOP
-  THEN
-  DROP
+  \ one move, whatever n: it was n moves of one, a pointer at a time (1008)
+  NEGATE POS-PARAM-COUNT @ +  DUP POS-PARAM-COUNT @ OVER - CELLS POS-BLOCK @ +   ( left left from )
+  POS-BLOCK @ ROT CELLS MOVE  POS-PARAM-COUNT !
   0 LAST-STATUS ! ;
 
 VARIABLE CMD-VERBOSE?   \ `command -V`: a sentence, not just the word
@@ -4689,7 +4034,7 @@ VARIABLE CMD-KIND       \ 0 builtin, 1 keyword, 2 function, 3 a path
 : CMD-V-FOUND ( c-addr u --- )   \ report a hit and exit 0
   \ `-v` prints the word or path; `-V` says what it is, as dash words it
   CMD-VERBOSE? @ IF
-    2 ARGV@ DUP CSTRLEN TYPE S"  is " TYPE
+    1 ARGV@ DUP CSTRLEN TYPE S"  is " TYPE
     CMD-KIND @ 3 = IF TYPE ELSE
       2DROP
       CMD-KIND @ 1 = IF S" a shell keyword" TYPE ELSE
@@ -4783,80 +4128,37 @@ VARIABLE KEEP-REDIRECTS?   \ exec with no command: its redirections stay (END-RE
   DISPATCH-CALL 0= IF RUN-EXTERNAL-CALL THEN
   R> VIA-COMMAND? !  0 NO-FUNCTIONS? ! ;
 
-: DROP-ARGV-AT ( i --- )   \ the i-th word, out of the list
-  1+ ARGC @ SWAP ?DO
-    I ARGV@  ARGV I 1- CELLS + !
-    I ARGV-QUOTED + C@  ARGV-QUOTED I 1- + C!
-  LOOP
-  ARGC @ 1- ARGC !  0 ARGV ARGC @ CELLS + ! ;
-\ DROP-ARGV0 and DROP-ARGV1 were two copies of this, differing in where
-\ the loop began (Iteration 510).
-: DROP-ARGV1 ( --- )   1 DROP-ARGV-AT ;   \ the second word, out of the list
-
-VARIABLE CMD-P?       \ command -p: the default PATH
-VARIABLE CMD-BRIEF?   \ command -v
-CREATE CMD-OPT-v  CSTR," -v"
-CREATE CMD-OPT-V  CSTR," -V"
-
-: CMD-OPTIONS ( --- )   \ the leading options, alone or combined, out of ARGV
-  \ Every letter of every option word: `command -pv cat` is -p and -v.
-  \ Only whole words `-p`, `-v` and `-V` were known, so `-pv` was run as
-  \ a command called -pv; and `-p` beside another option was dropped,
-  \ so `command -p -v cat` looked along the wrong PATH (Iteration 443,
-  \ yash command-p.tst:275, :280). `--` ends them.
-  0 CMD-P? !  0 CMD-BRIEF? !  0 CMD-VERBOSE? !
-  BEGIN
-    ARGC @ 1 > IF 1 ARGV@ C@ 45 = 1 ARGV@ 1+ C@ 0<> AND ELSE 0 THEN
-  WHILE
-    S" --" 1 ARGV@ STR0= IF DROP-ARGV1 EXIT THEN
-    1 ARGV@ 1+
-    BEGIN DUP C@ WHILE
-      DUP C@ 112 = IF -1 CMD-P? ! THEN
-      DUP C@ 118 = IF -1 CMD-BRIEF? ! THEN
-      DUP C@  86 = IF -1 CMD-VERBOSE? ! THEN
-      1+
-    REPEAT DROP
-    DROP-ARGV1
-  REPEAT ;
-
-: CMD-INSERT-OPTION ( c-addr --- )   \ back in at ARGV[1], where CMD-REST reads it
-  1 ARGC @ 1- DO  I ARGV@  ARGV I 1+ CELLS + !  -1 +LOOP
-  ARGV CELL+ !
-  1 ARGC +!  0 ARGV ARGC @ CELLS + ! ;
-
-: CMD-REST ( --- )   \ describe (option at ARGV[1]) or run
-  S" -V" 1 ARGV@ STR0= -1 = IF -1 ELSE 0 THEN CMD-VERBOSE? !  0 CMD-KIND !
-  S" -v" 1 ARGV@ STR0= CMD-VERBOSE? @ OR 0= IF COMMAND-RUN EXIT THEN
-  ARGC @ 3 < IF 1 LAST-STATUS ! EXIT THEN
-  S" -v" 1 ARGV@ STR0= CMD-VERBOSE? @ OR 0= IF 1 LAST-STATUS ! EXIT THEN
+: CMD-REST ( --- )   \ describe the word after the options, or run the rest
+  0 CMD-KIND !  86 OPT? CMD-VERBOSE? !
+  118 OPT? CMD-VERBOSE? @ OR 0= IF COMMAND-RUN EXIT THEN
+  ARGC @ 2 < IF 1 LAST-STATUS ! EXIT THEN
   \ POSIX: command -v reports reserved words and aliases too, not just
   \ functions, builtins and PATH entries. Order matters - an alias
   \ shadows a command of the same name, and a reserved word is not a
   \ command at all.
   \ a path operand answers for itself, if it can be run (XCU `command`)
-  2 ARGV@ DUP CSTRLEN HAS-SLASH? IF
-    2 ARGV@ 1 ACCESS 0= IF
-      3 CMD-KIND !  2 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
+  1 ARGV@ DUP CSTRLEN HAS-SLASH? IF
+    1 ARGV@ 1 ACCESS 0= IF
+      3 CMD-KIND !  1 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
     ELSE 1 LAST-STATUS ! EXIT THEN
   THEN
-  2 ARGV@ RESERVED-WORD? IF
-    1 CMD-KIND !  2 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
+  1 ARGV@ RESERVED-WORD? IF
+    1 CMD-KIND !  1 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
   THEN
-  2 ARGV@ FIND-ALIAS DUP -1 <> IF
-    ." alias " 2 ARGV@ DUP CSTRLEN TYPE
+  1 ARGV@ FIND-ALIAS DUP -1 <> IF
+    ." alias " 1 ARGV@ DUP CSTRLEN TYPE
     [CHAR] = EMIT [CHAR] ' EMIT
     ALIAS-VALUE-SLOT DUP CSTRLEN TYPE
     [CHAR] ' EMIT CR
     0 LAST-STATUS ! EXIT
   THEN
   DROP
-  2 ARGV@ FIND-FUNC -1 <> IF
-    2 CMD-KIND !  2 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
+  1 ARGV@ FIND-FUNC -1 <> IF
+    2 CMD-KIND !  1 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
   THEN
-  2 ARGV@ BUILTIN-NAME? IF
-    2 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
+  1 ARGV@ BUILTIN-ENTRY 0<> IF
+    1 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
   THEN
-  ARGV 2 CELLS + @ ARGV 1 CELLS + !   \ PATH-LOOKUP? reads ARGV[1]
   PATH-LOOKUP? 0= IF
     \ Not found is status 127, and `-V` says so in dash's words; this
     \ answered 1 and said nothing (Iteration 356).
@@ -4878,13 +4180,10 @@ CREATE CMD-OPT-V  CSTR," -V"
   CMD-REST
   R> IF PATH-NM CMD-SAVED-PATH SET-SHVAR ELSE PATH-NM REMOVE-SHVAR THEN ;
 
-: DO-COMMAND ( --- )
-  CMD-OPTIONS
+: DO-COMMAND ( --- )   \ -v and -V describe a command, -p looks along the default PATH
+  S" pvV" OPTIONS 0= IF EXIT THEN
   ARGC @ 2 < IF 0 LAST-STATUS ! EXIT THEN
-  CMD-VERBOSE? @ IF CMD-OPT-V ELSE CMD-BRIEF? @ IF CMD-OPT-v ELSE 0 THEN THEN
-  ?DUP IF CMD-INSERT-OPTION THEN
-  CMD-P? @ IF CMD-WITH-DEFAULT-PATH EXIT THEN
-  CMD-REST ;
+  112 OPT? IF CMD-WITH-DEFAULT-PATH ELSE CMD-REST THEN ;
 
 \ The builtins that used to be written inline in DISPATCH's chain.
 
@@ -4892,7 +4191,7 @@ CREATE CMD-OPT-V  CSTR," -V"
 
 : DO-EXIT ( --- )
   ARGC @ 1 > IF
-    ARGV 1 CELLS + @ DUP CSTRLEN PARSE-DECIMAL SHELL-EXIT
+    1 NUM-ARG IF SHELL-EXIT THEN
   ELSE
     \ `exit` with no operand inside a trap takes the status the shell
     \ had when the trap was entered, not the status of the last command
@@ -4905,7 +4204,7 @@ VARIABLE DOT-DEPTH   \ files being run by `.` (tree.4)
 
 : DO-RETURN ( --- )
   ARGC @ 1 > IF
-    ARGV 1 CELLS + @ DUP CSTRLEN PARSE-DECIMAL LAST-STATUS !
+    1 NUM-ARG 0= IF EXIT THEN  LAST-STATUS !
   ELSE
     \ `return` with no operand inside a trap takes the status the shell
     \ had when the trap was entered, as `exit` does since Iteration 336,
@@ -4918,10 +4217,6 @@ VARIABLE DOT-DEPTH   \ files being run by `.` (tree.4)
   ELSE
     S" shell: return: not in a function" ERR-TYPE ERR-NL  1 LAST-STATUS !
   THEN ;
-
-: DIGITS-ONLY? ( c-addr u --- f )   \ at least one digit, and nothing else
-  DUP 0= IF 2DROP 0 EXIT THEN
-  OVER + SWAP DO I C@ 48 58 WITHIN 0= IF UNLOOP 0 EXIT THEN LOOP -1 ;
 
 : LOOP-COUNT-ARG ( name-cstr --- n | 0 )   \ 0: not a count, and reported
   \ `break [n]` and `continue [n]` leave n loops (XCU); the operand was
@@ -4948,7 +4243,7 @@ CREATE CONTINUE-NM  CSTR," continue"
     BREAK-NM LOOP-COUNT-ARG ?DUP 0= IF EXIT THEN LOOP-LEVEL !
     -1 LOOP-CONTROL-PENDING? !  -1 LOOP-BREAK? !  0 LAST-STATUS !
   ELSE
-    ." break: not in a loop" CR  1 LAST-STATUS !
+    0 LAST-STATUS !                          \ no loop: nothing, as in dash (1008: said on standard output)
   THEN ;
 
 : DO-CONTINUE ( --- )
@@ -4956,56 +4251,24 @@ CREATE CONTINUE-NM  CSTR," continue"
     CONTINUE-NM LOOP-COUNT-ARG ?DUP 0= IF EXIT THEN LOOP-LEVEL !
     -1 LOOP-CONTROL-PENDING? !  0 LAST-STATUS !
   ELSE
-    ." continue: not in a loop" CR  1 LAST-STATUS !
+    0 LAST-STATUS !
   THEN ;
 
-: OPT-LETTER ( c --- addr | 0 )
-  DUP 101 = IF DROP OPT-ERREXIT EXIT THEN
-  DUP 117 = IF DROP OPT-NOUNSET EXIT THEN
-  DUP 120 = IF DROP OPT-XTRACE EXIT THEN
-  DUP 102 = IF DROP OPT-NOGLOB EXIT THEN
-  DUP 109 = IF DROP OPT-MONITOR EXIT THEN
-  DUP 98 = IF DROP OPT-NOTIFY EXIT THEN      \ -b (Iteration 386)
-  DUP 67 = IF DROP OPT-NOCLOBBER EXIT THEN   \ -C (Iteration 307)
-  DUP 97 = IF DROP OPT-ALLEXPORT EXIT THEN   \ -a
-  DUP 118 = IF DROP OPT-VERBOSE EXIT THEN    \ -v
-  110 = IF OPT-NOEXEC EXIT THEN
-  0 ;
-: OPT-NAME ( c-addr --- addr | 0 )
-  >R
-  S" errexit" R@ STR0= IF R> DROP OPT-ERREXIT EXIT THEN
-  S" nounset" R@ STR0= IF R> DROP OPT-NOUNSET EXIT THEN
-  S" xtrace" R@ STR0= IF R> DROP OPT-XTRACE EXIT THEN
-  S" noglob" R@ STR0= IF R> DROP OPT-NOGLOB EXIT THEN
-  S" allexport" R@ STR0= IF R> DROP OPT-ALLEXPORT EXIT THEN
-  S" verbose" R@ STR0= IF R> DROP OPT-VERBOSE EXIT THEN
-  S" noexec" R@ STR0= IF R> DROP OPT-NOEXEC EXIT THEN
-  S" monitor" R@ STR0= IF R> DROP OPT-MONITOR EXIT THEN
-  S" notify" R@ STR0= IF R> DROP OPT-NOTIFY EXIT THEN
-  S" noclobber" R@ STR0= IF R> DROP OPT-NOCLOBBER EXIT THEN
-  S" pipefail" R@ STR0= IF R> DROP OPT-PIPEFAIL EXIT THEN
-  R> DROP 0 ;
-: .OPT ( c-addr u addr on? --- )   \ one line of set -o or set +o
-  IF
-    >R 2DUP TYPE 16 OVER - 1 MAX SPACES 2DROP
-    R> @ IF S" on" ELSE S" off" THEN TYPE CR
-  ELSE
-    @ IF S" set -o " ELSE S" set +o " THEN TYPE TYPE CR
-  THEN ;
+: OPT-LETTER ( c --- flag | 0 )
+  OPT-TABLE BEGIN DUP @ WHILE 2DUP CELL+ C@ = IF NIP @XT EXIT THEN OPT-SIZE + REPEAT 2DROP 0 ;
+: OPT-NAME ( c-addr --- flag | 0 )
+  DUP CSTRLEN OPT-TABLE BEGIN DUP @ WHILE             ( c-addr u e )
+    >R 2DUP R@ CELL+ 1+ STR0= IF 2DROP R> @XT EXIT THEN  R> OPT-SIZE +
+  REPEAT DROP 2DROP 0 ;
 : LIST-OPTIONS ( minus? --- )   \ set -o, or set +o
-  DUP IF S" Current option settings" TYPE CR THEN >R
-  S" allexport" OPT-ALLEXPORT R@ .OPT
-  S" errexit" OPT-ERREXIT R@ .OPT
-  S" monitor" OPT-MONITOR R@ .OPT
-  S" notify" OPT-NOTIFY R@ .OPT
-  S" noclobber" OPT-NOCLOBBER R@ .OPT
-  S" noexec" OPT-NOEXEC R@ .OPT
-  S" noglob" OPT-NOGLOB R@ .OPT
-  S" nounset" OPT-NOUNSET R@ .OPT
-  S" pipefail" OPT-PIPEFAIL R@ .OPT
-  S" verbose" OPT-VERBOSE R@ .OPT
-  S" xtrace" OPT-XTRACE R@ .OPT
-  R> DROP ;
+  DUP IF S" Current option settings" TYPE CR THEN
+  OPT-TABLE BEGIN DUP @ WHILE                         ( minus? e )
+    DUP CELL+ 1+ DUP CSTRLEN  2 PICK @XT @            ( minus? e name u on? )
+    4 PICK IF
+      >R 2DUP TYPE 16 OVER - SPACES 2DROP  R> IF S" on" ELSE S" off" THEN TYPE
+    ELSE IF S" set -o " ELSE S" set +o " THEN TYPE TYPE THEN CR
+    OPT-SIZE +
+  REPEAT 2DROP ;
 
 : SET-BAD-OPTION ( c-addr --- )
   S" shell: set: " ERR-TYPE ERR-CSTR S" : invalid option" ERR-TYPE ERR-NL
@@ -5248,6 +4511,18 @@ VARIABLE RD-VI
   REPEAT
   -1 ;
 
+: RD-BYTE ( --- c | -1 )   \ the next byte of standard input
+  RD-LEN @ 2 + ENSURE-BUFFER READ-BUF
+  READ-BUF RD-LEN @ + DUP 1 0 READ-FILE DROP IF C@ ELSE DROP -1 THEN ;
+: RD-GET-TO ( delim --- got? )   \ a line that ends at delim: RD-GET-LINE's, a byte at a time
+  0 RD-LEN !  0 RD-EOF? !
+  BEGIN  RD-BYTE 2DUP <> WHILE                    ( delim c )
+    DUP 0< IF 2DROP -1 RD-EOF? !  RD-LEN @ 0 > EXIT THEN
+    92 = RD-RAW? @ 0= AND IF                       \ a backslash and what it quotes - or neither, before a newline
+      1 RD-LEN +!  RD-BYTE  DUP 10 = IF DROP -1 ELSE 0< IF 0 ELSE 1 THEN THEN RD-LEN +!
+    ELSE 1 RD-LEN +! THEN
+  REPEAT  2DROP -1 ;
+
 : RD-IFS-WS? ( c --- f )   \ an IFS character that is also whitespace
   DUP IFS-CHAR? SWAP DUP 32 = OVER 9 = OR SWAP 10 = OR AND ;
 
@@ -5335,11 +4610,13 @@ CREATE EMPTY-STRING CSTR," "   \ for `read` at end of input
   \ backslash quoting the next character and joining lines unless -r, and
   \ status 1 when the line ended at end of file (Iteration 288).
   0 VALUE-FAILED? !  0 IFS-CACHED? !
-  0 RD-RAW? !  1 RD-VI !
-  ARGC @ 1 > IF
-    S" -r" 1 ARGV@ STR0= IF -1 RD-RAW? !  2 RD-VI ! THEN
-  THEN
-  RD-GET-LINE 0= IF
+  \ -d delim ends the line at another character, or at a NUL when delim is empty (POSIX.1-2024); -p prompt is
+  \ asked at a terminal, as dash's. Anything but -r had been taken for a variable's name (1008).
+  S" rp:d:" OPTIONS 0= IF EXIT THEN
+  ARGC @ 1 ?DO I ARGV@ DUP CSTRLEN NAME-ARG 0= IF UNLOOP EXIT THEN LOOP
+  114 OPT? RD-RAW? !  1 RD-VI !
+  112 OPT? ?DUP IF 0 ISATTY IF OPT-ARG ERR-CSTR ELSE DROP THEN THEN
+  100 OPT? ?DUP IF OPT-ARG C@ RD-GET-TO ELSE RD-GET-LINE THEN 0= IF
     \ End of input with nothing read: POSIX still assigns - to the empty
     \ string - and leaving the variables alone made the common idiom
     \ `while read -r line || [ -n "$line" ]` loop for ever (Iteration 327).
@@ -5565,46 +4842,44 @@ DEFER JOB-MARK-DONE-CALL   ( pid raw --- )   \ the job table is below
   128 + LAST-STATUS !
   CHECK-TRAPS  -1 ;
 
-: DO-WAIT ( --- )
-  \ wait [pid]: with an operand, wait for that child; with none, wait
-  \ for all of them. A shell with no children at all is not an error.
-  0 LAST-STATUS !
+: WAIT-ONE ( i --- interrupted? )   \ the i-th argument: a process, or %n, a job
   \ Whatever `wait` reaps is recorded in the job table, so the notice
   \ still appears at the next prompt (Iteration 324). Variables, because
   \ the pid has to outlive the status.
-  ARGC @ 1 > IF
-    \ `wait %1` names a job, as `kill` does (Iteration 345). An unknown
-    \ job is an error, and a job this shell has already reaped keeps its
-    \ status in the table - `wait` reports that rather than 0.
-    ARGV 1 CELLS + @ DUP C@ 37 = IF
-      KILL-JOB-PID ?DUP 0= IF
-        S" shell: wait: no such job" ERR-TYPE ERR-NL
-        127 LAST-STATUS ! EXIT
-      THEN
-      DW-PID !
-    ELSE
-      DUP CSTRLEN PARSE-DECIMAL DW-PID !
+  \ `wait %1` names a job, as `kill` does (Iteration 345). An unknown
+  \ job is an error, and a job this shell has already reaped keeps its
+  \ status in the table - `wait` reports that rather than 0.
+  DUP ARGV@ C@ 37 = IF
+    ARGV@ KILL-JOB-PID ?DUP 0= IF
+      S" shell: wait: no such job" ERR-TYPE ERR-NL
+      127 LAST-STATUS ! 0 EXIT
     THEN
-    DW-PID @ JOB-STATUS-OF-CALL DUP 0< 0= IF
-      LAST-STATUS !  DW-PID @ JOB-FORGET-PID-CALL EXIT
-    THEN DROP
-    \ Interrupted by a signal that has a trap: the trap runs and wait
-    \ returns 128+n (XCU wait). The error was dropped and wait returned
-    \ 0, so a loop around `wait` never saw the interruption (Iteration
-    \ 447, busybox ash-signals/signal1). Interrupted with no trap, it
-    \ waits again; any other error ends it, so a child that is already
-    \ gone cannot spin here.
-    BEGIN
-      DW-PID @ WAITPID                         ( raw ior )
-      DUP 0= IF
-        DROP  DUP WAIT->STATUS LAST-STATUS !
-        DW-PID @ SWAP JOB-MARK-DONE-CALL  EXIT
-      THEN
-      2DROP
-      WAIT-SIGNAL-CASE DUP 0= IF DROP 127 LAST-STATUS ! EXIT THEN
-      0< IF EXIT THEN                          \ a trap ran: 128+n stands
-    AGAIN
-  THEN
+  ELSE NUM-ARG 0= IF 0 EXIT THEN THEN  DW-PID !
+  DW-PID @ JOB-STATUS-OF-CALL DUP 0< 0= IF
+    LAST-STATUS !  DW-PID @ JOB-FORGET-PID-CALL 0 EXIT
+  THEN DROP
+  \ Interrupted by a signal that has a trap: the trap runs and wait
+  \ returns 128+n (XCU wait). The error was dropped and wait returned
+  \ 0, so a loop around `wait` never saw the interruption (Iteration
+  \ 447, busybox ash-signals/signal1). Interrupted with no trap, it
+  \ waits again; any other error ends it, so a child that is already
+  \ gone cannot spin here.
+  BEGIN
+    DW-PID @ WAITPID                         ( raw ior )
+    DUP 0= IF
+      DROP  DUP WAIT->STATUS LAST-STATUS !
+      DW-PID @ SWAP JOB-MARK-DONE-CALL  0 EXIT
+    THEN
+    2DROP
+    WAIT-SIGNAL-CASE DUP 0= IF 127 LAST-STATUS ! EXIT THEN
+    0< IF -1 EXIT THEN                       \ a trap ran: 128+n stands
+  AGAIN ;
+
+: DO-WAIT ( --- )
+  \ wait [pid | %n]...: for each, the last one's status - only the first was waited for (1008); with none, wait
+  \ for all of them. A shell with no children at all is not an error.
+  S" " OPTIONS 0= IF EXIT THEN  0 LAST-STATUS !
+  ARGC @ 1 > IF  ARGC @ 1 ?DO I WAIT-ONE IF LEAVE THEN LOOP EXIT THEN
   BEGIN
     -1 WAIT-JOB                                ( pid raw )
     OVER 0< 0= WHILE
@@ -5641,7 +4916,6 @@ VARIABLE UL-RES        \ which resource
 VARIABLE UL-SCALE      \ the operand's unit, in bytes (1 for a count)
 VARIABLE UL-HARD?      \ -H
 VARIABLE UL-SOFT?      \ -S
-VARIABLE UL-I
 VARIABLE UL-NEW
 VARIABLE UL-SOFT-CUR
 VARIABLE UL-HARD-CUR
@@ -5691,40 +4965,29 @@ VARIABLE UL-HARD-CUR
     S" ulimit: cannot set limit" ERR-TYPE ERR-NL 1 LAST-STATUS !
   THEN ;
 
-: UL-DIGITS? ( c-addr --- f )   \ decimal digits, and at least one
-  DUP C@ 0= IF DROP 0 EXIT THEN
-  BEGIN DUP C@ ?DUP WHILE 48 58 WITHIN 0= IF DROP 0 EXIT THEN 1+ REPEAT
-  DROP -1 ;
 : UL-PARSE-VALUE ( c-addr --- v -1 | 0 )   \ "unlimited" or digits; else said, 2
   \ STR= takes all four: keep a copy of the address for the number path
   DUP  DUP CSTRLEN S" unlimited" STR= IF DROP -1 -1 EXIT THEN
   \ Anything else was taken as far as it went (958: `ulimit -n abc` set
   \ the limit to whatever PARSE-DECIMAL made of it, and said 0); dash
   \ says "bad number", 2.
-  DUP UL-DIGITS? 0= IF
+  DUP DUP CSTRLEN DIGITS-ONLY? 0= IF
     S" ulimit: " ERR-TYPE ERR-CSTR S" : bad number" ERR-TYPE ERR-NL  2 LAST-STATUS !  0 EXIT
   THEN
   DUP CSTRLEN PARSE-DECIMAL UL-SCALE @ * -1 ;
 
+: UL-LETTERS ( --- c-addr u )   S" cdflmnstuvaHS" ;   \ the resources, then the rest
 : DO-ULIMIT ( --- )
-  0 LAST-STATUS !
+  \ Letters may be joined: `ulimit -Sn` was -S of -f (1008)
+  UL-LETTERS OPTIONS 0= IF EXIT THEN  0 LAST-STATUS !
+  72 OPT? UL-HARD? !  83 OPT? UL-SOFT? !
+  97 OPT? IF                                 \ -a: each, by its letter
+    UL-LETTERS 3 - 0 ?DO
+      45 EMIT  DUP I + C@ DUP EMIT SPACE  UL-SELECT DROP UL-REPORT  LOOP DROP EXIT THEN
   102 UL-SELECT DROP                         \ -f is the default resource
-  0 UL-HARD? !  0 UL-SOFT? !
-  1 UL-I !
-  BEGIN
-    UL-I @ ARGC @ < IF UL-I @ ARGV@ C@ 45 = ELSE 0 THEN
-  WHILE
-    UL-I @ ARGV@ 1+ C@                       ( letter )
-    DUP 72 = IF DROP -1 UL-HARD? ! ELSE
-    DUP 83 = IF DROP -1 UL-SOFT? ! ELSE
-      UL-SELECT 0= IF
-        S" ulimit: bad option" ERR-TYPE ERR-NL 2 LAST-STATUS ! EXIT
-      THEN
-    THEN THEN
-    UL-I @ 1+ UL-I !
-  REPEAT
-  UL-I @ ARGC @ < IF
-    UL-I @ ARGV@ UL-PARSE-VALUE IF UL-APPLY THEN
+  OPTS# @ 0 ?DO  OPTS-SEEN I + C@ DUP 72 = OVER 83 = OR IF DROP ELSE UL-SELECT DROP THEN  LOOP
+  ARGC @ 1 > IF
+    1 ARGV@ UL-PARSE-VALUE IF UL-APPLY THEN
   ELSE
     UL-REPORT
   THEN ;
@@ -5734,7 +4997,7 @@ VARIABLE UL-HARD-CUR
 ' DO-GETOPTS      S" getopts"  BUILTIN
 ' DO-READ         S" read"     BUILTIN
 ' DO-FORTH        S" forth"    BUILTIN
-' DO-COLON        S" :"        BUILTIN
+' DO-COLON        S" :"        BUILTIN SPECIAL
 ' DO-TEST         S" test"     BUILTIN
 ' DO-BRACKET-TEST S" ["        BUILTIN
 ' DO-CD           S" cd"       BUILTIN
@@ -5750,7 +5013,6 @@ VARIABLE UL-HARD-CUR
 \ GNU: %s %b %c %d %i %u %o %x %X %%, flags - 0 + space, width and
 \ precision (either may be *), the format reused while arguments remain.
 
-: /STRING ( c-addr u n --- c-addr' u' )   ROT OVER + ROT ROT - ;
 
 : DO-TRUE ( --- )    0 LAST-STATUS ! ;
 : DO-FALSE ( --- )   1 LAST-STATUS ! ;
@@ -5777,35 +5039,33 @@ VARIABLE ON
     OV @ 16 * + OV !  1 ON +!
   LOOP DROP ;
 
+256 BUFFER: PF-BUF     \ a formatted number
+VARIABLE PF#
+: PF-C, ( c --- )   PF# @ 1+ ENSURE-BUFFER PF-BUF  PF-BUF PF# @ + C!  1 PF# +! ;
+VARIABLE ESC-KEEP?     \ into PF-BUF, for a %b with a width, not written yet (1008)
+: ESC-C ( c --- )   ESC-KEEP? @ IF PF-C, ELSE EMIT THEN ;
+CREATE ESC-CODES   7 C, 8 C, 27 C, 12 C, 10 C, 13 C, 9 C, 11 C, 92 C,   \ of a b e f n r t v and the backslash
+
 : EMIT-ESCAPE ( i --- i' )   \ i is at a backslash
   DUP 1+ EC
-  DUP -1 = IF DROP 92 EMIT 1+ EXIT THEN
-  DUP 97 = IF DROP 7 EMIT 2 + EXIT THEN
-  DUP 98 = IF DROP 8 EMIT 2 + EXIT THEN
   DUP 99 = IF DROP -1 ESC-STOP? ! 2 + EXIT THEN
-  DUP 101 = IF DROP 27 EMIT 2 + EXIT THEN
-  DUP 102 = IF DROP 12 EMIT 2 + EXIT THEN
-  DUP 110 = IF DROP 10 EMIT 2 + EXIT THEN
-  DUP 114 = IF DROP 13 EMIT 2 + EXIT THEN
-  DUP 116 = IF DROP 9 EMIT 2 + EXIT THEN
-  DUP 118 = IF DROP 11 EMIT 2 + EXIT THEN
-  DUP 92 = IF DROP 92 EMIT 2 + EXIT THEN
+  S" abefnrtv\" 2 PICK SCAN NIP ?DUP IF  ESC-CODES 9 + SWAP - C@ ESC-C  DROP 2 + EXIT THEN
   DUP 120 = IF
     DROP DUP 2 + 2 HEX-RUN
-    ON @ IF OV @ EMIT 2 + ON @ + ELSE 92 EMIT 1+ THEN EXIT
+    ON @ IF OV @ ESC-C 2 + ON @ + ELSE 92 ESC-C 1+ THEN EXIT
   THEN
   ESC-MODE @ IF
-    DUP 48 = IF DROP DUP 2 + 3 OCTAL-RUN OV @ 255 AND EMIT 2 + ON @ + EXIT THEN
+    DUP 48 = IF DROP DUP 2 + 3 OCTAL-RUN OV @ 255 AND ESC-C 2 + ON @ + EXIT THEN
   ELSE
-    DUP 48 - 8 U< IF DROP DUP 1+ 3 OCTAL-RUN OV @ 255 AND EMIT 1+ ON @ + EXIT THEN
-    DUP 34 = IF DROP 34 EMIT 2 + EXIT THEN
+    DUP 48 - 8 U< IF DROP DUP 1+ 3 OCTAL-RUN OV @ 255 AND ESC-C 1+ ON @ + EXIT THEN
+    DUP 34 = IF DROP 34 ESC-C 2 + EXIT THEN
   THEN
-  DROP 92 EMIT 1+ ;                          \ unknown: the backslash stays
+  DROP 92 ESC-C 1+ ;                         \ unknown, or none after it: the backslash stays
 
 : EMIT-ESCAPED ( c-addr u --- )   \ until the end, or a \c
   EU !  EA !  0
   BEGIN DUP EU @ < ESC-STOP? @ 0= AND WHILE
-    DUP EC 92 = IF EMIT-ESCAPE ELSE DUP EC EMIT 1+ THEN
+    DUP EC 92 = IF EMIT-ESCAPE ELSE DUP EC ESC-C 1+ THEN
   REPEAT DROP ;
 
 \ ---- echo ----
@@ -5857,6 +5117,7 @@ VARIABLE EO-ESC?
 \ ---- printf ----
 VARIABLE PF-ARG        \ the next argument
 VARIABLE PF-STATUS
+VARIABLE PF-ALT
 VARIABLE PF-LEFT
 VARIABLE PF-ZERO
 VARIABLE PF-PLUS
@@ -5866,8 +5127,6 @@ VARIABLE PF-PREC       \ -1: none
 VARIABLE PF-START      \ where the conversion being read began
 VARIABLE PF-UPPER      \ %X
 CREATE NUL-BYTE CSTR," "
-256 BUFFER: PF-BUF     \ a formatted number
-VARIABLE PF#
 
 : NEXT-ARG ( --- c-addr u )   \ the next argument, or an empty string
   PF-ARG @ ARGC @ < IF
@@ -5937,7 +5196,6 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
   0 BEGIN OVER EC DUP 48 - 10 U< WHILE 48 - SWAP 10 * + SWAP 1+ SWAP REPEAT
   DROP ;
 
-: PF-C, ( c --- )   PF# @ 1+ ENSURE-BUFFER PF-BUF  PF-BUF PF# @ + C!  1 PF# +! ;
 : PF-PAD ( c-addr u --- )   \ written in the field's width
   PF-WIDTH @ OVER - 0 MAX
   PF-LEFT @ IF >R TYPE R> SPACES ELSE SPACES TYPE THEN ;
@@ -5951,6 +5209,11 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
   THEN THEN
   R> DROP
   0 <# #S #>                                 ( oldbase addr len  R: upper )
+  \ `#` puts 0x before a hexadecimal number that is not 0, and a 0 before an octal one that has none; with a
+  \ precision of 0, 0 is no digits at all (1008)
+  OVER C@ 48 = IF  PF-PREC @ 0= IF DROP 0 THEN  ELSE
+    PF-ALT @ IF  BASE @ 16 = IF 48 PF-C,  PF-UPPER @ IF 88 ELSE 120 THEN PF-C, THEN  THEN  THEN
+  PF-ALT @ BASE @ 8 = AND IF  OVER C@ 48 <> OVER 0= OR IF DUP 1+ PF-PREC @ MAX PF-PREC ! THEN  THEN
   \ the precision is a minimum number of digits
   PF-PREC @ OVER - 0 MAX 0 ?DO 48 PF-C, LOOP
   \ zero padding goes after the sign, when there is no precision
@@ -5969,7 +5232,7 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
 : PF-CONVERSION ( i --- i' )   \ i is at a %
   DUP PF-START !
   1+ DUP EC 37 = IF 37 EMIT 1+ EXIT THEN
-  0 PF-LEFT !  0 PF-ZERO !  0 PF-PLUS !  0 PF-SPACE !  0 PF-WIDTH !  -1 PF-PREC !
+  0 PF-ALT !  0 PF-LEFT !  0 PF-ZERO !  0 PF-PLUS !  0 PF-SPACE !  0 PF-WIDTH !  -1 PF-PREC !
   BEGIN
     DUP EC DUP 45 = OVER 48 = OR OVER 43 = OR OVER 32 = OR SWAP 35 = OR
   WHILE
@@ -5977,6 +5240,7 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
     DUP 45 = IF -1 PF-LEFT ! THEN
     DUP 48 = IF -1 PF-ZERO ! THEN
     DUP 43 = IF -1 PF-PLUS ! THEN
+    DUP 35 = IF -1 PF-ALT ! THEN
     32 = IF -1 PF-SPACE ! THEN
     1+
   REPEAT
@@ -5995,7 +5259,9 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
   THEN
   DUP 98 = IF DROP                           \ %b
     EA @ >R EU @ >R
-    1 ESC-MODE !  NEXT-ARG EMIT-ESCAPED  0 ESC-MODE !
+    1 ESC-MODE !  -1 ESC-KEEP? !  0 PF# !
+    NEXT-ARG EMIT-ESCAPED  0 ESC-KEEP? !  0 ESC-MODE !
+    PF-BUF PF# @  PF-PREC @ 0< 0= IF PF-PREC @ MIN THEN PF-PAD   \ its width and precision (1008)
     R> EU ! R> EA !
     1+ EXIT
   THEN
@@ -6024,6 +5290,7 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
   REPEAT DROP ;
 
 : DO-PRINTF ( --- )
+  ARGC @ 1 > IF S" --" 1 ARGV@ STR0= IF DROP-ARGV1 THEN THEN   \ and a format may begin with a - , as busybox's
   ARGC @ 2 < IF
     S" printf: usage: printf format [arguments]" ERR-TYPE ERR-NL
     2 LAST-STATUS !  -1 VALUE-FAILED? !  EXIT \ the status the caller reports
@@ -6044,12 +5311,11 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
 
 
 \ ---- exec and hash (Iteration 270) ----
-: DROP-ARGV0 ( --- )   0 DROP-ARGV-AT ;   \ the command's words without its name
-
 : DO-EXEC ( --- )
   \ Without a command, the redirections stay (END-REDIRECT keeps them).
   \ With one, it replaces the shell: found as any command is, executed
   \ as a program even if a builtin has the name - as bash and dash do.
+  S" " OPTIONS 0= IF EXIT THEN
   ARGC @ 2 < IF -1 KEEP-REDIRECTS? !  0 LAST-STATUS ! EXIT THEN
   DROP-ARGV0
   ARGV @ DUP CSTRLEN HAS-SLASH? IF 0 ELSE ARGV @ LOCATE-COMMAND THEN CMD-RESOLVED !
@@ -6058,7 +5324,8 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
 : DO-HASH ( --- )
   \ hash: the remembered paths; hash -r: forget them; hash NAME...:
   \ look them up now. (dash's forms.)
-  0 LAST-STATUS !
+  S" r" OPTIONS 0= IF EXIT THEN  0 LAST-STATUS !
+  114 OPT? IF 0 CC# ! EXIT THEN
   ARGC @ 1 = IF
     CC-CHECK
     0 BEGIN DUP CC# @ < WHILE
@@ -6067,7 +5334,6 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
       DUP CSTRLEN + 1+ CC-TEXT - NIP
     REPEAT DROP EXIT
   THEN
-  1 ARGV@ S" -r" ROT STR0= IF 0 CC# ! EXIT THEN
   ARGC @ 1 ?DO
     I ARGV@ LOCATE-COMMAND 0= IF
       S" shell: hash: " ERR-TYPE I ARGV@ ERR-CSTR S" : not found" ERR-TYPE ERR-NL
@@ -6075,21 +5341,14 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
     THEN
   LOOP ;
 
-' DO-EXEC         S" exec"     BUILTIN
+' DO-EXEC         S" exec"     BUILTIN SPECIAL
 ' DO-HASH         S" hash"     BUILTIN
 
 \ ---- trap, kill, umask, times, local (Iteration 271) ----
 CREATE SH-DASH  CSTR," -"
-: ALL-DECIMAL? ( c-addr u --- f )
-  DUP 0= IF 2DROP 0 EXIT THEN
-  OVER + SWAP ?DO I C@ 48 - 10 U< 0= IF UNLOOP 0 EXIT THEN LOOP -1 ;
 : STRING-PREFIX? ( c-addr u prefix pu --- f )
   ROT OVER < IF DROP 2DROP 0 EXIT THEN
   TUCK COMPARE 0= ;
-: PARSE-SIGNED ( c-addr u --- n )
-  DUP IF OVER C@ 45 = IF 1 /STRING PARSE-DECIMAL NEGATE EXIT THEN THEN
-  PARSE-DECIMAL ;
-
 \ signal names 0..31, space-separated; 0 is EXIT
 CREATE SIG-NAMES-TEXT
   S" EXIT HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS "
@@ -6108,7 +5367,7 @@ CREATE SIG-NAMES-TEXT
     \ `trap 'x' 2` wrecked the shell's own stack, and the damage showed
     \ up as a return stack overflow in whatever ran next; by name it
     \ never went down this path (Iteration 291).
-    DUP CSTRLEN 2DUP ALL-DECIMAL? IF PARSE-DECIMAL DUP 64 > IF DROP -1 THEN EXIT THEN
+    DUP CSTRLEN 2DUP DIGITS-ONLY? IF PARSE-DECIMAL DUP 64 > IF DROP -1 THEN EXIT THEN
     2DROP -1 EXIT
   THEN
   DUP CSTRLEN 60 MIN                        ( a u )
@@ -6121,15 +5380,11 @@ CREATE SIG-NAMES-TEXT
   2DROP -1 ;
 
 
-: LIST-TRAPS ( --- )
-  TRAP-SLOTS 0 DO
-    I TRAP@ ?DUP IF
-      S" trap -- " TYPE
-      DUP -1 = IF DROP S" ''" TYPE ELSE SQUOTED. THEN
-      32 EMIT
-      I SIG-NAME ?DUP IF TYPE ELSE DROP I 0 <# #S #> TYPE THEN CR
-    THEN
-  LOOP ;
+: .TRAP ( sig --- )   \ as a command that sets it again
+  S" trap -- " TYPE
+  DUP TRAP@ DUP 0= IF DROP 45 EMIT ELSE DUP -1 = IF DROP S" ''" TYPE ELSE SQUOTED. THEN THEN
+  32 EMIT  DUP SIG-NAME ?DUP IF TYPE DROP ELSE DROP 0 <# #S #> TYPE THEN CR ;
+: LIST-TRAPS ( --- )   TRAP-SLOTS 0 DO I TRAP@ IF I .TRAP THEN LOOP ;
 
 VARIABLE TR-ACTION
 : SHELL-OWN-ACTION ( sig --- action )
@@ -6174,11 +5429,12 @@ VARIABLE TR-ACTION
   \ trap                 list the traps
   \ trap action cond...  set them: action "-" resets, "" ignores
   \ trap cond / trap N...  reset (a lone condition, or numbers first)
-  0 LAST-STATUS !
+  \ trap -p [cond...]     what is set, or each of these, set or not (POSIX.1-2024)
+  S" p" OPTIONS 0= IF EXIT THEN  0 LAST-STATUS !
   ARGC @ 1 = IF LIST-TRAPS EXIT THEN
-  1 ARGV@ S" --" ROT STR0= IF DROP-ARGV0 THEN
-  ARGC @ 1 = IF LIST-TRAPS EXIT THEN
-  ARGC @ 2 =  1 ARGV@ DUP CSTRLEN ALL-DECIMAL? OR IF
+  112 OPT? IF
+    ARGC @ 1 ?DO I ARGV@ PARSE-SIG DUP 0< IF DROP I ARGV@ TRAP-BAD ELSE .TRAP THEN LOOP EXIT THEN
+  ARGC @ 2 =  1 ARGV@ DUP CSTRLEN DIGITS-ONLY? OR IF
     SH-DASH TR-ACTION !  1
   ELSE
     1 ARGV@ TR-ACTION !  2
@@ -6188,6 +5444,18 @@ VARIABLE TR-ACTION
   LOOP ;
 
 VARIABLE KILL-SIG
+
+: KILL-NONE ( i --- )
+  BI-ERR ARGV@ ERR-CSTR S" : no such process" ERR-TYPE ERR-NL  1 LAST-STATUS ! ;
+: KILL-TARGET ( i --- pid -1 | 0 )   \ the i-th argument: a process, a group's with a -, or %n, a job
+  \ Whatever it held had been read as digits: `kill %9` with no such job signalled group 101, and
+  \ `kill $(jobs -p)`, with the listing jobs gave for -p, the shell's own group (1008).
+  DUP ARGV@ C@ 37 = IF
+    \ the job's process group (Iteration 322) - without job control it has none of its own, only its process
+    DUP ARGV@ KILL-JOB-PID ?DUP IF NIP JOB-CONTROL? @ IF NEGATE THEN -1 ELSE KILL-NONE 0 THEN EXIT THEN
+  ARGV@ DUP DUP C@ 45 = NEGATE +  DUP CSTRLEN 2DUP DIGITS-ONLY? IF
+    PARSE-DECIMAL SWAP C@ 45 = IF NEGATE THEN -1 EXIT THEN
+  2DROP DUP CSTRLEN S" bad number" BI-WRONG 0 ;
 
 : DO-KILL ( --- )
   \ kill [-s name | -name | -n] pid...; kill -l [status]
@@ -6201,34 +5469,27 @@ VARIABLE KILL-SIG
     ARGC @ 2 = IF
       32 1 DO I SIG-NAME TYPE I 31 < IF 32 EMIT THEN LOOP CR EXIT
     THEN
-    2 ARGV@ DUP CSTRLEN PARSE-DECIMAL DUP 128 > IF 128 - THEN
+    2 NUM-ARG 0= IF EXIT THEN  DUP 128 > IF 128 - THEN
     SIG-NAME ?DUP IF TYPE CR ELSE DROP 1 LAST-STATUS ! THEN EXIT
   THEN
   DUP ARGV@ S" -s" ROT STR0= IF
     1+ DUP ARGC @ < IF DUP ARGV@ PARSE-SIG ELSE -1 THEN R> DROP >R 1+
-  ELSE DUP ARGV@ C@ 45 = IF
-    DUP ARGV@ S" --" ROT STR0= IF 1+ ELSE
-      DUP ARGV@ 1+ PARSE-SIG R> DROP >R 1+
-    THEN
+  ELSE DUP ARGV@ C@ 45 =  S" --" 3 PICK ARGV@ STR0= 0= AND IF
+    DUP ARGV@ 1+ PARSE-SIG R> DROP >R 1+
   THEN THEN
+  DUP ARGC @ < IF S" --" 2 PICK ARGV@ STR0= NEGATE + THEN
   R> DUP KILL-SIG !  0< IF
     DROP S" shell: kill: bad signal" ERR-TYPE ERR-NL 1 LAST-STATUS ! EXIT
   THEN
   DUP ARGC @ < 0= IF DROP S" shell: kill: no process given" ERR-TYPE ERR-NL 2 LAST-STATUS ! EXIT THEN
   ARGC @ SWAP ?DO
-    \ a %n job specifier names the job's process group (Iteration 322)
-    I ARGV@ KILL-JOB-PID ?DUP IF NEGATE ELSE I ARGV@ DUP CSTRLEN PARSE-SIGNED THEN
-    KILL-SIG @ KILL IF
-      S" shell: kill: " ERR-TYPE I ARGV@ ERR-CSTR S" : no such process" ERR-TYPE ERR-NL
-      1 LAST-STATUS !
-    THEN
+    I KILL-TARGET IF KILL-SIG @ KILL IF I KILL-NONE THEN THEN
   LOOP ;
 
 : .OCT4 ( n --- )   BASE @ >R 8 BASE ! 0 <# # # # # #> TYPE R> BASE ! ;
 : .PERMS ( bits --- )   \ rwx of the low three bits
   DUP 4 AND IF 114 EMIT THEN DUP 2 AND IF 119 EMIT THEN 1 AND IF 120 EMIT THEN ;
 VARIABLE UM-PERM
-VARIABLE UM-SKIP   \ 1 when `-S` precedes the operand
 VARIABLE UMS-A        \ the cursor into the symbolic mask
 VARIABLE UMS-WHO      \ which of u, g, o this clause is about
 VARIABLE UMS-OP       \ =, + or -
@@ -6299,19 +5560,18 @@ VARIABLE UMS-PERM     \ the bits it names
   UMS-A @ C@ 0= ;
 
 : DO-UMASK ( --- )
-  0 LAST-STATUS !  0 UM-SKIP !
+  S" S" OPTIONS 0= IF EXIT THEN  0 LAST-STATUS !
   0 UMASK DUP UMASK DROP                    ( mask )
-  ARGC @ 1 = IF .OCT4 CR EXIT THEN
   \ `-S` with an operand sets the mask and prints nothing: the option
   \ asks for symbolic OUTPUT, and there is no output when a mask is
   \ given (XCU `umask`; Iteration 379).
-  1 ARGV@ S" -S" ROT STR0= ARGC @ 2 = AND IF
+  ARGC @ 1 = IF
+    83 OPT? 0= IF .OCT4 CR EXIT THEN
     INVERT 511 AND
     S" u=" TYPE DUP 6 RSHIFT .PERMS  S" ,g=" TYPE DUP 3 RSHIFT .PERMS
     S" ,o=" TYPE .PERMS CR EXIT
   THEN
-  ARGC @ 2 > IF S" -S" 1 ARGV@ STR0= IF 1 UM-SKIP ! THEN THEN
-  UM-SKIP @ 1+ ARGV@ DUP C@ 48 - 8 U< IF
+  1 ARGV@ DUP C@ 48 - 8 U< IF
     NIP 0 SWAP
     BEGIN DUP C@ WHILE
       DUP C@ 48 - DUP 8 U< 0= IF 2DROP DROP S" shell: umask: bad mask" ERR-TYPE ERR-NL 1 LAST-STATUS ! EXIT THEN
@@ -6381,12 +5641,9 @@ VARIABLE LOCALS#
 \ sign of an address: on the 32-bit engine environ sits high, an address
 \ looked negative, and `set` faulted.) An entry counts only with a
 \ `=`, a valid name - POSIX makes shell variables of no other - and no
-\ variable of the shell's own by that name. Shell sort: the insertion
-\ sort's n*n was right for the shell's few dozen, not for ten thousand.
+\ variable of the shell's own by that name. SORT: the insertion sort's n*n
+\ was right for the shell's few dozen, not for ten thousand.
 VARIABLE LV-N
-VARIABLE LV-GAP
-VARIABLE LV-J
-VARIABLE LV-V
 64 BUFFER: LV-NAME                        \ an environ name, NUL-terminated
 256 BUFFER: LV-ENVS                       \ the environ entries kept, by address
 VARIABLE LV-E                             \ how many
@@ -6399,6 +5656,7 @@ VARIABLE LV-E                             \ how many
   DUP SHVAR-COUNT @ < IF SHVAR-NAME-SLOT DUP CSTRLEN ELSE LV-ENV DUP LV-ENV-LEN THEN ;
 
 : LV-LESS? ( ref1 ref2 --- f )   >R LV-KEY R> LV-KEY COMPARE 0< ;
+VARIABLE LV-LESS   ' LV-LESS? LV-LESS !XT
 : LV@ ( i --- ref )   CELLS SV-ORDER + @ ;
 : LV! ( ref i --- )   CELLS SV-ORDER + ! ;
 
@@ -6423,22 +5681,6 @@ VARIABLE LV-E                             \ how many
     1+
   REPEAT DROP ;
 
-: LV-SORT ( --- )                         \ Shell sort, gaps n/2, n/4 ... 1
-  LV-N @ 2/ LV-GAP !
-  BEGIN LV-GAP @ WHILE
-    LV-N @ LV-GAP @ ?DO
-      I LV@ LV-V !  I LV-J !
-      BEGIN
-        LV-J @ LV-GAP @ < 0= IF LV-V @ LV-J @ LV-GAP @ - LV@ LV-LESS? ELSE 0 THEN
-      WHILE
-        LV-J @ LV-GAP @ - LV@  LV-J @ LV!
-        LV-GAP @ NEGATE LV-J +!
-      REPEAT
-      LV-V @ LV-J @ LV!
-    LOOP
-    LV-GAP @ 2/ LV-GAP !
-  REPEAT ;
-
 : LV-PRINT ( ref --- )
   DUP SHVAR-COUNT @ < IF
     SHVAR-NAME-SLOT DUP DUP CSTRLEN TYPE 61 EMIT
@@ -6448,27 +5690,27 @@ VARIABLE LV-E                             \ how many
   THEN CR ;
 
 : LIST-VARIABLES ( --- )
-  LV-COLLECT LV-SORT
+  LV-COLLECT  SV-ORDER LV-N @ LV-LESS @XT SORT
   LV-N @ 0 ?DO                            \ a name twice in environ: once
     I 0> IF I 1- LV@ LV-KEY I LV@ LV-KEY COMPARE 0= ELSE 0 THEN
     0= IF I LV@ LV-PRINT THEN
   LOOP ;
 
-' DO-TRAP         S" trap"     BUILTIN
+' DO-TRAP         S" trap"     BUILTIN SPECIAL
 ' DO-KILL         S" kill"     BUILTIN
 ' DO-UMASK        S" umask"    BUILTIN
-' DO-TIMES        S" times"    BUILTIN
+' DO-TIMES        S" times"    BUILTIN SPECIAL
 ' DO-LOCAL        S" local"    BUILTIN
 ' LIST-VARIABLES IS LIST-VARIABLES-CALL
-' DO-EXPORT       S" export"   BUILTIN
-' DO-UNSET        S" unset"    BUILTIN
-' DO-EXIT         S" exit"     BUILTIN
-' DO-RETURN       S" return"   BUILTIN
-' DO-BREAK        S" break"    BUILTIN
-' DO-CONTINUE     S" continue" BUILTIN
-' DO-SET          S" set"      BUILTIN
-' DO-SHIFT        S" shift"    BUILTIN
-' DO-READONLY     S" readonly" BUILTIN
+' DO-EXPORT       S" export"   BUILTIN SPECIAL
+' DO-UNSET        S" unset"    BUILTIN SPECIAL
+' DO-EXIT         S" exit"     BUILTIN SPECIAL
+' DO-RETURN       S" return"   BUILTIN SPECIAL
+' DO-BREAK        S" break"    BUILTIN SPECIAL
+' DO-CONTINUE     S" continue" BUILTIN SPECIAL
+' DO-SET          S" set"      BUILTIN SPECIAL
+' DO-SHIFT        S" shift"    BUILTIN SPECIAL
+' DO-READONLY     S" readonly" BUILTIN SPECIAL
 ' DO-COMMAND      S" command"  BUILTIN
 
 \ ==================================================================
@@ -6542,29 +5784,6 @@ VARIABLE LV-E                             \ how many
   HD-WRITER @ ?DUP IF WAITPID-UNINTERRUPTED 2DROP 0 HD-WRITER ! THEN ;
 
 VARIABLE EXEC-LAST?   \ see RUN-EXTERNAL
-
-: SPECIAL-BUILTIN? ( c-addr --- f )
-  \ XCU 2.14: the special builtins are found BEFORE functions and
-  \ everything else after, so a function may override `true` but not
-  \ `exit`. This shell looked up every builtin first, so no function
-  \ could override one at all (Iteration 330).
-  DUP CSTRLEN                                  ( a u )
-  2DUP S" break"    STR= IF 2DROP -1 EXIT THEN
-  2DUP S" :"        STR= IF 2DROP -1 EXIT THEN
-  2DUP S" continue" STR= IF 2DROP -1 EXIT THEN
-  2DUP S" ."        STR= IF 2DROP -1 EXIT THEN
-  2DUP S" eval"     STR= IF 2DROP -1 EXIT THEN
-  2DUP S" exec"     STR= IF 2DROP -1 EXIT THEN
-  2DUP S" exit"     STR= IF 2DROP -1 EXIT THEN
-  2DUP S" export"   STR= IF 2DROP -1 EXIT THEN
-  2DUP S" readonly" STR= IF 2DROP -1 EXIT THEN
-  2DUP S" return"   STR= IF 2DROP -1 EXIT THEN
-  2DUP S" set"      STR= IF 2DROP -1 EXIT THEN
-  2DUP S" shift"    STR= IF 2DROP -1 EXIT THEN
-  2DUP S" times"    STR= IF 2DROP -1 EXIT THEN
-  2DUP S" trap"     STR= IF 2DROP -1 EXIT THEN
-  2DUP S" unset"    STR= IF 2DROP -1 EXIT THEN
-  2DROP 0 ;
 
 : BUILTIN-FAILED ( n --- )
   \ A Forth error inside a builtin - the code `forth` was given, or a
@@ -6687,15 +5906,11 @@ VARIABLE CAUGHT-CODE   \ and CATCH's code, likewise
   \ (`"echo" x`, `$cmd x`); reserved words are the parser's business
   \ since the command tree (Iteration 269).
   ARGC @ 0 = IF 0 EXIT THEN
-  ARGV @ SPECIAL-BUILTIN? IF
-    ARGV @ FIND-BUILTIN-CALL ?DUP IF RUN-A-BUILTIN -1 EXIT THEN
+  ARGV @ BUILTIN-ENTRY                         ( entry | 0 )
+  DUP BI-SPECIAL? NO-FUNCTIONS? @ OR 0= IF
+    ARGV @ FIND-FUNC DUP 0< 0= IF NIP RUN-A-FUNCTION -1 EXIT THEN DROP
   THEN
-  NO-FUNCTIONS? @ IF -1 ELSE ARGV @ FIND-FUNC THEN DUP -1 <> IF
-    RUN-A-FUNCTION -1 EXIT
-  THEN
-  DROP
-  ARGV @ FIND-BUILTIN-CALL ?DUP IF RUN-A-BUILTIN -1 EXIT THEN
-  0 ;
+  DUP IF BI-XT RUN-A-BUILTIN -1 THEN ;
 
 \ ==================================================================
 \ Main loop
@@ -7221,105 +6436,10 @@ VARIABLE PS1-WIDTH   VARIABLE PS2-WIDTH
   PS2-TEXT PS2-TEXT# @ ERR-TYPE ;
 
 
-\ ==================================================================
-\ Pipes: a single "cmd1 | cmd2" per line
-\ Split off into its own pass, run *before* redirection parsing, and
-\ deliberately mutually exclusive with it for v0.2: if a line has a
-\ "|", redirection syntax on either side is left untouched (passed
-\ through as a literal argument) rather than risked - combining the
-\ two correctly (figuring out which side a "<"/">" belongs to) is
-\ real complexity better tackled once each piece is independently
-\ solid, not solved speculatively alongside the first pipe support.
-\ Builtins aren't supported on either side of a pipe in v0.2 either -
-\ both sides always run via RUN-CHILD (PATH search + exec), reusing
-\ that already-proven logic unchanged by copying each side's own argv
-\ into the *global* ARGV/ARGC from within that side's own forked
-\ child - safe, since fork() gives each child an independent copy of
-\ all memory, so overwriting ARGV there can't affect the parent or
-\ the other child.
-\ ==================================================================
-
-\ How many '('/'{' are open at the scan position. Every operator scan
-\ below (';', '&&', '||', '|') only recognises its operator at depth
-\ 0, so a group used as an ordinary command keeps its own separators
-\ to itself: "{ a; b; } && c" splits at the '&&', not at either ';'.
-\ Bash gets this from a real grammar; this is the flat-token-array
-\ equivalent - see GOALS.md's notes on Ramey's bash chapter.
-
-\ ==================================================================
-\ ';' - multiple commands per line, run in sequence regardless of
-\ each one's own exit status (unlike '&&'/'||', not yet implemented).
-\ Same whitespace-delimited-token convention as '|' below (';' only
-\ acts as a separator when it's its own token - "a;b" is one literal
-\ argument, same as "a|b" already is). Splits off *only* the first
-\ ';' each call, leaving everything after it (which may itself
-\ contain further ';'s) in ARGV-SEMI-REST for RUN-TOKENIZED to feed
-\ back through this same logic on its next call - see RUN-TOKENIZED
-\ for how the two pieces get run in turn.
-\ ==================================================================
-
-\ ==================================================================
-\ Moved ahead of RUN-PIPELINE and RUN-SIMPLE-OR-PIPELINE, both of
-\ which now recognise a group as an ordinary command (Iteration 49).
-\ ==================================================================
-
-                                \ that and MG-SUB? exist, far below.
 
 1 CELLS ARGS-BUFFER: PIPE-PIDS
 
-\ ------------------------------------------------------------------
-\ A compound command as the last pipeline stage
-\ ------------------------------------------------------------------
-\ "printf ... | while read line; do ... done".
-\
-\ The whole difficulty is buffer lifetime: capturing the body READS
-\ LINES, and reading a line overwrites both RAW-LINE-BUF and LINE-BUF
-\ - and SPLIT-PIPE's PIPE-ARGV entries are pointers INTO LINE-BUF. So
-\ the capture cannot happen after the split (Iteration 79), and the
-\ raw text has to be preserved across it too (Iteration 78).
-\
-\ The order that works: save the raw line, capture the body (freely
-\ clobbering everything), restore the line, derive the stage's own raw
-\ text, then re-tokenize and let SPLIT-PIPE run on a line that is
-\ intact again. All of it in the parent, before any fork - a forked
-\ child shares the script's file offset and would race for the body
-\ lines (Iteration 57).
-
-\ ==================================================================
-\ '&&'/'||' - a pipeline runs only if the operator connecting it to
-\ the previous one permits it, based on the previous pipeline's own
-\ exit status: '&&' requires success (0), '||' requires failure
-\ (nonzero). Left-associative, evaluated left to right, same
-\ precedence for both (POSIX gives them equal, left-to-right
-\ precedence, tighter than ';' but looser than '|' - RUN-TOKENIZED
-\ calls SPLIT-ANDOR only after ';' and the assignment-word check have
-\ already ruled themselves out, and RUN-SIMPLE-OR-PIPELINE below,
-\ which SPLIT-PIPE's own '|' handling lives inside of, is what each
-\ &&/||-separated piece is run through). Same whitespace-delimited-
-\ token convention '|'/';' already have - a quoted '&&' or '||' is a
-\ literal argument, not an operator (AT-AND?/AT-OR? both check
-\ ARGV-QUOTED@, same as AT-PIPE?/AT-SEMI?).
-\ ==================================================================
-
-DEFER TRY-ASSIGNMENT-CALL   \ patched to TRY-ASSIGNMENT's own xt right
-                               \ after it's defined, further down (the
-                               \ same deferred-word pattern already
-                               \ used for RUN-TOKENIZED-CALL) - needed
-                               \ since RUN-SIMPLE-OR-PIPELINE is
-                               \ defined long before ASSIGNMENT-EQPOS/
-                               \ DO-ASSIGN are. A standalone assignment
-                               \ has to be checked *here*, not only in
-                               \ RUN-TOKENIZED's own fall-through,
-                               \ since RUN-AND-OR-CHAIN calls this word
-                               \ directly for each &&/||-separated
-                               \ piece, bypassing RUN-TOKENIZED's own
-                               \ checks entirely - found as a real bug
-                               \ by testing directly: "x=hello &&
-                               \ echo $x" silently failed, since
-                               \ "x=hello" was never recognized as an
-                               \ assignment at all inside the chain,
-                               \ just path-searched as a literal,
-                               \ failing command name.
+DEFER TRY-ASSIGNMENT-CALL   ( --- f )   \ TRY-ASSIGNMENT, below
 
 \ Moved ahead of RUN-SIMPLE-OR-PIPELINE, which now uses both for
 \ pipeline negation ( ! cmd ).
@@ -7473,81 +6593,9 @@ VARIABLE PS4-TEXT#
   \ `+ echo z`; dash, mksh and busybox say `+ y=2 echo z`).
   DISPATCH 0= IF RUN-EXTERNAL THEN ;
 
-\ ==================================================================
-\ Control structures: if/then/else/fi
-\ Deliberately minimal for v0.5: no nesting support (a body containing
-\ another if will misbehave - see PROGRESS.md), and then/else/fi must
-\ each be alone on their own line (no ";"-separated forms, since there
-\ is no ";" support at all yet). The condition is whatever follows
-\ "if" on the same line - run via the normal command path, including
-\ its own pipe/redirection handling. then/else bodies are read one
-\ line at a time directly from stdin and executed immediately as
-\ they're read, not buffered and re-scanned - this works for if
-\ precisely because each body line only ever needs running once,
-\ unlike a loop body (which is why while/for aren't attempted here -
-\ they'd need a genuinely different, buffer-and-replay approach).
-\
-\ RUN-TOKENIZED (below) needs to detect "if" and hand off to DO-IF,
-\ but DO-IF needs to run its own body lines through the same "act on
-\ tokenized ARGV" logic RUN-TOKENIZED provides - a genuine mutual
-\ dependency. Broken via a small deferred-word indirection
-\ (RUN-TOKENIZED-CALL, patched to RUN-TOKENIZED's own execution token
-\ once that word is defined below) rather than trying to reorder
-\ around it.
-\ ==================================================================
-
-\ ==================================================================
-\ '( list )' subshells and '{ list ; }' brace groups. Both require
-\ whitespace around '(', ')', '{', '}' (this shell's established
-\ convention for every operator so far - '|', ';', '&&', '||' all
-\ need it too - though real POSIX shells don't require it around '('
-\ specifically; a real gap against mrsh's own tests, which write
-\ "(cmd)" with no spaces, but a deliberate, consistent scope choice
-\ here rather than a special-cased tokenizer change). A subshell
-\ forks: the body runs in a child process, so cd/variable/export
-\ changes inside it don't affect this shell, and the parent takes the
-\ child's exit status as its own (same FORK/WAITPID shape
-\ RUN-PIPELINE already uses). A brace group runs its body directly in
-\ this shell instead - no fork - so changes inside it persist
-\ afterward, which is the entire reason it exists as a distinct
-\ construct from a subshell. Neither supports nesting (a body
-\ containing another '(' or '{' will misbehave - the same "no nesting"
-\ scope limit if/while already have, and for the same reason: this
-\ shell doesn't yet have real per-invocation state for control
-\ structures, only shared globals). Detected by ARGV[0] alone (reusing
-\ LINE-IS?, exactly as if/while already are) - this check runs *before*
-\ ';'/'&&'/'||' splitting, since a group's own ';'/'&&'/'||' (used
-\ inside its body) must stay scoped to that body rather than being
-\ split as if it belonged to the outer line.
-\ ==================================================================
-
-\ ==================================================================
-\ Shell-local variable assignment: a standalone "NAME=value" line
-\ (the *entire* line - not a command with an assignment-looking
-\ argument, and not "NAME=value command args..." either, which POSIX
-\ treats as a *temporary* assignment scoped to just that one command's
-\ execution - not implemented yet, a real, deliberate scope limit for
-\ now) sets a shell-local variable via SET-SHVAR rather than being
-\ looked up as a command name.
-\ ==================================================================
-
-: TRY-ASSIGNMENT ( --- f )  \ f = -1 if ARGV was a standalone
-                              \ "NAME=value" assignment word (already
-                              \ handled via DO-ASSIGN by the time this
-                              \ returns), 0 otherwise (ARGV untouched).
-  \ Checks ARGV-NAME-QUOTED, not ARGV-QUOTED - the latter records
-  \ whether *any part* of the token was quoted, not whether the name
-  \ portion specifically was, so x="value" (a very common, valid
-  \ assignment - only the value is quoted) would otherwise be wrongly
-  \ rejected just because SOME part of the token happened to go
-  \ through a quote. A real, pre-existing bug found while testing IFS
-  \ field splitting with a quoted, multi-word assignment value, but
-  \ present already in the last committed version too, unrelated to
-  \ that feature itself.
-  \ Every word an assignment: set them all (Iteration 256; one only,
-  \ before). A command after them is RUN-SIMPLE-OR-PIPELINE's business.
+: TRY-ASSIGNMENT ( --- f )   \ were ARGV's words all NAME=value? Then they are set (256), and no command is run
+  \ ARGV-NAME-QUOTED tells, not ARGV-QUOTED: x="a b" is an assignment, its value alone quoted
   PREFIX-COUNT DUP 0= OVER ARGC @ <> OR IF DROP 0 EXIT THEN
-  SUPPRESS-EXEC? @ IF DROP -1 EXIT THEN
   0 VALUE-FAILED? !
   0 ?DO I ARGV@ I ASSIGN-WORD? DO-ASSIGN-AT LOOP
   VALUE-FAILED? @ IF 2 ELSE 0 THEN LAST-STATUS !
@@ -7561,534 +6609,85 @@ VARIABLE PS4-TEXT#
 ' EWA-VALUE-BUF IS VALUE-BUF-CALL
 ' TRY-ASSIGNMENT IS TRY-ASSIGNMENT-CALL
 
-                            \ READ-NEXT-INPUT-LINE below knows to read
-                            \ from SHFILE-FID rather than the real
-                            \ process stdin - if/while's own internal
-                            \ body-line reading (READ-LINE-INTO-ARGV)
-                            \ goes through that same word, so this is
-                            \ what makes if/while work at all when a
-                            \ script is run via `relfsh script.sh`
-                            \ rather than piped into stdin - found and
-                            \ fixed as a real, pre-existing bug:
-                            \ without this, DO-IF/DO-WHILE always read
-                            \ from the real stdin regardless of where
-                            \ the script actually came from, so "if"'s
-                            \ own "then"/body/"fi" lines were never
-                            \ seen at all when invoked this way, and
-                            \ the whole command was silently a no-op.
-
-\ ==================================================================
-\ Replaying a stored body as an INPUT SOURCE
-\ ==================================================================
-\ A while/for body and a function body are both stored as raw,
-\ NUL-separated lines and replayed later. Replay used to dispatch each
-\ stored line directly (RUN-STORED-LINE), which meant a nested
-\ multi-line construct inside such a body did not work at all: DO-IF's
-\ own search for "then"/"fi" reads a NEW line, and that read went to
-\ the real process input rather than to the next stored line. So the
-\ nested if's body ran unconditionally and its "fi" was never seen -
-\ the limitation carried since Iteration 23 and since noted against
-\ three separate features.
-\
-\ The fix is to make replay a third INPUT SOURCE, alongside the real
-\ stdin and an open script file, rather than a separate dispatch path.
-\ Everything that reads a line already funnels through
-\ READ-NEXT-INPUT-LINE, so once replay is one of its cases, every
-\ construct nested inside a body reads from the body automatically,
-\ with no construct needing to know about replay at all.
-\
-\ REPLAY-SRC/LEN/POS are declared as locals by each replaying word, so
-\ replays nest: an inner body's replay saves and restores the outer
-\ one's position, and a construct that CAPTURES lines while a replay
-\ is active (a nested while reading its own body, say) consumes them
-\ from the outer body and leaves the position correctly advanced.
-
-\ (INPUT-EOF? is declared with the line readers, near the top of the file.)
-\ True when the current input source has genuinely run out, as opposed
-\ to having produced an empty line - the two are reported identically
-\ by READ-NEXT-INPUT-LINE's own u2, which is why every capture loop in
-\ this file used to spin forever on an unterminated construct rather
-\ than diagnosing one (Iteration 107).
-\
-\ Only the two sources that can actually tell set it: a replay knows
-\ its own length, and READ-LINE returns a flag. ACCEPT cannot
-\ distinguish them, so the interactive path is left alone - a real
-\ shell prompts for continuation there indefinitely too.
-
-\ ==================================================================
-\ Operator normalization: ';', '|', '&', '<', '>' (and their doubled
-\ forms '&&', '||', '>>') are, in real POSIX shells, self-delimiting
-\ operator characters - "true;echo" and "a>file" parse correctly with
-\ no whitespace needed around the operator at all. Every operator
-\ this shell has implemented so far (Iterations 7, 18, 19) instead
-\ took the shortcut of requiring surrounding whitespace, a deliberate,
-\ consistently-documented scope limit - but re-reading mrsh's own test
-\ files directly showed this blocking real progress: "if true; then",
-\ "( echo hi )" written as "(echo hi)", and similar fused-operator
-\ style are the norm in real scripts, not the exception.
-\
-\ Rather than rewrite SCAN-TOKEN/TOKENIZE's own in-place compaction
-\ logic to recognize operators mid-scan (which turned out to risk a
-\ real hazard: an unquoted word's NUL-termination write lands exactly
-\ where a following fused operator character would sit, destroying it
-\ before it could ever be read as its own token), this runs as a
-\ pre-pass over the raw line text, inserting a literal space before
-\ and after every *unquoted* operator character found (tracking
-\ single/double quote state so an operator character *inside* a quote
-\ is left untouched - quoted operators are literal text, not
-\ operators, matching real shells) - "true;echo" becomes "true ; echo"
-\ before TOKENIZE (entirely unmodified) ever sees it. Re-normalizing
-\ an already-spaced-out operator is harmless (just adds a redundant
-\ extra space either side, which SKIP-WS already tolerates fine) -
-\ relevant since a while loop's condition gets re-tokenized fresh every
-\ iteration, and would otherwise go through this twice.
-\
-\ Deliberately out of scope for now: '(', ')', '{', '}'. Unlike the
-\ five operators above, blindly spacing every unquoted paren/brace
-\ would break $(...) command substitution outright - EXPAND-VAR's own
-\ detection needs "$(" with no space in between - and doing this
-\ correctly needs tracking "am I currently inside a $(...) construct"
-\ during this same pre-pass, which is real additional complexity left
-\ for its own future iteration rather than risking this one.
-\ ==================================================================
-
-                            \ within the arithmetic expression itself,
-                            \ so a nested "(...)" inside it isn't
-                            \ mistaken for the expansion's own closing
-                            \ "))" - mirrors EXPAND-ARITH's own,
-                            \ separate depth tracking exactly, since
-                            \ this is the same problem solved once
-                            \ more, earlier in the pipeline.
-
-\ Moved down here in Iteration 105: it now installs the substituted
-\ text as a replay input source and reads it through
-\ READ-LINE-INTO-ARGV, so it must come after that word and after the
-\ REPLAY-*/SHFILE-ACTIVE? declarations. Reaching it from
-\ EXPAND-CMDSUB, far above, is what RUN-CMDSUB-CHILD-CALL is for.
-
-\ ==================================================================
-\ Same-line 'then'/'fi'/'else' continuation: "if true; then echo hi;
-\ fi" all on one line now tokenizes correctly (';' has been a
-\ self-delimiting operator since Iteration 24), but DO-IF still needs
-\ its own redesign to actually look for "then"/"fi"/"else" in the
-\ *remainder of the current line* before falling back to reading a
-\ whole new one - getting the tokenization right was necessary but
-\ not sufficient, and this is that redesign, for "if" only (while/for
-\ still require "do" on its own separate line - left for their own
-\ future work, given the added complexity of also needing this for
-\ their own body-replay buffers).
-\
-\ SPLIT-AT-KEYWORD scans the *global* ARGV for the first unquoted
-\ token matching a given keyword ("then", "else", or "fi") - if found,
-\ ARGV/ARGC are truncated to just what came before it (the "before"
-\ content, e.g. the condition, or a body line - may be empty), and
-\ everything after the keyword becomes the new PENDING-REMAINDER for
-\ READ-NEXT-LOGICAL-LINE to pick up next, rather than reading an
-\ actual new line of input. If not found, ARGV/ARGC are left
-\ completely untouched and no pending remainder is set - DO-IF then
-\ falls back to READ-LINE-INTO-ARGV exactly as before, so "then"/
-\ "else"/"fi" on their own separate line still works exactly as it
-\ always has.
-\
-\ Content after the *final* "fi" on the same line (e.g.
-\ "if x; then y; fi; z") is a documented, deliberate scope limit: "z"
-\ is silently dropped rather than handed back to whatever called
-\ DO-IF - preserving it correctly would mean propagating a pending
-\ remainder *up* the call stack, a bigger change than this one.
-\ ==================================================================
-
-\ ==================================================================
-\ while/do/done
-\ Unlike if, a loop body has to run more than once - stdin is a
-\ one-pass stream, so it can't just be read-and-discarded like if's
-\ body could be. This buffers the RAW (pre-tokenize, pre-expansion)
-\ text of both the condition and the body once, the first time
-\ through, then re-copies and re-tokenizes that saved text into
-\ LINE-BUF fresh on every iteration. Re-tokenizing fresh each time -
-\ rather than reusing the already-tokenized ARGV from the first
-\ reading - matters: it's what lets $?/$$/$VAR in the condition
-\ reflect each iteration's own current state rather than a value
-\ frozen from before the loop even started (e.g. "while test $? -eq
-\ 0" needs $? to update every time to be meaningful at all).
-\ Same v0.5 limitations as if: no nesting, no ";"-separated forms.
-\ ==================================================================
-
-\ ==================================================================
-\ Per-invocation storage for captured bodies
-\ ==================================================================
-\ A while/for body, a for word-list and a function-definition body are
-\ all captured as raw text before being replayed. They used to live in
-\ single shared buffers, which is why a loop nested directly inside
-\ another loop produced no output at all: the inner loop's capture
-\ overwrote the outer's body. Iteration 42 made replay a real input
-\ source, which was the prerequisite; this is the other half.
-\
-\ A bump arena, carved by BODY-ALLOC. Nothing is ever freed
-\ explicitly: DO-WHILE/DO-FOR/DO-FUNCDEF each declare BODY-ARENA-TOP
-\ as a LOCAL, so the bump pointer is restored when the construct ends
-\ - on every exit path, including an early EXIT - which gives exactly
-\ the stack discipline nested constructs need, for free.
-\
-\ Note the idiom for that, since a "|" scratch local is ZEROED rather
-\ than preserved:
-\
-\     BODY-ARENA-TOP @  SHADOW{ BODY-ARENA-TOP | ... }
-\
-\ pushing the current value and taking it straight back as an argument
-\ local. Result: saved on entry, unchanged during the body, restored
-\ on exit.
-\
-\ The arena itself is a BUFFER: (pool.4), so it costs nothing in the
-\ image and nothing at runtime until the first loop or function is
-\ actually seen.
-
-\ RUN-LINE is the last word in the file; the suffix after a "done" or
-\ "esac" is run as an ordinary line, so this reaches it the usual way.
-
-\ ==================================================================
-\ Shell functions: name() { <body> } - definition, invocation,
-\ redefinition, and recursion. Each function's body is stored as raw,
-\ NUL-separated lines (the same format while/for's own bodies use),
-\ but persistently, in its own dedicated table slot keyed by name -
-\ unlike while/for's shared WHILE-BODY-BUF, since a function's body
-\ needs to survive and be replayed on every future call, not just
-\ once immediately after being read.
-\ ==================================================================
-
-\ Each function's body is a heap block of its own, sized to fit
-\ (Iteration 249); until then they were 2048-byte slots and a longer
-\ body was cut short without a word. A redefined function's old block
-\ is RETIRED, not freed: the function may be redefining itself while
-\ its old body is being replayed. The top-level loop frees it.
-MAX-FUNCS CELLS BUFFER: FUNC-BODY-PTRS
-MAX-FUNCS BUFFER: FUNC-SUBSH
-VARIABLE FUNCDEF-SUBSHELL?   \ set by DO-FUNCDEF, read by SET-FUNC
-MAX-FUNCS CELLS BUFFER: FUNC-BODY-LENS
-
-: FUNC-GROW ( --- )   \ double every array the function table is made of
-  \ The table was 16 functions, fixed: the seventeenth said "too many
-  \ functions" and was not defined, and a shell library defines dozens.
-  \ Seven parallel arrays make it up - four here, three in tree.4,
-  \ which grows its own through FUNC-GROW-CALL - and all are growable
-  \ buffers, so it doubles instead (Iteration 419). Nothing holds an
-  \ address into these arrays across a call that can define a
-  \ function, which is what makes moving them safe.
-  FUNC-CAP @ 2* FUNC-CAP !
-  FUNC-CAP @ FUNC-NAME-MAX * ENSURE-BUFFER FUNC-NAMES
-  FUNC-CAP @ CELLS ENSURE-BUFFER FUNC-BODY-PTRS
-  FUNC-CAP @ ENSURE-BUFFER FUNC-SUBSH
-  FUNC-CAP @ CELLS ENSURE-BUFFER FUNC-BODY-LENS
-  FUNC-CAP @ FUNC-GROW-CALL ;
-
-: REMOVE-FUNC ( name-addr --- )   \ forget a function, for `unset -f`
-  FIND-FUNC DUP 0< IF DROP EXIT THEN
-  FUNC-COUNT @ 1- OVER ?DO
-    I 1+ FUNC-NAME-SLOT  I FUNC-NAME-SLOT  FUNC-NAME-MAX MOVE
-    I 1+ CELLS FUNC-BODY-PTRS + @  I CELLS FUNC-BODY-PTRS + !
-    I 1+ CELLS FUNC-BODY-LENS + @  I CELLS FUNC-BODY-LENS + !
-    \ tree.4 keeps its own parsed body beside these, indexed the same way
-    I FT-SHIFT-CALL DROP
-  LOOP DROP
-  FUNC-COUNT @ 1- FUNC-COUNT ! ;
-
-' REMOVE-FUNC IS REMOVE-FUNC-CALL
-
-: FUNC-BODY-SLOT ( i --- addr )  CELLS FUNC-BODY-PTRS + @ ;
-: FUNC-BODY-LEN-SLOT ( i --- addr )  CELLS FUNC-BODY-LENS + ;
-: FUNC-SUBSH-SLOT  ( i --- addr )  FUNC-SUBSH + ;
-
-VARIABLE SF-NAME
-VARIABLE SF-BODY-ADDR
-VARIABLE SF-BODY-LEN
-VARIABLE SF-I
-
-: SET-FUNC ( name-addr body-addr body-len --- )
-  \ Defines (or, if name-addr already names a function, redefines) a
-  \ function - a new definition with the same name simply overwrites
-  \ the existing table slot in place, the same "update if found,
-  \ append if not" shape SET-SHVAR already uses for shell variables.
-  \ body-addr/body-len is raw, NUL-separated line data (not a C
-  \ string - it can and does contain embedded NULs as line
-  \ separators), so it's copied via a length-bounded MOVE, not
-  \ SAFE-CSTR-COPY/SAFE-COPY-NUL (which assume a single trailing NUL
-  \ terminator, the wrong shape for this data).
-  SF-BODY-LEN ! SF-BODY-ADDR ! SF-NAME !
-  SF-NAME @ FIND-FUNC
-  DUP -1 = IF
-    DROP
-    FUNC-COUNT @ FUNC-CAP @ < 0= IF FUNC-GROW THEN
-    FUNC-COUNT @ SF-I !
-    FUNC-COUNT @ 1+ FUNC-COUNT !
-  ELSE
-    SF-I !
-  THEN
-  SF-NAME @ SF-I @ FUNC-NAME-SLOT FUNC-NAME-MAX SAFE-CSTR-COPY DROP
-  SF-BODY-LEN @ SF-I @ FUNC-BODY-LEN-SLOT !
-  FUNCDEF-SUBSHELL? @ SF-I @ FUNC-SUBSH-SLOT C!
-  SF-I @ FUNC-BODY-SLOT ?DUP IF FN-RETIRE THEN       \ its own list (778)
-  SF-BODY-LEN @ 1+ ALLOCATE ABORT" shell: out of memory"
-  DUP SF-I @ CELLS FUNC-BODY-PTRS + !
-  SF-BODY-ADDR @ SWAP SF-BODY-LEN @ MOVE ;
-
 : DO-EVAL ( --- )   \ the arguments, joined, parsed and run (tree.4)
   TREE-EVAL-CALL ;
-' DO-EVAL S" eval" BUILTIN
+' DO-EVAL S" eval" BUILTIN SPECIAL
 
 \ ==================================================================
-\ for VAR in word1 word2 ... / do / <body> / done
-\ Requires "do" on its own, separate line, matching if/while's own
-\ established convention here ("for VAR in ...; do" on one line isn't
-\ supported, same as "if cond; then" isn't). Reuses while's own
-\ body-capture/replay machinery (WHILE-BODY-BUF/APPEND-RAW-LINE-TO-
-\ BODY/DO-WHILE-BODY) - the mechanics of "store body lines, then
-\ replay them" are identical; only the iteration control differs (a
-\ fixed word list, expanded once here at the "for ... in ..." line
-\ itself, matching POSIX - not re-evaluated each iteration the way
-\ while's own condition is). Does NOT support nesting a for/while
-\ inside a for's own body (the same shared buffer would be clobbered,
-\ the same underlying reason while doesn't support nesting either).
-\ Does not validate that ARGV[2] is actually "in" (matching this
-\ shell's sparse error handling elsewhere) - it's simply skipped over.
+\ Pattern matching (XCU 2.14): * ? and [...], a backslash making the next
+\ character itself. The text is walked once; a `*` remembers where it was,
+\ and at a mismatch the last one takes a character more. Written again in
+\ 1008: `[\\]` and `["-"]` matched a `]` too, `[\\a-c]` had no range.
 \ ==================================================================
 
-\ ==================================================================
-\ Glob-pattern matching (*, ?, [...] with a-z ranges and [!...]/[^...]
-\ negation) - needed by case/esac below for matching its own patterns
-\ against the case word, the same "pattern matching notation" POSIX
-\ pathname expansion also uses. The classic iterative two-pointer
-\ algorithm (no recursion needed): '*' remembers the pattern/text
-\ positions it was seen at, initially matching zero characters; if a
-\ later mismatch is hit, backtrack to the most recent '*' and let it
-\ consume one more character of text instead, retrying from there.
-\ Bracket expressions are handled as a single, variable-length unit
-\ within this scan (BRACKET-END finds where one ends in the pattern
-\ text; BRACKET-MATCHES? checks membership, including ranges and
-\ negation) rather than needing their own separate backtrack state.
-\ ==================================================================
+VARIABLE GM-PEND       \ the pattern's end
+VARIABLE GM-TEND       \ and the text's
+VARIABLE GM-CHAR       \ the character of the text to match
+VARIABLE GM-STAR-P     \ past the last * in the pattern, or 0
+VARIABLE GM-STAR-T     \ and the text it has taken so far
 
-VARIABLE GM-PATTERN
-VARIABLE GM-PLEN
-VARIABLE GM-TEXT
-VARIABLE GM-TLEN
-VARIABLE GM-P
-VARIABLE GM-S
-VARIABLE GM-STAR-P
-VARIABLE GM-STAR-S
-VARIABLE GM-HAS-STAR?
+\ The classes of the C locale, the only one this shell claims: a name and
+\ the ranges it has, two characters each.
+CREATE CLASSES
+  CSTR," alpha"  CSTR," AZaz"    CSTR," digit"  CSTR," 09"        CSTR," alnum"  CSTR," AZaz09"
+  CSTR," upper"  CSTR," AZ"      CSTR," lower"  CSTR," az"        CSTR," xdigit" CSTR," 09AFaf"
+  CSTR," punct"  CSTR," !/:@[`{~"  CSTR," print"  CSTR,"  ~"      CSTR," graph"  CSTR," !~"
+  CSTR," space" 9 C, 13 C, 32 C, 32 C, 0 C,  CSTR," blank" 9 C, 9 C, 32 C, 32 C, 0 C,
+  CSTR," cntrl" 1 C, 31 C, 127 C, 127 C, 0 C,  0 C,
 
-VARIABLE BM-NEG?
-VARIABLE BM-I
-VARIABLE BM-CHAR
-VARIABLE BM-END
-VARIABLE BM-MATCHED?
+: IN-RANGES? ( c c$ --- f )
+  BEGIN DUP C@ WHILE  2DUP COUNT SWAP C@ 1+ WITHIN IF 2DROP -1 EXIT THEN  2 + REPEAT 2DROP 0 ;
+: IN-CLASS? ( c-addr u --- f )   \ is GM-CHAR in the class of this name - in one there is not, nothing is
+  CLASSES BEGIN DUP C@ WHILE                          ( c-addr u c$ )
+    DUP CSTRLEN 2OVER 2OVER COMPARE 0= >R  + 1+       ( c-addr u ranges )
+    R> IF GM-CHAR @ SWAP IN-RANGES? NIP NIP EXIT THEN
+    DUP CSTRLEN + 1+
+  REPEAT DROP 2DROP 0 ;
 
-: BRACKET-END ( p --- p2 closed? )
-  \ GM-PATTERN[p] is '[' - returns the index right after the matching
-  \ ']'. A leading '!'/'^' (negation) and a ']' immediately after
-  \ that (or right after the '[' itself) are skipped as not being the
-  \ closer - POSIX: "[]abc]" and "[!]abc]" both treat that first ']'
-  \ as a literal member, not the end of the expression.
-  1+
-  DUP GM-PLEN @ < IF
-    DUP GM-PATTERN @ + C@ 33 = OVER GM-PATTERN @ + C@ 94 = OR IF
-      1+
+: PAT-CHAR ( p --- p' c )   \ a character of the pattern, a backslash before it dropped
+  COUNT DUP 92 = IF OVER GM-PEND @ U< IF DROP COUNT THEN THEN ;
+: BR-NAMED ( p --- p' | p 0 )   \ [:x:] [.x.] or [=x=] at p: past it - 0 if there is none
+  DUP C@ 91 = IF
+    DUP 1+ C@ DUP 58 = OVER 46 = OR SWAP 61 = OR IF
+      DUP 3 + BEGIN DUP 1+ GM-PEND @ U< WHILE         ( p q )
+        DUP 1+ C@ 93 = IF 2DUP C@ SWAP 1+ C@ = IF 2 + EXIT THEN THEN
+        1+
+      REPEAT DROP
     THEN
-  THEN
-  DUP GM-PLEN @ < IF
-    DUP GM-PATTERN @ + C@ 93 = IF
-      1+
-    THEN
-  THEN
-  BEGIN
-    DUP GM-PLEN @ < IF DUP GM-PATTERN @ + C@ 93 <> ELSE 0 THEN
-  WHILE
-    \ a backslash hides the next character, `]` included (Iteration 337)
-    DUP GM-PATTERN @ + C@ 92 = OVER 1+ GM-PLEN @ < AND IF 1+ THEN
-    \ "[:name:]" carries a `]` of its own: step over it, or the bracket
-    \ expression looks as if it ended there (Iteration 325).
-    DUP GM-PATTERN @ + C@ 91 =
-    OVER 1+ GM-PLEN @ < IF OVER 1+ GM-PATTERN @ + C@ 58 = ELSE 0 THEN
-    AND IF
-      2 +
-      BEGIN
-        DUP 1+ GM-PLEN @ < IF
-          DUP GM-PATTERN @ + C@ 58 = OVER 1+ GM-PATTERN @ + C@ 93 = AND 0=
-        ELSE 0 THEN
-      WHILE 1+ REPEAT
-      DUP GM-PLEN @ < IF 2 + THEN
-    ELSE
-      1+
-    THEN
-  REPEAT
-  \ Whether a `]` was actually reached, which the caller needs: an
-  \ unterminated bracket expression is a literal `[` (Iteration 459).
-  DUP GM-PLEN @ < IF 1+ -1 ELSE 0 THEN ;
+  THEN 0 ;
+: BR-CHAR ( p --- p' c )   \ a member, or an end of a range: as it is, quoted, or [.c.] or [=c=]
+  BR-NAMED ?DUP IF SWAP 2 + C@ ELSE PAT-CHAR THEN ;
+: BR-ITEM ( p --- p' f )   \ a member, a range or a class: is GM-CHAR in it
+  DUP 1+ C@ 58 = IF BR-NAMED ?DUP IF                  ( p p' )
+    SWAP 2 + 2DUP - 2 - IN-CLASS? EXIT
+  THEN THEN
+  BR-CHAR OVER C@ 45 = IF OVER 1+ DUP GM-PEND @ U< SWAP C@ 93 <> AND IF
+    >R 1+ BR-CHAR  GM-CHAR @ < 0=  R> GM-CHAR @ > 0=  AND EXIT
+  THEN THEN GM-CHAR @ = ;
+: BRACKET ( p --- p' f )   \ a [...], p past the [: past the ] and whether GM-CHAR is in it; p' 0 if no ] ends it
+  DUP C@ DUP 33 = SWAP 94 = OR DUP >R IF 1+ THEN      ( p ) ( R: neg? )
+  0 SWAP                                              ( in? p )
+  BEGIN  DUP GM-PEND @ U< 0= IF R> 2DROP DROP 0 0 EXIT THEN  BR-ITEM ROT OR SWAP
+  DUP C@ 93 = OVER GM-PEND @ U< AND UNTIL  1+ SWAP 0= 0= R> <> ;
 
-VARIABLE CC-TEXT       \ the class name in the pattern, just past "[:"
-VARIABLE CC-CHAR       \ the character being tested
-VARIABLE CC-LEN        \ how long "[:name:]" was, so the scan can step over it
-VARIABLE CC-I
+: PAT-ITEM ( p --- p' f )   \ the pattern's item at p, not a *: past it, and does GM-CHAR match it
+  DUP C@ DUP 63 = IF DROP 1+ -1 EXIT THEN
+  91 = IF DUP 1+ BRACKET OVER IF ROT DROP EXIT THEN 2DROP THEN   \ one that never closes is a `[` (459)
+  PAT-CHAR GM-CHAR @ = ;
 
-: CC-IS? ( name-addr u --- f )   \ does the pattern name this class
-  0 CC-I !
-  BEGIN CC-I @ OVER < WHILE
-    OVER CC-I @ + C@  CC-TEXT @ CC-I @ + C@ <> IF 2DROP 0 EXIT THEN
-    CC-I @ 1+ CC-I !
-  REPEAT
-  NIP 2 + CC-LEN !  -1 ;      \ NIP already dropped the name
-
-: CC-ALPHA? ( c --- f )  DUP 65 - 26 U< SWAP 97 - 26 U< OR ;
-: CC-DIGIT? ( c --- f )  48 - 10 U< ;
-
-: CC-MATCH? ( p --- f )
-  \ [:alpha:] and the rest (XCU 9.3.5), answered for the C locale, which
-  \ is the only one this shell claims (Iteration 325). CC-LEN is left as
-  \ the length of the whole "[:name:]" so the caller can step over it.
-  2 + GM-PATTERN @ + CC-TEXT !
-  S" alpha:]"  CC-IS? IF CC-CHAR @ CC-ALPHA? EXIT THEN
-  S" digit:]"  CC-IS? IF CC-CHAR @ CC-DIGIT? EXIT THEN
-  S" alnum:]"  CC-IS? IF CC-CHAR @ CC-ALPHA? CC-CHAR @ CC-DIGIT? OR EXIT THEN
-  S" upper:]"  CC-IS? IF CC-CHAR @ 65 - 26 U< EXIT THEN
-  S" lower:]"  CC-IS? IF CC-CHAR @ 97 - 26 U< EXIT THEN
-  S" space:]"  CC-IS? IF CC-CHAR @ 32 = CC-CHAR @ 9 - 5 U< OR EXIT THEN
-  S" blank:]"  CC-IS? IF CC-CHAR @ 32 = CC-CHAR @ 9 = OR EXIT THEN
-  S" xdigit:]" CC-IS? IF
-    CC-CHAR @ CC-DIGIT? CC-CHAR @ 65 - 6 U< OR CC-CHAR @ 97 - 6 U< OR EXIT THEN
-  S" punct:]"  CC-IS? IF
-    CC-CHAR @ 33 - 15 U< CC-CHAR @ 58 - 7 U< OR
-    CC-CHAR @ 91 - 6 U< OR CC-CHAR @ 123 - 4 U< OR EXIT THEN
-  S" print:]"  CC-IS? IF CC-CHAR @ 32 - 95 U< EXIT THEN
-  S" graph:]"  CC-IS? IF CC-CHAR @ 33 - 94 U< EXIT THEN
-  S" cntrl:]"  CC-IS? IF CC-CHAR @ 32 < CC-CHAR @ 127 = OR EXIT THEN
-  0 CC-LEN !  0 ;
-
-: BRACKET-MATCHES? ( p p2 char --- f )
-  \ p is GM-PATTERN's index of the opening '[', p2 the index right
-  \ after the matching ']' (from BRACKET-END). Checks whether char is
-  \ a member of this set - a leading '!'/'^' negates the whole result,
-  \ and "x-y" (three characters, a literal '-' in the middle) is a
-  \ range rather than three separate members.
-  SHADOW{ BM-I BM-END BM-CHAR | BM-NEG? BM-MATCHED? }
-  BM-I @ 1+ BM-I !
-  BM-I @ GM-PATTERN @ + C@ 33 = BM-I @ GM-PATTERN @ + C@ 94 = OR IF
-    -1 BM-NEG? !
-    BM-I @ 1+ BM-I !
-  THEN
-  BEGIN BM-I @ BM-END @ 1- < WHILE
-    \ An escape is resolved BEFORE the range test, or `[0\-9]` reads as
-    \ a range from backslash to 9 - empty, so the pattern matched
-    \ nothing at all (Iteration 369).
-    BM-I @ GM-PATTERN @ + C@ 92 = BM-I @ 1+ BM-END @ 1- < AND IF
-      BM-I @ 1+ BM-I !
-      BM-I @ GM-PATTERN @ + C@ BM-CHAR @ = IF -1 BM-MATCHED? ! THEN
-      BM-I @ 1+ BM-I !
-      0
-    ELSE
-    BM-I @ 1+ BM-END @ 1- < IF
-      BM-I @ 1+ GM-PATTERN @ + C@ 45 =
-      BM-I @ 2 + BM-END @ 1- < AND
+: GLOB-MATCH ( pattern u text u --- f )
+  OVER + GM-TEND !  >R OVER + GM-PEND ! R>  0 GM-STAR-P !        ( p t )
+  BEGIN DUP GM-TEND @ U< WHILE
+    OVER GM-PEND @ U< IF
+      OVER C@ 42 = IF  SWAP 1+ SWAP  2DUP GM-STAR-T ! GM-STAR-P !  -1
+      ELSE  DUP C@ GM-CHAR !  OVER PAT-ITEM IF ROT DROP SWAP 1+ -1 ELSE DROP 0 THEN  THEN
     ELSE 0 THEN
+    0= IF                                              \ the last * takes one more
+      2DROP GM-STAR-P @ ?DUP 0= IF 0 EXIT THEN
+      GM-STAR-T @ 1+ DUP GM-STAR-T !
     THEN
-    IF
-      BM-CHAR @ BM-I @ GM-PATTERN @ + C@ < 0=
-      BM-I @ 2 + GM-PATTERN @ + C@ BM-CHAR @ < 0=
-      AND IF -1 BM-MATCHED? ! THEN
-      BM-I @ 3 + BM-I !
-    ELSE
-    \ "[:name:]" names a class rather than two characters
-    BM-I @ GM-PATTERN @ + C@ 91 =
-    BM-I @ 1+ BM-END @ < IF BM-I @ 1+ GM-PATTERN @ + C@ 58 = ELSE 0 THEN
-    AND IF
-      BM-CHAR @ CC-CHAR !
-      BM-I @ CC-MATCH? IF -1 BM-MATCHED? ! THEN
-      CC-LEN @ ?DUP IF BM-I @ + BM-I ! ELSE BM-I @ 1+ BM-I ! THEN
-    ELSE
-      BM-I @ GM-PATTERN @ + C@ BM-CHAR @ = IF -1 BM-MATCHED? ! THEN
-      BM-I @ 1+ BM-I !
-    THEN THEN
-  REPEAT
-  BM-MATCHED? @ BM-NEG? @ IF 0= ELSE THEN ;
-
-VARIABLE GCM-P
-VARIABLE GCM-CHAR
-VARIABLE GCM-BEND
-
-VARIABLE GM-ESCAPES?   \ pathname expansion: a backslash quotes a character
-
-: GLOB-CHAR-MATCHES? ( p-idx char --- match? p-idx-after )
-  \ Does GM-PATTERN[p-idx] (a '?', a bracket expression, or a single
-  \ literal character) match char? p-idx-after is where to resume
-  \ pattern scanning next, regardless of match/no-match - a bracket
-  \ expression can span many pattern characters, unlike '?' or a
-  \ literal, which only ever advance by one.
-  SHADOW{ GCM-P GCM-CHAR | GCM-BEND }
-  \ With GM-ESCAPES? set, a backslash makes the next character literal
-  \ (pathname expansion, Iteration 267).
-  GM-ESCAPES? @ IF
-    GCM-P @ GM-PATTERN @ + C@ 92 = GCM-P @ 1+ GM-PLEN @ < AND IF
-      GCM-P @ 1+ GM-PATTERN @ + C@ GCM-CHAR @ =  GCM-P @ 2 + EXIT
-    THEN
-  THEN
-  GCM-P @ GM-PATTERN @ + C@
-  DUP 63 = IF
-    DROP
-    -1 GCM-P @ 1+
-  ELSE
-    91 = IF
-      \ A bracket expression that never closes is a literal `[` (XCU
-      \ 2.13.1): `case [[ in [[)` matches in dash and in bash, and here
-      \ the rest of the pattern was swallowed by a bracket waiting for a
-      \ `]` that never came (Iteration 459, yash case-p.tst:318).
-      GCM-P @ BRACKET-END SWAP GCM-BEND !     ( closed? )
-      IF
-        GCM-P @ GCM-BEND @ GCM-CHAR @ BRACKET-MATCHES?
-        GCM-BEND @
-      ELSE
-        91 GCM-CHAR @ =
-        GCM-P @ 1+
-      THEN
-    ELSE
-      GCM-P @ GM-PATTERN @ + C@ GCM-CHAR @ =
-      GCM-P @ 1+
-    THEN
-  THEN ;
-
-: GLOB-MATCH ( pattern-addr pattern-len text-addr text-len --- f )
-  SHADOW{ GM-PATTERN GM-PLEN GM-TEXT GM-TLEN | GM-P GM-S GM-STAR-P GM-STAR-S GM-HAS-STAR? }
-  BEGIN GM-S @ GM-TLEN @ < WHILE
-    GM-P @ GM-PLEN @ < IF
-      GM-P @ GM-PATTERN @ + C@ 42 =
-    ELSE 0 THEN
-    IF
-      -1 GM-HAS-STAR? !
-      GM-P @ GM-STAR-P !
-      GM-S @ GM-STAR-S !
-      GM-P @ 1+ GM-P !
-    ELSE
-      GM-P @ GM-PLEN @ < IF
-        GM-P @ GM-TEXT @ GM-S @ + C@ GLOB-CHAR-MATCHES?
-      ELSE 0 0 THEN
-      OVER IF
-        SWAP DROP GM-P !
-        GM-S @ 1+ GM-S !
-      ELSE
-        DROP DROP
-        GM-HAS-STAR? @ IF
-          GM-STAR-P @ 1+ GM-P !
-          GM-STAR-S @ 1+ DUP GM-STAR-S !
-          GM-S !
-        ELSE
-          0 EXIT
-        THEN
-      THEN
-    THEN
-  REPEAT
-  BEGIN
-    GM-P @ GM-PLEN @ < IF GM-P @ GM-PATTERN @ + C@ 42 = ELSE 0 THEN
-  WHILE
-    GM-P @ 1+ GM-P !
-  REPEAT
-  GM-P @ GM-PLEN @ = ;
+  REPEAT DROP
+  BEGIN DUP GM-PEND @ U< WHILE COUNT 42 <> IF DROP 0 EXIT THEN REPEAT DROP -1 ;
 
 \ ==================================================================
 \ Pathname expansion (XCU 2.6.6; Iteration 267)
@@ -8110,7 +6709,6 @@ VARIABLE GP#
 \ the field: its output offset and length, and its marks
 VARIABLE GF-OFF
 VARIABLE GF-LEN
-VARIABLE GF-M
 VARIABLE GF-K
 VARIABLE GF-N
 
@@ -8185,19 +6783,12 @@ CREATE DOT-PATH  CSTR," ."
   BEGIN DUP GP# @ < IF DUP GP-BUF + C@ 47 <> ELSE 0 THEN WHILE
     DUP GP-BUF + C@ 92 = IF 1+ THEN 1+
   REPEAT GP# @ MIN ;
-: CLOSED-BRACKET? ( j i --- f )   \ does a ] close the [ at i, before j
-  1+ DUP GP-BUF + C@ 33 = IF 1+ THEN        \ [! 
-  1+                                        \ a ] first is a member
-  BEGIN 2DUP > WHILE
-    DUP GP-BUF + C@ 93 = IF 2DROP -1 EXIT THEN
-    1+
-  REPEAT 2DROP 0 ;
 : MAGIC? ( i j --- f )   \ an unescaped * or ?, or a closed [...], in [i, j)
   SWAP BEGIN 2DUP > WHILE
     DUP GP-BUF + C@
     DUP 92 = IF DROP 1+ ELSE
     DUP 42 = OVER 63 = OR IF DROP 2DROP -1 EXIT THEN
-    91 = IF 2DUP CLOSED-BRACKET? IF 2DROP -1 EXIT THEN THEN THEN
+    91 = IF 2DUP 1+ GP-BUF + SWAP GP-BUF + GM-PEND ! BRACKET DROP IF 2DROP -1 EXIT THEN THEN THEN
     1+
   REPEAT 2DROP 0 ;
 : ANY-MAGIC? ( --- f )   \ is any component of the pattern a pattern at all
@@ -8216,10 +6807,8 @@ VARIABLE UE-POS
     1 UE-I +!
   REPEAT
   UE-POS @ ;
-: EXISTS? ( pos --- f )   \ does GW-PATH[0, pos) name anything
-  DUP GW-NUL
-  GW-PATH OPEN-DIR ?DUP IF CLOSE-DIR DROP -1 EXIT THEN
-  GW-PATH SWAP R/O OPEN-FILE IF DROP 0 ELSE CLOSE-FILE DROP -1 THEN ;
+: EXISTS? ( pos --- f )   \ does GW-PATH[0, pos) name anything - it was opened, which a fifo waits for (1008)
+  GW-NUL  GW-PATH 0 FILE-MODE 0<> ;
 
 \ the matches: in the output, their offsets listed
 256 BUFFER: GML
@@ -8260,9 +6849,7 @@ VARIABLE GWK-NLEN
   BEGIN GWK-DIR @ READ-DIR ?DUP WHILE
     GWK-NAME !  GWK-NAME @ CSTRLEN GWK-NLEN !
     DOT-NAME-OK? IF
-      -1 GM-ESCAPES? !
       GP-BUF GWK-I @ +  GWK-J @ GWK-I @ -  GWK-NAME @ GWK-NLEN @ GLOB-MATCH
-      0 GM-ESCAPES? !
       IF
         GWK-POS @ GWK-NLEN @ + 2 + ENSURE-BUFFER GW-PATH
         GWK-NAME @  GW-PATH GWK-POS @ +  GWK-NLEN @ MOVE
@@ -8277,19 +6864,8 @@ VARIABLE GWK-NLEN
   GWK-DIR @ CLOSE-DIR ;
 
 : GML@ ( i --- c-addr )   CELLS GML + @ OUT-BASE + ;
-: CSTR< ( a b --- f )   >R DUP CSTRLEN R> DUP CSTRLEN COMPARE 0< ;
-: GML-SWAP ( j --- )   \ exchange entries j-1 and j
-  CELLS GML +  DUP 1 CELLS -                ( aj aj-1 )
-  OVER @ OVER @                             ( aj aj-1 xj xj-1 )
-  3 PICK !  SWAP !  DROP ;
-: SORT-MATCHES ( --- )   \ insertion sort, in byte order
-  GML# @ 1 ?DO
-    I BEGIN
-      DUP 0> IF DUP GML@ OVER 1- GML@ CSTR< ELSE 0 THEN
-    WHILE
-      DUP GML-SWAP 1-
-    REPEAT DROP
-  LOOP ;
+: GML< ( off1 off2 --- f )   >R OUT-BASE + R> OUT-BASE + CSTR< ;
+VARIABLE GML<-XT   ' GML< GML<-XT !XT
 
 : GLOB-ONE ( --- n )   \ the field's matches into ARGV; how many
   BUILD-GLOB-PATTERN
@@ -8298,7 +6874,7 @@ VARIABLE GWK-NLEN
   0 GML# !
   0 0 GLOB-WALK
   GML# @ 0= IF 0 EXIT THEN
-  SORT-MATCHES
+  GML GML# @ GML<-XT @XT SORT
   GML# @ 0 ?DO
     ARGC @ ROOM-FOR-ARG? IF
       I GML@ ARGV ARGC @ CELLS + !
@@ -8321,7 +6897,7 @@ VARIABLE GWK-NLEN
     I ARGV-QUOTED@ EW-LIT I + C!
     I ARGV-NAME-QUOTED@ EW-ARGQ I + C!
   LOOP
-  0 ARGC !  0 GF-M !
+  0 ARGC !
   GF-N @ 0 ?DO
     EW-ARGV I CELLS + @ GF-OFF !
     GF-OFF @ OUT-BASE + CSTRLEN GF-LEN !
@@ -8459,37 +7035,12 @@ VARIABLE TF-TRAIL?
   FPM-MATCHES? IF FPM-I @ ELSE -1 THEN ;
 
 \ ==================================================================
-\ case WORD in / PATTERN1) / <body> / ;; / PATTERN2|PATTERN3) / ... /
-\ esac
-\ Requires each pattern arm on its own line, and ';;' (or the arm
-\ ending directly at "esac", for the last item, per POSIX) on its own
-\ line too - no same-line support yet, matching while/for. Each
-\ pattern (or '|'-separated alternative) is glob-matched against the
-\ case word saved when "case WORD in" was first read; the first arm
-\ with any matching alternative has its body run, and no further arms
-\ are even inspected afterward - unlike a C switch, there's no
-\ fall-through. A pattern arm's own trailing ')' isn't its own token
-\ (unlike '('/')' used for command grouping, ')' here isn't spaced
-\ out by NORMALIZE-OPERATORS - it stays fused to the last character of
-\ whatever precedes it, e.g. "he*)" tokenizes as one token), so
-\ CASE-ARM-MATCHES? strips it from the *last* ARGV token specifically
-\ before testing it as a pattern.
-\ ==================================================================
-
-\ ==================================================================
 \ Aliases
 \ ==================================================================
 \ Textual substitution of the first word of a command, done before the
 \ line is interpreted - "completely lexical", as Ramey puts it, which
 \ is why an alias can introduce operators and even change the grammar
-\ of the line it appears in. The expansion re-normalizes and
-\ re-tokenizes, so "alias ll='ls -l'" and "alias e='echo a;echo b'"
-\ both behave.
-\
-\ ALIAS-DEPTH stops "alias ls='ls -l'" from recursing forever. Real
-\ shells suppress re-expansion of the alias currently being expanded;
-\ a depth cap is cruder but needs no per-expansion state, and the
-\ failure mode is a diagnosed stop rather than a hang.
+\ of the line it appears in: tree.4 puts the value into the source.
 
 : .ALIAS ( i --- )   \ as XCU asks: a form the shell can read back
   DUP ALIAS-NAME-SLOT DUP CSTRLEN TYPE 61 EMIT
@@ -8513,21 +7064,11 @@ VARIABLE AEQ-I
   AEQ-I @ + C@ 61 =  AEQ-I @ 0<> AND IF AEQ-I @ ELSE -1 THEN ;
 
 : DO-ALIAS ( --- )
-  \ With no operands, every alias; with a name and no `=`, that one
-  \ (Iteration 289 - both printed nothing).
-  0 LAST-STATUS !
+  S" " OPTIONS 0= IF EXIT THEN  0 LAST-STATUS !
   ARGC @ 1 = IF
     ALIAS-COUNT @ 0 ?DO I .ALIAS LOOP EXIT
   THEN
   1 AL-I !
-  \ `--` ends the options, and `alias --` alone still prints them all
-  \ (XCU 1.4; Iteration 377).
-  ARGC @ 1 > IF
-    S" --" 1 ARGV@ STR0= IF
-      2 AL-I !
-      ARGC @ 2 = IF ALIAS-COUNT @ 0 ?DO I .ALIAS LOOP EXIT THEN
-    THEN
-  THEN
   BEGIN AL-I @ ARGC @ < WHILE
     AL-I @ ARGV@ ALIAS-EQPOS
     DUP -1 = IF
@@ -8548,18 +7089,12 @@ VARIABLE AEQ-I
 
 : DO-UNALIAS ( --- )
   0 LAST-STATUS !
-  ARGC @ 1 > IF                              \ -a: all of them (Iteration 289)
-    S" -a" 1 ARGV@ STR0= IF 0 ALIAS-COUNT ! EXIT THEN
-  THEN
+  S" a" OPTIONS 0= IF EXIT THEN
+  97 OPT? IF 0 ALIAS-COUNT ! EXIT THEN       \ -a: all of them (Iteration 289)
   1 AL-I !
-  ARGC @ 1 > IF S" --" 1 ARGV@ STR0= IF 2 AL-I ! THEN THEN
   BEGIN AL-I @ ARGC @ < WHILE
     AL-I @ ARGV@ FIND-ALIAS DUP -1 <> IF
-      ALIAS-COUNT @ 1- OVER <> IF
-        ALIAS-COUNT @ 1- ALIAS-NAME-SLOT  OVER ALIAS-NAME-SLOT  ALIAS-NAME-MAX  MOVE
-        ALIAS-COUNT @ 1- ALIAS-VALUE-SLOT OVER ALIAS-VALUE-SLOT ALIAS-VALUE-MAX MOVE
-      THEN
-      DROP ALIAS-COUNT @ 1- ALIAS-COUNT !
+      -1 ALIAS-COUNT +!  ALIAS-COUNT @ ALIAS-NAME-SLOT  SWAP ALIAS-NAME-SLOT  ALIAS-ROW MOVE
     ELSE
       \ Removing an alias that is not defined is an error (XCU
       \ `unalias`): this answered 0 and said nothing (Iteration 377).
@@ -8583,8 +7118,6 @@ VARIABLE AEQ-I
 128 CONSTANT JOB-TEXT-MAX
 64 JOB-TEXT-MAX * BUFFER: JOB-TEXT-POOL
 VARIABLE JOB-TEXT-NEXT       \ the text being recorded for the next JOB-ADD
-VARIABLE JOB-NEXT       \ the next job number to hand out
-VARIABLE JB-I
 VARIABLE JB-K
 
 : JOB-TEXT-SLOT ( i --- addr )   JOB-TEXT-MAX * JOB-TEXT-POOL + ;
@@ -8636,8 +7169,7 @@ VARIABLE JB-K
       JB-K @ 1+ JB-K !
     ELSE DROP THEN
   LOOP
-  JB-K @ JOB# !
-  JOB# @ 0= IF 0 JOB-NEXT ! THEN ;             \ numbering restarts when empty
+  JB-K @ JOB# ! ;
 
 : .JOB-STATUS ( status --- )   \ as dash words it
   DUP -1 = IF DROP S" Stopped" TYPE EXIT THEN
@@ -8667,8 +7199,7 @@ VARIABLE JN-WIDTH
     I 1+ CELLS JOB-STATES + @  I CELLS JOB-STATES + !
     I 1+ JOB-TEXT-SLOT  I JOB-TEXT-SLOT  JOB-TEXT-MAX MOVE
   LOOP DROP
-  JOB# @ 1- JOB# !
-  JOB# @ 0= IF 0 JOB-NEXT ! THEN ;
+  JOB# @ 1- JOB# ! ;
 
 VARIABLE JMD-PID
 VARIABLE JMD-STATUS
@@ -8710,37 +7241,42 @@ VARIABLE JND-I
     JND-I @ JOB-FORGET
   AGAIN ;
 
+: JOB-NO-SUCH ( --- )
+  S" shell: no such job" ERR-TYPE ERR-NL  1 LAST-STATUS ! ;
+
+: JOB-NAMED ( c-addr --- i | -1 )   \ a job by its name: n or %n, its number; %% %+ or %, the latest; %-, the one
+  DUP C@ 37 = IF 1+ THEN                         \ before it; %text, one whose command begins so (1008)
+  DUP C@ DUP 0= OVER 37 = OR SWAP 43 = OR IF DROP JOB# @ 1- EXIT THEN
+  DUP C@ 45 = IF DROP JOB# @ 2 - -1 MAX EXIT THEN
+  DUP CSTRLEN 2DUP DIGITS-ONLY? IF
+    PARSE-DECIMAL JOB# @ 0 ?DO DUP JOB-NUMS I CELLS + @ = IF DROP I UNLOOP EXIT THEN LOOP
+  ELSE
+    JOB# @ 0 ?DO  2DUP I JOB-TEXT-SLOT DUP CSTRLEN 2SWAP STRING-PREFIX? IF 2DROP I UNLOOP EXIT THEN  LOOP DROP
+  THEN DROP -1 ;
+
+: .JOB ( i --- )   \ as `jobs` says it: + is the most recent, - the one before it
+  112 OPT? IF JOB-PIDS SWAP CELLS + @ 0 <# #S #> TYPE CR EXIT THEN
+  91 EMIT  DUP CELLS JOB-NUMS + @ 0 <# #S #> TYPE  93 EMIT 32 EMIT
+  JOB# @ 1- OVER - DUP 0= IF 43 ELSE DUP 1 = IF 45 ELSE 32 THEN THEN EMIT DROP
+  108 OPT? IF 32 EMIT  DUP CELLS JOB-PIDS + @ 0 <# #S #> TYPE THEN
+  DUP CELLS JOB-STATES + @ IF S"  Stopped" ELSE S"  Running" THEN TYPE 20 SPACES
+  JOB-TEXT-SLOT DUP C@ IF DUP CSTRLEN TYPE ELSE DROP THEN CR ;
+
 : DO-JOBS ( --- )
-  0 LAST-STATUS !
+  \ jobs [-l | -p] [job...]: all of them, newest first, as dash prints them. The options and the jobs were passed
+  \ over until 1008, so `kill $(jobs -p)` was given the listing
+  S" lp" OPTIONS 0= IF EXIT THEN  0 LAST-STATUS !
   JOB-PRUNE
-  \ newest first, as dash prints them; `+` is the most recent, `-` the
-  \ one before it
-  JOB# @ 0 ?DO
-    JOB# @ 1- I - JB-I !
-    91 EMIT  JOB-NUMS JB-I @ CELLS + @ 0 <# #S #> TYPE  93 EMIT 32 EMIT
-    JOB# @ 1- JB-I @ = IF 43 ELSE JOB# @ 2 - JB-I @ = IF 45 ELSE 32 THEN THEN EMIT
-    JOB-STATES JB-I @ CELLS + @ IF S"  Stopped" TYPE 20 SPACES
-    ELSE S"  Running" TYPE 20 SPACES THEN
-    JB-I @ JOB-TEXT-SLOT DUP C@ IF DUP CSTRLEN TYPE ELSE DROP THEN CR
-  LOOP ;
+  ARGC @ 1 > IF
+    ARGC @ 1 ?DO  I ARGV@ JOB-NAMED DUP 0< IF DROP JOB-NO-SUCH ELSE .JOB THEN  LOOP EXIT THEN
+  JOB# @ 0 ?DO  JOB# @ 1- I - .JOB  LOOP ;
 
 VARIABLE JOB-SEL       \ the job `fg`/`bg` picked
 VARIABLE FG-T
 128 BUFFER: FG-TEXT-BUF
 
-: JOB-BY-SPEC ( --- i | -1 )   \ %n, %% or nothing: the most recent
-  ARGC @ 1 = IF JOB# @ 1- EXIT THEN
-  1 ARGV@ DUP C@ 37 = IF 1+ THEN                 ( c-addr past the % )
-  DUP C@ 0= IF DROP JOB# @ 1- EXIT THEN
-  DUP C@ 37 = IF DROP JOB# @ 1- EXIT THEN        \ %%
-  DUP CSTRLEN ALL-DECIMAL? 0= IF DROP -1 EXIT THEN
-  1 ARGV@ DUP C@ 37 = IF 1+ THEN DUP CSTRLEN PARSE-DECIMAL   ( n )
-  -1 SWAP JOB# @ 0 ?DO
-    DUP JOB-NUMS I CELLS + @ = IF SWAP DROP I SWAP THEN
-  LOOP DROP ;
-
-: JOB-NO-SUCH ( --- )
-  S" shell: no such job" ERR-TYPE ERR-NL  1 LAST-STATUS ! ;
+: JOB-BY-SPEC ( --- i | -1 )   \ the one named, or the most recent
+  ARGC @ 1 = IF JOB# @ 1- ELSE 1 ARGV@ JOB-NAMED THEN ;
 
 : .JOB-TEXT ( i --- )   JOB-TEXT-SLOT DUP C@ IF DUP CSTRLEN TYPE ELSE DROP THEN ;
 
@@ -8806,28 +7342,9 @@ VARIABLE FG-T
 
 ' FG-STOPPED IS FG-STOPPED-CALL
 
-VARIABLE KJ-WANT
-VARIABLE KJ-PID
-
-: KILL-JOB-PID-IMPL ( c-addr --- pid | 0 )   \ %n, %% or not a job at all
-  \ Written with variables after two stack-juggled versions crashed - the
-  \ standing lesson of Iterations 308 and 317.
+: KILL-JOB-PID-IMPL ( c-addr --- pid | 0 )   \ %n, %% and their like - or not a job at all
   DUP C@ 37 <> IF DROP 0 EXIT THEN
-  1+                                           ( past the % )
-  DUP C@ DUP 37 = SWAP 0= OR IF                \ `%%` or a bare `%`
-    DROP
-    JOB# @ 0= IF 0 EXIT THEN
-    JOB-PIDS JOB# @ 1- CELLS + @ EXIT
-  THEN
-  DUP DUP CSTRLEN ALL-DECIMAL? 0= IF DROP 0 EXIT THEN
-  DUP CSTRLEN PARSE-DECIMAL KJ-WANT !
-  0 KJ-PID !
-  JOB# @ 0 ?DO
-    JOB-NUMS I CELLS + @ KJ-WANT @ = IF
-      JOB-PIDS I CELLS + @ KJ-PID !
-    THEN
-  LOOP
-  KJ-PID @ ;
+  JOB-NAMED DUP 0< IF DROP 0 ELSE JOB-PIDS SWAP CELLS + @ THEN ;
 
 ' KILL-JOB-PID-IMPL IS KILL-JOB-PID
 

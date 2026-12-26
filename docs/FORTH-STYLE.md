@@ -423,28 +423,28 @@ Audit periodically, not only when touching a feature.
   change that was still wrong — the leftover `)` became an empty
   pattern that happened to match nothing. A green suite says the
   behaviour is right, not the reasoning. (Iteration 48) The general rule:
-  `prompts/03-audit-tooling.md`.
+  `kit/prompts/03-audit-tooling.md`.
 - **A hang is a test result.** `run-break-continue` hanging was the
   clearest signal that function parsing had broken.
 - **Measure before concluding.** Claiming a cause without checking it
   produced a wrong entry in `PROGRESS.md` that survived an iteration
   (fork/exec vs. compile time). If a claim is checkable in one
   command, check it. The general rule:
-  `prompts/10-price-before-refactor.md`.
+  `kit/prompts/10-price-before-refactor.md`.
 - **A check must be able to fail — show it failing.** Run a new check
   against the code from before the fix: the image-build check against
   the old wrapper (it exits 0 and installs a broken image), the Home/End
   checks against the old editor (exactly the screen/tmux and rxvt ones
   fail). A check never seen failing may not be checking anything.
   (Iterations 410, 412) The general rule:
-  `prompts/03-audit-tooling.md`.
+  `kit/prompts/03-audit-tooling.md`.
 - **Where there is no reference to record from, state the rule.** The
   pty transcripts are recorded from dash, and dash has no `^R` and no
   completion; `search-probe.py` and `complete-probe.py` are assertions,
   each named for the rule it checks, run with the same suite.
   (Iterations 409-411)
 - **Look for crashes on purpose, and rank failures by severity** - the
-  method is `prompts/13-severity-first.md`. This project's tool is
+  method is `kit/prompts/13-severity-first.md`. This project's tool is
   `tools/crashfuzz.py`; its first 200 seconds found two bugs, one of them
   a regression four iterations old, and three earlier segfaults had each
   been found by accident (Iteration 421).

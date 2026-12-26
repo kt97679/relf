@@ -1,0 +1,644 @@
+> set -e; false || echo ok; if false; then :; fi; ! true; echo still; while false; do :; done; echo end
+ok
+still
+end
+status 0
+> set -e; f() { false; echo in; }; f; echo no
+status 1
+> set -e; f() { false; echo in; }; f || echo or; f && echo and; if f; then echo t; fi
+in
+in
+and
+in
+t
+status 0
+> set -e; (false; echo no); echo no2
+status 1
+> set -e; (false) || echo ok; { false; } || echo ok2; echo a | false; echo no
+ok
+ok2
+status 1
+> set -e; false | true; echo ok; x=$(false); echo no
+ok
+status 1
+> set -e; x=$(false) || echo r; echo $(false) k; export y=$(false); echo z
+r
+k
+z
+status 0
+> set -e; true && false; echo ok; false && true; echo ok2; { false && true; }; echo ok3
+status 1
+> set -e; for i in 1 2; do false; done; echo no
+status 1
+> set -e; case a in a) false;; esac; echo no
+status 1
+> set -e; trap 'echo exit $?' EXIT; false; echo no
+exit 1
+status 1
+> set -e; eval false; echo no
+status 1
+> set -e; eval 'false || true'; echo ok; . /dev/null; echo ok2
+ok
+ok2
+status 0
+> set -e; echo false > f; . ./f; echo no
+status 1
+> set -e; command false; echo no
+status 1
+> set -e; false & wait $!; echo no
+status 1
+> set -e; set +e; false; echo ok; set -e; (set +e; false; echo in); echo ok2
+ok
+in
+ok2
+status 0
+> set -u; echo $x; echo no
+shell: x: parameter not set
+status 2
+> set -u; echo ${x-d} ${x:+a} ${#}; echo "$@"; echo $*; x=; echo $x ok
+d 2
+p1 p 2
+p1 p 2
+ok
+status 0
+> set -u; echo ${x:=v}; echo $x; echo ${y?gone}; echo no
+v
+v
+shell: y: gone
+status 2
+> set -u; echo ${#x}; echo no
+shell: x: parameter not set
+status 2
+> set -u; (echo $x); echo $?; echo $((y)); echo no
+shell: x: parameter not set
+2
+0
+no
+status 0
+> set -f; echo *; set +f; > a; echo *
+*
+a
+status 0
+> set -n; echo no
+status 0
+> set -x; echo a 'b c'; x=1; y="a b"; for i in 1; do echo $i; done; : "$y" '' \*
++ echo a b c
+a b c
++ x=1
++ y=a b
++ echo 1
+1
++ : a b  *
+status 0
+> set -x; x=1 y=2 true; echo a > /dev/null; f() { echo in; }; f x; [ a = b ]; case a in a) :; esac
++ x=1 y=2 true
++ echo a
++ f x
++ echo in
+in
++ [ a = b ]
++ :
+status 0
+> PS4='+$x '; x=5; set -x; echo a; set +x; echo b
++5 echo a
+a
++5 set +x
+b
+status 0
+> set -a; x=1; sh -c 'echo $x'; set +a; y=1; sh -c 'echo "[$y]"'
+1
+[]
+status 0
+> set -o | grep -c .; set -o noglob; echo *; set +o noglob; case $- in *f*) echo f;; *) echo nof;; esac
+14
+*
+nof
+status 0
+> set -- a b c; echo $# $1; set --; echo $#; set a -b; echo $*; set -- -x; echo $1; set - q; echo $*
+3 a
+0
+a -b
+-x
+q
+status 0
+> set -e -- x y; echo $*; case $- in *e*) echo e;; esac
+x y
+e
+status 0
+> set -Z; echo no
+shell: set: -Z: invalid option
+status 2
+> set -o nosuch; echo no
+shell: set: nosuch: invalid option
+status 2
+> set -eu x; echo $-$1 | tr -cd 'eux1'; echo
+eux
+status 0
+> set +o > /dev/null; echo $?; set | grep '^PATH=' > /dev/null; echo $?
+0
+0
+status 0
+> x='a b¶c'; set | grep -A1 '^x='
+x='a b
+c'
+status 0
+> trap 'echo bye' EXIT; echo hi
+hi
+bye
+status 0
+> trap 'echo bye' 0; trap - 0; echo hi
+hi
+status 0
+> trap 'echo t; exit 5' EXIT; exit 3
+t
+status 5
+> trap 'echo t $?' EXIT; exit 3
+t 3
+status 3
+> trap 'echo t' EXIT; (echo sub); echo hi
+sub
+hi
+t
+status 0
+> (trap 'echo t' EXIT; echo sub); echo hi
+sub
+t
+hi
+status 0
+> trap 'echo usr' USR1; kill -USR1 $$; echo after
+usr
+after
+status 0
+> trap '' TERM; kill $$; echo alive; sh -c 'kill $$; echo alive2'
+alive
+alive2
+status 0
+> trap 'echo int' INT; trap; (trap); x=$(trap); echo "$x"
+trap -- 'echo int' INT
+
+status 0
+> trap 'echo "a b"' INT TERM; trap; trap - INT; trap
+trap -- 'echo "a b"' INT
+trap -- 'echo "a b"' TERM
+trap -- 'echo "a b"' TERM
+status 0
+> trap 'echo it'"'"'s' HUP; trap
+trap -- 'echo it'"'"'s' HUP
+status 0
+> trap 'x' NOSUCH; echo $?
+shell: trap: NOSUCH: bad trap
+1
+status 0
+> trap 'false' USR1; true; kill -USR1 $$; echo $?
+0
+status 0
+> f() { trap 'echo t' EXIT; echo f; }; f; echo end
+f
+end
+t
+status 0
+> trap 'echo $x' EXIT; x=late
+late
+status 0
+> trap 'return 1' USR1; kill -USR1 $$; echo $?
+shell: return: not in a function
+0
+status 0
+> trap 'trap - EXIT; echo a; exit' EXIT; exit 4
+a
+status 4
+> trap 'echo e; false' EXIT; true
+e
+status 0
+> while getopts ab:c o -a -b x -c y; do echo $o ${OPTARG-none}; done; echo $OPTIND
+a none
+b x
+c none
+5
+status 0
+> while getopts ab o -ab z; do echo $o; done; shift $((OPTIND-1)); echo $OPTIND
+a
+b
+2
+status 0
+> while getopts a: o -a; do echo $o; done; echo $OPTIND
+No arg for -a option
+?
+2
+status 0
+> while getopts :a: o -a; do echo $o $OPTARG; done
+: a
+status 0
+> while getopts :a o -x; do echo "$o $OPTARG"; done
+? x
+status 0
+> while getopts a o -x; do echo "$o [$OPTARG]"; done 2>/dev/null
+? []
+status 0
+> while getopts a o -a -- -a; do echo $o; done; echo $OPTIND
+a
+3
+status 0
+> f() { OPTIND=1; while getopts xy: o; do echo $o $OPTARG; done; echo $OPTIND; }; f -x -yfoo; f -y bar b
+x
+y foo
+3
+y bar
+3
+status 0
+> set -- -a -b; getopts ab o; echo $o; getopts ab o; echo $o; getopts ab o; echo $? $o
+a
+b
+1 ?
+status 0
+> getopts; echo $?; getopts a; echo $?
+shell: getopts: usage: getopts optstring name [arg...]
+2
+shell: getopts: usage: getopts optstring name [arg...]
+2
+status 0
+> getopts a o -; echo $? $OPTIND; getopts a o x -a; echo $? $OPTIND
+1 1
+1 1
+status 0
+> alias a='echo hi'; a; alias; unalias a; a; echo $?
+shell: a: command not found
+a='echo hi'
+shell: a: command not found
+127
+status 0
+> alias a='echo hi'¶a; alias b='a there'¶b; unalias a¶b
+hi
+hi there
+shell: a: command not found
+status 127
+> alias a='echo '¶alias b=hi¶a b; a a
+hi
+echo
+status 0
+> alias e=echo¶e x; \e x; 'e' x; echo $?
+x
+shell: e: command not found
+shell: e: command not found
+127
+status 0
+> alias ls='ls -d'¶ls /
+/
+status 0
+> alias if=echo¶if true; then echo y; fi
+y
+status 0
+> alias x='echo a; echo b'¶x; alias y='echo "a'¶y b"
+a
+b
+a b
+status 0
+> alias a=b b=a¶a; echo $?
+shell: a: command not found
+127
+status 0
+> alias z='for i in 1 2; do'¶z echo $i; done
+1
+2
+status 0
+> alias nosuch; echo $?; unalias nosuch; echo $?; unalias -a; echo $?
+shell: alias: nosuch: not found
+1
+shell: unalias: nosuch: not found
+1
+0
+status 0
+> alias g='echo "$1"'; f() { g; }; f x
+shell: g: command not found
+status 127
+> alias g='echo z'¶f() { g; }; unalias g¶f
+z
+status 0
+> eval echo a b; eval 'echo "a  b"'; eval; echo $?; eval 'x=1; y=2'; echo $x$y; eval "echo \$x"
+a b
+a  b
+0
+12
+1
+status 0
+> eval 'echo a¶echo b'; eval 'if true; then'; echo no
+a
+b
+shell: syntax error at line 1: empty command list
+status 2
+> eval 'exit 3'; echo no
+status 3
+> command -v echo; command -v ls | grep -c /; command -v nosuch; echo $?; command -v if; f() { :; }; command -v f; alias q=w; command -v q
+echo
+1
+127
+if
+f
+alias q='w'
+status 0
+> command -V echo > /dev/null; echo $?; command -V nosuch >/dev/null 2>&1; echo $?; command echo a; command nosuch; echo $?
+0
+127
+a
+shell: nosuch: command not found
+127
+status 0
+> command -p echo x; command; echo $?; command -x; echo $?; ls() { echo f; }; command ls -d /
+x
+0
+shell: command: -x: invalid option
+2
+/
+status 0
+> type echo > /dev/null; echo $?; type nosuch > /dev/null 2>&1; echo $?
+0
+127
+status 0
+> echo 'echo src $1 $#; x=5; return 4; echo no' > f; . ./f a b; echo $? $x; set -- q; . ./f; echo $1
+src a 2
+4 5
+src q 1
+q
+status 0
+> . ./nosuch; echo no
+shell: .: cannot read ./nosuch
+status 2
+> . nosuch 2>/dev/null; echo no
+status 2
+> command . ./nosuch; echo $?
+shell: .: cannot read ./nosuch
+2
+status 0
+> . ; echo $?
+shell: .: filename argument required
+status 2
+> exec echo gone; echo no
+gone
+status 0
+> exec nosuch; echo no
+shell: nosuch: command not found
+status 127
+> exec 2>&1; nosuch; echo $?
+shell: nosuch: command not found
+127
+status 0
+> exec; echo $?; (exec true; echo no); echo k
+0
+k
+status 0
+> x=1; readonly x; x=2; echo no
+shell: x: is read only
+status 2
+> readonly x=1; (x=2); echo $?; unset x; echo no
+shell: x: is read only
+2
+shell: unset: x: is read only
+status 1
+> readonly x=1; x=2 true; echo $?; echo $x
+shell: x: is read only
+status 2
+> readonly x=1; x=2 :; echo no
+shell: x: is read only
+status 2
+> readonly x=1; for x in a; do echo $x; done; echo no
+shell: x: is read only
+status 2
+> readonly x=1; read x <<E¶v¶E¶echo $? $x
+shell: x: is read only
+2 1
+status 0
+> readonly x=1; export x; sh -c 'echo $x'; readonly -p | grep x=; export -p | grep ' x='
+1
+readonly x='1'
+export x='1'
+status 0
+> export x=1; unset x; sh -c 'echo "[$x]"'; x=2; sh -c 'echo "[$x]"'
+[]
+[]
+status 0
+> x=1; export x; x=2; sh -c 'echo $x'; x=3 sh -c 'echo $x'; echo $x
+2
+3
+2
+status 0
+> x=1; f() { echo $x; }; x=2 f; echo $x; x=3 eval 'echo $x'; echo $x; x=4 :; echo $x; x=5 true; echo $x
+2
+1
+3
+3
+4
+4
+status 0
+> unset -f nosuch; echo $?; f() { :; }; unset -f f; f; echo $?; unset nosuch; echo $?
+0
+shell: f: command not found
+127
+0
+status 0
+> f() { echo f; }; f=1; unset f; f; echo "[$f]"; unset -v x; unset 1x; echo $?
+f
+[]
+0
+status 0
+> echo $PPID | grep -c '^[0-9]*$'; [ $$ = $(echo $$) ]; echo $?; (echo $$) | grep -c $$
+1
+0
+1
+status 0
+> IFS=:; x=a:b::c; set -- $x; echo $#; for i in $x; do echo "[$i]"; done; echo $x "$x"
+4
+[a]
+[b]
+[]
+[c]
+a b  c a:b::c
+status 0
+> IFS=': '; x=' a : b  c:'; set -- $x; echo $#; for i; do echo "[$i]"; done
+3
+[a]
+[b]
+[c]
+status 0
+> IFS=; x='a b'; set -- $x; echo $#; unset IFS; set -- $x; echo $#
+1
+2
+status 0
+> IFS=:; set -- a b c; echo "$*" $* "$@"; IFS=; echo "$*"; IFS=' :'; echo "$*"; unset IFS; echo "$*"
+a:b:c a b c a b c
+abc
+a b c
+a b c
+status 0
+> IFS=x; echo axb; y=axb; echo $y; echo $(echo axb); read a b <<E¶1x2¶E¶echo $a $b
+axb
+a b
+a b
+1 2
+status 0
+> IFS=:; read a b c <<E¶1:2:3:4¶E¶echo "[$a][$b][$c]"; read a b <<E¶:x:¶E¶echo "[$a][$b]"
+[1][2][3:4]
+[][x]
+status 0
+> read a b <<E¶  one   two three  ¶E¶echo "[$a][$b]"; read x <<E¶  pad  ¶E¶echo "[$x]"; IFS= read x <<E¶  pad  ¶E¶echo "[$x]"
+[one][two three]
+[pad]
+[  pad  ]
+status 0
+> read x <<E¶a\¶b\tc\\d¶E¶echo "$x"; read -r x <<E¶a\\tb\¶E¶echo "$x"
+abtcd
+status 0
+> printf 'no newline' | { read x; echo $? "$x"; }; read x < /dev/null; echo $? "[$x]"
+1 no newline
+1 []
+status 0
+> echo a b c | { read x y; echo $y; }; echo 'a\ b c' | { read x y; echo "[$x][$y]"; }
+b c
+[a b][c]
+status 0
+> cd /; pwd; cd /usr/bin; cd ..; pwd; cd -; echo $OLDPWD; cd "$OLDPWD" ; pwd
+/
+/usr
+/usr/bin
+/usr
+/usr
+status 0
+> mkdir d; ln -s d l; cd l; case $(pwd) in */l) echo L;; esac; case $(pwd -P) in */d) echo P;; esac; cd ..; ls
+L
+P
+d
+l
+status 0
+> cd nosuch; echo $?; cd ''; echo $?; HOME=/usr; cd; pwd; unset HOME; cd; echo $?
+shell: cd: nosuch: no such directory
+1
+0
+/usr
+shell: cd: HOME not set
+1
+status 0
+> CDPATH=/usr; cd bin; pwd; cd /; CDPATH=:/usr; cd lib > /dev/null; echo $?
+/usr/bin
+/usr/bin
+0
+status 0
+> cd a b; echo $?
+shell: cd: a: no such directory
+1
+status 0
+> umask 022; umask; umask -S; umask u=rwx,g=rx,o=; umask; umask 999; echo $?; umask g+w; umask
+0022
+u=rwx,g=rx,o=rx
+0027
+shell: umask: bad mask
+1
+0007
+status 0
+> true 2>&1 a; : a b; echo $?; false a; echo $?; true --help; echo $?
+0
+1
+0
+status 0
+> times > /dev/null; echo $?; times | wc -l
+0
+2
+status 0
+> wait; echo $?; wait 99999; echo $?; (exit 7) & wait $!; echo $?; wait %1; echo $?
+0
+127
+7
+7
+status 0
+> sleep 5 & kill $!; wait $!; echo $?
+143
+status 0
+> kill -l > /dev/null; echo $?; kill -l 15; kill -l 143; kill -l 9; kill; echo $?; kill -NOSUCH $$; echo $?
+0
+TERM
+TERM
+KILL
+shell: kill: usage: kill [-s sig | -sig] pid... | -l [status]
+2
+shell: kill: bad signal
+1
+status 0
+> kill -0 $$; echo $?; kill -s 0 $$; echo $?; kill -s TERM; echo $?; kill abc; echo $?
+0
+0
+shell: kill: no process given
+2
+shell: kill: abc: bad number
+2
+status 0
+> hash; echo $?; hash ls; echo $?; hash nosuch; echo $?; hash -r; echo $?
+0
+0
+shell: hash: nosuch: not found
+1
+0
+status 0
+> test; echo $?; [ ]; echo $?; [ a; echo $?; [ a = a ]; echo $?; [ ! a ]; echo $?; [ -n '' ]; echo $?; [ -z '' ]; echo $?
+1
+1
+shell: [: missing matching ']'
+2
+0
+1
+1
+0
+status 0
+> [ ! = ! ]; echo $?; [ ! '' ]; echo $?; [ -n ]; echo $?; [ -f ]; echo $?; [ ! -f / ]; echo $?; [ ! a = b ]; echo $?; [ '(' a ')' ]; echo $?
+0
+0
+0
+0
+0
+0
+0
+status 0
+> [ 1 -eq 1 ]; echo $?; [ 1 -lt 0 ]; echo $?; [ a -eq 1 ]; echo $?; [ ' 1 ' -eq 1 ]; echo $?; [ 1 -eq 1x ]; echo $?; [ -5 -lt 3 ]; echo $?; [ +5 -eq 5 ]; echo $?
+0
+1
+test: a: bad number
+2
+0
+test: 1x: bad number
+2
+0
+0
+status 0
+> [ -e / ]; echo $?; [ -d / ]; echo $?; [ -f / ]; echo $?; [ -s / ]; echo $?; [ -r / ]; echo $?; [ -p / ]; echo $?; [ -L / ]; echo $?; [ -c /dev/null ]; echo $?; [ -b /dev/null ]; echo $?; [ -t 0 ]; echo $?; [ -t 99 ]; echo $?; [ -u / ]; echo $?; [ -g / ]; echo $?; [ -S / ]; echo $?
+0
+0
+1
+0
+0
+1
+1
+0
+1
+1
+1
+1
+1
+1
+status 0
+> [ a -a b ]; echo $?; [ a -o '' ]; echo $?; [ '' -o '' ]; echo $?; [ a = a -a b = c ]; echo $?; [ a b ]; echo $?; [ a b c ]; echo $?; [ a b c d ]; echo $?
+0
+0
+1
+1
+2
+2
+2
+status 0
+> set -h; echo $? $-; set +h; set -o ignoreeof; set -o | grep ignoreeof; set +o | grep eof
+0 h
+ignoreeof       on
+set -o ignoreeof
+status 0
+> set -- 1 2 3 4 5; shift 2; echo $*; shift 0; echo $*; shift 3; echo $#; shift; echo no
+3 4 5
+3 4 5
+0
+shell: shift: count out of range
+status 2

@@ -1,0 +1,20 @@
+#!/bin/sh
+# tests/each-line FILE COMMAND... - each line of FILE a script of its own, run by COMMAND s.cm p1 'p 2' (Iteration
+# 1008), for rill3 (tests/cm/lines) and for the shell (tests/shell/lines): for errors above all, one a script ends
+# with - said as it is read or as it runs. In a line, ¶ is a newline. Blank lines and those beginning "## " are passed
+# over. Printed: "> line", what the script prints, and its status. The scripts run in an empty directory of their own, HOME the one above.
+f=$1; shift
+d=$(mktemp -d "${TMPDIR:-/tmp}/each-line.XXXXXX") || exit 2
+f=$(cd "$(dirname "$f")" && pwd)/${f##*/}
+umask 022
+while IFS= read -r line; do
+    case $line in ''|'## '*) continue ;; esac
+    mkdir "$d/w"
+    printf '%s\n' "$line" | sed 's/¶/\
+/g' > "$d/s.cm"
+    printf '> %s\n' "$line"
+    (cd "$d/w" && HOME=$d timeout 60 "$@" ../s.cm p1 "p 2" 2>&1 < /dev/null)
+    echo "status $?"
+    rm -rf "$d/w"
+done < "$f"
+rm -rf "$d"

@@ -1,0 +1,137 @@
+## set's options, traps, getopts, aliases, eval, dot, variables, IFS, read
+set -e; false || echo ok; if false; then :; fi; ! true; echo still; while false; do :; done; echo end
+set -e; f() { false; echo in; }; f; echo no
+set -e; f() { false; echo in; }; f || echo or; f && echo and; if f; then echo t; fi
+set -e; (false; echo no); echo no2
+set -e; (false) || echo ok; { false; } || echo ok2; echo a | false; echo no
+set -e; false | true; echo ok; x=$(false); echo no
+set -e; x=$(false) || echo r; echo $(false) k; export y=$(false); echo z
+set -e; true && false; echo ok; false && true; echo ok2; { false && true; }; echo ok3
+set -e; for i in 1 2; do false; done; echo no
+set -e; case a in a) false;; esac; echo no
+set -e; trap 'echo exit $?' EXIT; false; echo no
+set -e; eval false; echo no
+set -e; eval 'false || true'; echo ok; . /dev/null; echo ok2
+set -e; echo false > f; . ./f; echo no
+set -e; command false; echo no
+set -e; false & wait $!; echo no
+set -e; set +e; false; echo ok; set -e; (set +e; false; echo in); echo ok2
+set -u; echo $x; echo no
+set -u; echo ${x-d} ${x:+a} ${#}; echo "$@"; echo $*; x=; echo $x ok
+set -u; echo ${x:=v}; echo $x; echo ${y?gone}; echo no
+set -u; echo ${#x}; echo no
+set -u; (echo $x); echo $?; echo $((y)); echo no
+set -f; echo *; set +f; > a; echo *
+set -n; echo no
+set -x; echo a 'b c'; x=1; y="a b"; for i in 1; do echo $i; done; : "$y" '' \*
+set -x; x=1 y=2 true; echo a > /dev/null; f() { echo in; }; f x; [ a = b ]; case a in a) :; esac
+PS4='+$x '; x=5; set -x; echo a; set +x; echo b
+set -a; x=1; sh -c 'echo $x'; set +a; y=1; sh -c 'echo "[$y]"'
+set -o | grep -c .; set -o noglob; echo *; set +o noglob; case $- in *f*) echo f;; *) echo nof;; esac
+set -- a b c; echo $# $1; set --; echo $#; set a -b; echo $*; set -- -x; echo $1; set - q; echo $*
+set -e -- x y; echo $*; case $- in *e*) echo e;; esac
+set -Z; echo no
+set -o nosuch; echo no
+set -eu x; echo $-$1 | tr -cd 'eux1'; echo
+set +o > /dev/null; echo $?; set | grep '^PATH=' > /dev/null; echo $?
+x='a b¶c'; set | grep -A1 '^x='
+trap 'echo bye' EXIT; echo hi
+trap 'echo bye' 0; trap - 0; echo hi
+trap 'echo t; exit 5' EXIT; exit 3
+trap 'echo t $?' EXIT; exit 3
+trap 'echo t' EXIT; (echo sub); echo hi
+(trap 'echo t' EXIT; echo sub); echo hi
+trap 'echo usr' USR1; kill -USR1 $$; echo after
+trap '' TERM; kill $$; echo alive; sh -c 'kill $$; echo alive2'
+trap 'echo int' INT; trap; (trap); x=$(trap); echo "$x"
+trap 'echo "a b"' INT TERM; trap; trap - INT; trap
+trap 'echo it'"'"'s' HUP; trap
+trap 'x' NOSUCH; echo $?
+trap 'false' USR1; true; kill -USR1 $$; echo $?
+f() { trap 'echo t' EXIT; echo f; }; f; echo end
+trap 'echo $x' EXIT; x=late
+trap 'return 1' USR1; kill -USR1 $$; echo $?
+trap 'trap - EXIT; echo a; exit' EXIT; exit 4
+trap 'echo e; false' EXIT; true
+while getopts ab:c o -a -b x -c y; do echo $o ${OPTARG-none}; done; echo $OPTIND
+while getopts ab o -ab z; do echo $o; done; shift $((OPTIND-1)); echo $OPTIND
+while getopts a: o -a; do echo $o; done; echo $OPTIND
+while getopts :a: o -a; do echo $o $OPTARG; done
+while getopts :a o -x; do echo "$o $OPTARG"; done
+while getopts a o -x; do echo "$o [$OPTARG]"; done 2>/dev/null
+while getopts a o -a -- -a; do echo $o; done; echo $OPTIND
+f() { OPTIND=1; while getopts xy: o; do echo $o $OPTARG; done; echo $OPTIND; }; f -x -yfoo; f -y bar b
+set -- -a -b; getopts ab o; echo $o; getopts ab o; echo $o; getopts ab o; echo $? $o
+getopts; echo $?; getopts a; echo $?
+getopts a o -; echo $? $OPTIND; getopts a o x -a; echo $? $OPTIND
+alias a='echo hi'; a; alias; unalias a; a; echo $?
+alias a='echo hi'¶a; alias b='a there'¶b; unalias a¶b
+alias a='echo '¶alias b=hi¶a b; a a
+alias e=echo¶e x; \e x; 'e' x; echo $?
+alias ls='ls -d'¶ls /
+alias if=echo¶if true; then echo y; fi
+alias x='echo a; echo b'¶x; alias y='echo "a'¶y b"
+alias a=b b=a¶a; echo $?
+alias z='for i in 1 2; do'¶z echo $i; done
+alias nosuch; echo $?; unalias nosuch; echo $?; unalias -a; echo $?
+alias g='echo "$1"'; f() { g; }; f x
+alias g='echo z'¶f() { g; }; unalias g¶f
+eval echo a b; eval 'echo "a  b"'; eval; echo $?; eval 'x=1; y=2'; echo $x$y; eval "echo \$x"
+eval 'echo a¶echo b'; eval 'if true; then'; echo no
+eval 'exit 3'; echo no
+command -v echo; command -v ls | grep -c /; command -v nosuch; echo $?; command -v if; f() { :; }; command -v f; alias q=w; command -v q
+command -V echo > /dev/null; echo $?; command -V nosuch >/dev/null 2>&1; echo $?; command echo a; command nosuch; echo $?
+command -p echo x; command; echo $?; command -x; echo $?; ls() { echo f; }; command ls -d /
+type echo > /dev/null; echo $?; type nosuch > /dev/null 2>&1; echo $?
+echo 'echo src $1 $#; x=5; return 4; echo no' > f; . ./f a b; echo $? $x; set -- q; . ./f; echo $1
+. ./nosuch; echo no
+. nosuch 2>/dev/null; echo no
+command . ./nosuch; echo $?
+. ; echo $?
+exec echo gone; echo no
+exec nosuch; echo no
+exec 2>&1; nosuch; echo $?
+exec; echo $?; (exec true; echo no); echo k
+x=1; readonly x; x=2; echo no
+readonly x=1; (x=2); echo $?; unset x; echo no
+readonly x=1; x=2 true; echo $?; echo $x
+readonly x=1; x=2 :; echo no
+readonly x=1; for x in a; do echo $x; done; echo no
+readonly x=1; read x <<E¶v¶E¶echo $? $x
+readonly x=1; export x; sh -c 'echo $x'; readonly -p | grep x=; export -p | grep ' x='
+export x=1; unset x; sh -c 'echo "[$x]"'; x=2; sh -c 'echo "[$x]"'
+x=1; export x; x=2; sh -c 'echo $x'; x=3 sh -c 'echo $x'; echo $x
+x=1; f() { echo $x; }; x=2 f; echo $x; x=3 eval 'echo $x'; echo $x; x=4 :; echo $x; x=5 true; echo $x
+unset -f nosuch; echo $?; f() { :; }; unset -f f; f; echo $?; unset nosuch; echo $?
+f() { echo f; }; f=1; unset f; f; echo "[$f]"; unset -v x; unset 1x; echo $?
+echo $PPID | grep -c '^[0-9]*$'; [ $$ = $(echo $$) ]; echo $?; (echo $$) | grep -c $$
+IFS=:; x=a:b::c; set -- $x; echo $#; for i in $x; do echo "[$i]"; done; echo $x "$x"
+IFS=': '; x=' a : b  c:'; set -- $x; echo $#; for i; do echo "[$i]"; done
+IFS=; x='a b'; set -- $x; echo $#; unset IFS; set -- $x; echo $#
+IFS=:; set -- a b c; echo "$*" $* "$@"; IFS=; echo "$*"; IFS=' :'; echo "$*"; unset IFS; echo "$*"
+IFS=x; echo axb; y=axb; echo $y; echo $(echo axb); read a b <<E¶1x2¶E¶echo $a $b
+IFS=:; read a b c <<E¶1:2:3:4¶E¶echo "[$a][$b][$c]"; read a b <<E¶:x:¶E¶echo "[$a][$b]"
+read a b <<E¶  one   two three  ¶E¶echo "[$a][$b]"; read x <<E¶  pad  ¶E¶echo "[$x]"; IFS= read x <<E¶  pad  ¶E¶echo "[$x]"
+read x <<E¶a\¶b\tc\\d¶E¶echo "$x"; read -r x <<E¶a\\tb\¶E¶echo "$x"
+printf 'no newline' | { read x; echo $? "$x"; }; read x < /dev/null; echo $? "[$x]"
+echo a b c | { read x y; echo $y; }; echo 'a\ b c' | { read x y; echo "[$x][$y]"; }
+cd /; pwd; cd /usr/bin; cd ..; pwd; cd -; echo $OLDPWD; cd "$OLDPWD" ; pwd
+mkdir d; ln -s d l; cd l; case $(pwd) in */l) echo L;; esac; case $(pwd -P) in */d) echo P;; esac; cd ..; ls
+cd nosuch; echo $?; cd ''; echo $?; HOME=/usr; cd; pwd; unset HOME; cd; echo $?
+CDPATH=/usr; cd bin; pwd; cd /; CDPATH=:/usr; cd lib > /dev/null; echo $?
+cd a b; echo $?
+umask 022; umask; umask -S; umask u=rwx,g=rx,o=; umask; umask 999; echo $?; umask g+w; umask
+true 2>&1 a; : a b; echo $?; false a; echo $?; true --help; echo $?
+times > /dev/null; echo $?; times | wc -l
+wait; echo $?; wait 99999; echo $?; (exit 7) & wait $!; echo $?; wait %1; echo $?
+sleep 5 & kill $!; wait $!; echo $?
+kill -l > /dev/null; echo $?; kill -l 15; kill -l 143; kill -l 9; kill; echo $?; kill -NOSUCH $$; echo $?
+kill -0 $$; echo $?; kill -s 0 $$; echo $?; kill -s TERM; echo $?; kill abc; echo $?
+hash; echo $?; hash ls; echo $?; hash nosuch; echo $?; hash -r; echo $?
+test; echo $?; [ ]; echo $?; [ a; echo $?; [ a = a ]; echo $?; [ ! a ]; echo $?; [ -n '' ]; echo $?; [ -z '' ]; echo $?
+[ ! = ! ]; echo $?; [ ! '' ]; echo $?; [ -n ]; echo $?; [ -f ]; echo $?; [ ! -f / ]; echo $?; [ ! a = b ]; echo $?; [ '(' a ')' ]; echo $?
+[ 1 -eq 1 ]; echo $?; [ 1 -lt 0 ]; echo $?; [ a -eq 1 ]; echo $?; [ ' 1 ' -eq 1 ]; echo $?; [ 1 -eq 1x ]; echo $?; [ -5 -lt 3 ]; echo $?; [ +5 -eq 5 ]; echo $?
+[ -e / ]; echo $?; [ -d / ]; echo $?; [ -f / ]; echo $?; [ -s / ]; echo $?; [ -r / ]; echo $?; [ -p / ]; echo $?; [ -L / ]; echo $?; [ -c /dev/null ]; echo $?; [ -b /dev/null ]; echo $?; [ -t 0 ]; echo $?; [ -t 99 ]; echo $?; [ -u / ]; echo $?; [ -g / ]; echo $?; [ -S / ]; echo $?
+[ a -a b ]; echo $?; [ a -o '' ]; echo $?; [ '' -o '' ]; echo $?; [ a = a -a b = c ]; echo $?; [ a b ]; echo $?; [ a b c ]; echo $?; [ a b c d ]; echo $?
+set -h; echo $? $-; set +h; set -o ignoreeof; set -o | grep ignoreeof; set +o | grep eof
+set -- 1 2 3 4 5; shift 2; echo $*; shift 0; echo $*; shift 3; echo $#; shift; echo no

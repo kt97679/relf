@@ -43,8 +43,11 @@ hooks = {}
 for m in re.finditer(r"(?<!\S)'\s+(\S+)\s+(?:IS\s+(\S+)|(\S+)\s+!XT)", bl):
     hooks.setdefault((m.group(2) or m.group(3)).upper(), []).append(m.group(1).upper())
 hooked = set(x for v in hooks.values() for x in v)
-for y, xs in hooks.items(): defs.setdefault(y, []).extend(xs)
-topwords = [t.upper() for t in top]
+refilled = set(y.upper() for f in glob.glob('cm/*.4') for y in re.findall(r"(?<!\S)'\s+\S+\s+IS\s+(\S+)", blank(open(f).read())))
+for y, xs in hooks.items():                            # one cm/*.4 fills again reaches only what it puts there (1008): Rill's
+    if y not in refilled: defs.setdefault(y, []).extend(xs)   # way to show a value had stayed, behind a hook always replaced
+DEFINERS = ('VARIABLE', 'CREATE', 'DEFER', 'BUFFER:', 'VALUE', '2VARIABLE', 'CONSTANT')
+topwords = [t.upper() for i, t in enumerate(top) if not i or top[i - 1].upper() not in DEFINERS]   # VARIABLE X is no use of X (1008)
 roots = set(t for t in topwords if t not in hooked and t not in hooks) | {'R-BOOT'}
 for f in glob.glob('cm/*.4') + glob.glob('tests/cm/*.4') + ['shell/edit.4']:
     roots |= set(t.upper() for t in blank(open(f).read()).split())
@@ -54,9 +57,9 @@ while todo:
     n = todo.pop()
     if n in reach: continue
     reach.add(n); todo += [t for t in defs.get(n, []) if (t in defs or t in data) and t not in reach]
-dead = sorted(n for n in defs if n not in reach)
+dead = sorted(n for n in set(defs) | data if n not in reach)       # a variable nothing names too (1008: 21 of Rill's were left)
 if '--prune' in sys.argv:                              # rt.4 without them, to OUT
-    cut = sorted(sp for n in dead for sp in spans[n])
+    cut = sorted(sp for n in dead for sp in spans.get(n, []))
     out, last = [], 0
     for a, b in cut:
         out.append(src[last:a]); last = b

@@ -1,0 +1,782 @@
+> a=hello; echo ${a:0:2}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> a=hello; echo ${a:2}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> a=hello; echo ${a: -2}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${a:}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${}; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${ a}; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${a b}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${1a}; echo $?
+shell: ${1a...}: bad substitution
+status 2
+> echo ${a.b}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${-}; echo $?
+
+0
+status 0
+> echo ${#}; echo $?
+2
+0
+status 0
+> echo ${##}; echo $?
+1
+0
+status 0
+> echo ${#*}; echo $?
+2
+0
+status 0
+> echo ${#@}; echo $?
+2
+0
+status 0
+> echo ${#a#b}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${#a-b}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${?} ${$+x} ${!-y}; echo $?
+0 x y
+0
+status 0
+> echo ${@:-x} ${*:+y}; echo $?
+p1 p 2 y
+0
+status 0
+> echo ${@%1} ${*#p}; echo $?
+p p 2 1 2
+0
+status 0
+> echo ${a:=1} ${1:=2}; echo $?
+1 p1
+0
+status 0
+> echo ${3:=2}; echo $?
+shell: 3: bad variable name
+status 2
+> echo ${a?}; echo $?
+shell: a: parameter not set
+status 2
+> echo ${a:?}; echo $?
+shell: a: parameter not set
+status 2
+> a=x; echo ${a%}; echo $?
+x
+0
+status 0
+> a='a/b/c'; echo ${a##*/} ${a%/*} ${a%%/*} ${a#*/}; echo $?
+c a/b a b/c
+0
+status 0
+> a='a"b'; echo ${a%\"*}; echo $?
+a
+0
+status 0
+> a='x}y'; echo ${a%\}*} "${a%\}*}" "${a%'}'*}"; echo $?
+x x x
+0
+status 0
+> echo "${a:-"b c"}" "${a:-'b c'}" ${a:-'b c'}; echo $?
+b c 'b c' b c
+0
+status 0
+> echo ${a-${b-${c-d}}}; echo $?
+d
+0
+status 0
+> echo "${a-"${b-"c"}"}"; echo $?
+c
+0
+status 0
+> a=~; echo ${b:-~} "${b:-~}" | sed "s,$HOME,H,g"; echo $?
+H ~
+0
+status 0
+> echo ${b+~}x; echo $?
+x
+0
+status 0
+> echo $a_b $a"_b" ${a}_b; echo $?
+_b _b
+0
+status 0
+> echo $1a ${1}a $10 ${10}; echo $?
+p1a p1a p10
+0
+status 0
+> echo $; echo $?
+$
+0
+status 0
+> echo "$" "$ x" $"a"; echo $?
+$ $ x $a
+0
+status 0
+> echo $'a' "$'a'"; echo $?
+a $'a'
+0
+status 0
+> echo \$a \\ \" \' "\'" '\"'; echo $?
+$a \ " ' \' \"
+0
+status 0
+> echo a#b #c
+a#b
+status 0
+> echo a;#b
+a
+status 0
+> echo a\ b "c  d" e\	f; echo $?
+a b c  d e	f
+0
+status 0
+> echo a""b ''"" ""; echo $?
+ab  
+0
+status 0
+> a="b c" d=e; echo $a$d; echo $?
+b ce
+0
+status 0
+> a=b c=d echo $a; echo $?
+
+0
+status 0
+> a=1 a=2; echo $a; echo $?
+2
+0
+status 0
+> a=1; a=2 echo $a; echo $a; echo $?
+1
+1
+0
+status 0
+> >f; ls f; echo $?
+f
+0
+status 0
+> > f echo x; cat f; echo $?
+x
+0
+status 0
+> echo x > f y; cat f; echo $?
+x y
+0
+status 0
+> 2>&1 echo x; echo $?
+x
+0
+status 0
+> echo a >&2 2>/dev/null; echo $?
+a
+0
+status 0
+> a=1 >f; echo $a; echo $?
+1
+0
+status 0
+> echo x > $nosuch; echo $?
+shell: cannot open 
+1
+status 0
+> a='f g'; echo x > $a; ls; echo $?
+f g
+0
+status 0
+> echo x > *; ls; echo $?
+*
+0
+status 0
+> cat < f; echo $?
+shell: cannot open f
+1
+status 0
+> cat < f | cat; echo $?
+shell: cannot open f
+0
+status 0
+> < f; echo $?
+shell: cannot open f
+1
+status 0
+> f=1; echo $f > $f; cat 1; echo $?
+1
+0
+status 0
+> echo "${@:-x}" "${*:-x}"
+p1 p 2 p1 p 2
+status 0
+> set --; echo "${@:-x}" ${@:-x} "${*-y}" ${@+z}
+x x y
+status 0
+> set -- ''; echo "[${@:-x}]" "[${@-x}]" "[${@:+x}]" "[${@+x}]"
+[x] [] [] [x]
+status 0
+> set -- a b; echo "[${@+x}]" "[${*+x}]" "[${@:+x}]"
+[x] [x] [x]
+status 0
+> set -- '' ''; echo "[${*:-x}]" "[${@:-x}]"
+[ ] [ ]
+status 0
+> set -- a b; for i in "${@:-x y}"; do echo "[$i]"; done
+[a]
+[b]
+status 0
+> set -- a b; for i in "${@:+x y}"; do echo "[$i]"; done
+[x y]
+status 0
+> set -- a b; for i in ${@:-x y}; do echo "[$i]"; done
+[a]
+[b]
+status 0
+> set -- a b; for i in "${@-x}"; do echo "[$i]"; done
+[a]
+[b]
+status 0
+> set -- a b; for i in "pre${@:-x}post"; do echo "[$i]"; done
+[prea]
+[bpost]
+status 0
+> set -- a b; for i in "${@:?no}"; do echo "[$i]"; done
+[a]
+[b]
+status 0
+> set --; echo ${@:?no}; echo $?
+shell: @: no
+status 2
+> set -- a b; echo ${@:=x}; echo $?
+a b
+0
+status 0
+> set --; echo ${@:=x}; echo $?
+shell: @: bad variable name
+status 2
+> set -- xa xb; for i in "${@#x}"; do echo "[$i]"; done
+[a]
+[b]
+status 0
+> set -- xa xb; for i in "${*#x}"; do echo "[$i]"; done
+[a b]
+status 0
+> set -- a.c b.c; echo ${@%.c}
+a b
+status 0
+> set -- a b; echo ${#@} ${#*} ${##}; echo "${#}x"
+2 2 1
+2x
+status 0
+> set -- a b; IFS=-; echo "$*" "${*}" "${*:-z}" ${*:+q}
+a-b a-b a-b q
+status 0
+> set -- a b; x=$@; echo "$x"; y=$*; echo "$y"; z="$@"; echo "$z"
+a b
+a b
+a b
+status 0
+> set -- a b; IFS=-; x=$@; echo "$x"; y=$*; echo "$y"; z="$*"; echo "$z"
+a-b
+a-b
+a-b
+status 0
+> IFS=; set -- a b; x=$*; echo "$x"; x=$@; echo "$x"
+ab
+ab
+status 0
+> unset IFS; set -- a b; x="$*"; echo "$x"
+a b
+status 0
+> case $@ in 'p1 p 2') echo y;; *) echo n;; esac
+y
+status 0
+> case "$*" in 'p1 p 2') echo y;; *) echo n;; esac
+y
+status 0
+> echo ${?:-x} ${#?} ${$:+x} ${-:+x} ${!:-none} ${0:+x} ${1:+x} ${9:-none}
+0 1 x none x x none
+status 0
+> echo ${?%0}x ${?#1}x
+x 0x
+status 0
+> false; echo ${?} ${?#1}x
+1 x
+status 0
+> a=abc; echo ${a#"a"} ${a#'a'} ${a#$a} ${a%"c"}
+bc bc ab
+status 0
+> a=abcabc; p='a*'; echo ${a#$p} ${a##$p} ${a#"$p"}
+bcabc abcabc
+status 0
+> a='[x]y'; echo ${a#[x]} ${a#'[x]'} ${a#\[x\]}
+[x]y y y
+status 0
+> a='a\b'; echo "${a#a\\}" "${a%\\*}" ${a#*\\}
+b a b
+status 0
+> a=äöü; echo ${#a}
+6
+status 0
+> a=; echo "${a:-d}" "${a-d}" "${a:+s}" "${a+s}"
+d   s
+status 0
+> echo "${nosuch-"a b"}" ${nosuch-"a  b"} ${nosuch-a  b}
+a b a  b a b
+status 0
+> echo "${nosuch-a'b}'c}"
+a'b'c}
+status 0
+> echo ${nosuch-'}'} ${nosuch-"}"} ${nosuch-\}}
+} } }
+status 0
+> a=1; echo ${a:+"x y"} "${a:+x y}" ${a:+x y}
+x y x y x y
+status 0
+> a=1; for i in ${a:+"x y" z}; do echo "[$i]"; done
+[x y]
+[z]
+status 0
+> a='x y'; for i in ${nosuch:-$a} ${nosuch:-"$a"}; do echo "[$i]"; done
+[x]
+[y]
+[x y]
+status 0
+> a='*'; echo ${nosuch:-$a} | wc -w; echo ${nosuch:-"$a"}
+1
+*
+status 0
+> a=b; echo ${a:=c} ${d:=e f} $d
+b e f e f
+status 0
+> unset a; b=${a=x}; echo $a $b
+x x
+status 0
+> unset a; : ${a:=$(echo q)}; echo $a
+q
+status 0
+> readonly r=1; echo ${r:=2}; echo ${q:=$r}
+1
+1
+status 0
+> a=xyz; echo ${a%%[xy]*}. ${a##[!x]*} ${a%z}
+. xyz xy
+status 0
+> a=a1b2; echo ${a%%[0-9]*} ${a##*[[:digit:]]}. ${a#[[:alpha:]]}
+a . 1b2
+status 0
+> a='a  b'; echo $a "$a" ${a}
+a b a  b a b
+status 0
+> a='a:b:c'; IFS=:; for i in $a; do echo $i; done
+a
+b
+c
+status 0
+> a=':a::b:'; IFS=:; set -- $a; echo $#; for i; do echo "[$i]"; done
+4
+[]
+[a]
+[]
+[b]
+status 0
+> a=' :a : b: '; IFS=' :'; set -- $a; echo $#; for i; do echo "[$i]"; done
+3
+[]
+[a]
+[b]
+status 0
+> IFS=x; a=1x2; echo $a "$a" ${a}x3
+1 2 1x2 1 2x3
+status 0
+> a[1]=5; echo $?; echo ${a[1]}
+shell: a[1]=5: command not found
+127
+shell: ${a...}: bad substitution
+status 2
+> let x=1; echo $?
+shell: let: command not found
+127
+status 0
+> f() { echo "$# $*"; }; f a b; f; f "" ; f "a b" c
+2 a b
+0 
+1 
+2 a b c
+status 0
+> f() { shift; echo $1; }; f a b; echo $1
+b
+p1
+status 0
+> f() { set -- x y; echo $#; }; f; echo $#
+2
+2
+status 0
+> f() { return $1; }; f 3; echo $?; f; echo $?
+3
+0
+status 0
+> f() { f2() { echo in; }; }; f; f2
+in
+status 0
+> f() { x=2; }; x=1; f; echo $x; (x=3); echo $x
+2
+2
+status 0
+> f() { echo $x; }; x=1 f; x=2; f
+1
+2
+status 0
+> f() { eval "$1"; }; f 'echo $1'
+echo $1
+status 0
+> f () { echo sp; } ; f
+sp
+status 0
+> echo nl
+nl
+status 0
+> f() { :; }; f() { echo two; }; f
+two
+status 0
+> f() { cat; }; echo in | f; f <<E¶here¶E
+in
+here
+status 0
+> f() { echo out; echo err >&2; } 2>/dev/null; f
+out
+status 0
+> f() { exit 3; }; (f); echo $?; f; echo no
+3
+status 3
+> f() { return; }; false; f; echo $?
+1
+status 0
+> f() { false; return; }; f; echo $?
+1
+status 0
+> f() { trap 'echo t' EXIT; }; f; echo end
+end
+t
+status 0
+> f() { local a=1; g; }; g() { echo ${a-none}; }; f; g
+1
+none
+status 0
+> f() { local a; a=5; }; a=1; f; echo $a
+1
+status 0
+> f() { local a=$1 b=$2; echo "$a$b"; }; f 'x y' z
+x yz
+status 0
+> f() { local; }; f; echo $?
+0
+status 0
+> echo() { printf 'my %s\n' "$*"; }; echo a; unset -f echo; echo b
+my a
+b
+status 0
+> cd() { echo mycd; }; cd /; command cd /; pwd
+mycd
+/
+status 0
+> test() { echo t; }; test
+t
+status 0
+> echo "${a:}"; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo "x${}y"; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${11}; echo $?
+
+0
+status 0
+> echo ${01}; echo $?
+p1
+0
+status 0
+> echo ${a:0:2}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${a:x}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${#a:-b}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${#1x}; echo $?
+shell: ${1x...}: bad substitution
+status 2
+> echo ${#:-x}; echo $?
+2
+0
+status 0
+> echo ${#-}; echo $?
+0
+0
+status 0
+> echo ${#-x}; echo $?
+2
+0
+status 0
+> echo ${#?}; echo $?
+1
+0
+status 0
+> echo ${#?x}; echo $?
+2
+0
+status 0
+> [ ${#$} -gt 0 ]; echo $?
+0
+status 0
+> echo ${#!}; echo $?
+0
+0
+status 0
+> echo ${?a}; echo $?
+shell: ${?...}: bad substitution
+status 2
+> echo ${$a}; echo $?
+shell: ${$...}: bad substitution
+status 2
+> echo ${*a}; echo $?
+shell: ${*...}: bad substitution
+status 2
+> echo ${@a}; echo $?
+shell: ${@...}: bad substitution
+status 2
+> echo ${-a}; echo $?
+shell: ${-...}: bad substitution
+status 2
+> echo ${!}; echo $?
+
+0
+status 0
+> echo ${a,}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${a/x/y}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${a[0]}; echo $?
+shell: ${a...}: bad substitution
+status 2
+> echo ${%a}; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${+a}; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${:-a}; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${=a}; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${"a"}; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${'a'}; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${\a}; echo $?
+shell: ${...}: bad substitution
+status 2
+> echo ${?}; echo $?
+0
+0
+status 0
+> if false; then echo ${a:0:1}; fi; echo $?
+0
+status 0
+> if false; then echo ${}; fi; echo $?
+0
+status 0
+> f() { echo ${a/x/y}; }; echo $?
+0
+status 0
+> false && echo ${a^}; echo $?
+1
+status 0
+> echo ok; echo ${a^}; echo no
+ok
+shell: ${a...}: bad substitution
+status 2
+> (echo ${a^}); echo $?
+shell: ${a...}: bad substitution
+2
+status 0
+> echo $(echo ${a^}); echo $?
+shell: ${a...}: bad substitution
+
+0
+status 0
+> eval 'echo ${a^}'; echo $?
+shell: ${a...}: bad substitution
+status 2
+> a='x y'; command command export b=$a c=$a; echo "$b$c"
+x yx y
+status 0
+> f() { local a=$1 b; b=$2; echo "$a$b"; }; f 'x y' 'z w'
+x yz w
+status 0
+> export a='*' b=*; echo "$a$b"
+**
+status 0
+> touch q1 q2; export a=q*; echo "$a"
+q*
+status 0
+> touch q1 q2; echo a=q*; x=q*; echo "$x"
+a=q*
+q*
+status 0
+> a='b=1 c=2'; export $a; echo $b $c
+1 2
+status 0
+> a='b c'; b=1 c=2; export $a; env | grep '^[bc]=' | sort
+b=1
+c=2
+status 0
+> export "a=x y"; echo "$a"
+x y
+status 0
+> export a="x y" b='z  w'; echo "$a$b"
+x yz  w
+status 0
+> export a=$(echo 'x  y'); echo "$a"
+x  y
+status 0
+> export a=`echo 'x  y'`; echo "$a"
+x  y
+status 0
+> set -- 1 2 3; export a=$@; echo "$a"
+1 2 3
+status 0
+> set -- 1 2 3; export a="$*"; echo "$a"
+1 2 3
+status 0
+> a=1 export b=$a; echo "$b$a"
+1
+status 0
+> a='x y'; echo b=$a
+b=x y
+status 0
+> a='x y'; b=1 c=$a export d=$a; echo "$c|$d"
+x y|x y
+status 0
+> > f export a=$PWD; [ "$a" = "$PWD" ] && echo ok
+ok
+status 0
+> export a=$PWD > f; [ "$a" = "$PWD" ] && echo ok
+ok
+status 0
+> e=export; $e a='p q'; echo "$a"
+p q
+status 0
+> a='x y'; e=export; $e b=$a; echo "$b"
+x
+status 0
+> a='x y'; \export b=$a; echo "$b"
+x
+status 0
+> a='x y'; 'export' b=$a; echo "$b"
+x
+status 0
+> alias e=export; a='x y'; eval 'e b=$a'; echo "$b"
+x y
+status 0
+> export a=; echo "[$a]"
+[]
+status 0
+> export a= b; echo "[$a]"
+[]
+status 0
+> readonly a=1 b='2 3'; echo "$a$b"; readonly | grep -c '^readonly [ab]='
+12 3
+2
+status 0
+> a='x y'; export b+=$a; echo $?
+shell: export: b+: bad variable name
+status 2
+> a='x y'; export b$a=c; echo $?
+0
+status 0
+> if a='x y' true; then export b=$a; fi; echo "[$b]"
+[]
+status 0
+> for i in 1; do a='p  q'; export b=$a; done; echo "$b"
+p  q
+status 0
+> x=1; x=2 export y=$x; echo $x $y
+2 1
+status 0
+> echo $((echo a) )
+a
+status 0
+> echo $((echo a); echo b)
+a b
+status 0
+> echo $(( (echo a) | cat ))
+shell: $(( (echo a) | cat )): a ) is missing
+status 2
+> echo "x$((echo a) | cat)y"
+xay
+status 0
+> x=$((echo a; echo b) | wc -l); echo $x
+2
+status 0
+> echo $(((1+2)*3)) $(( (1) )) $(((1)))
+9 1 1
+status 0
+> echo $((1) )
+shell: 1: command not found
+
+status 0
+> echo $((echo $((1+2))) )
+3
+status 0
+> echo $((echo ")") )
+)
+status 0
+> echo $((echo a)¶)
+a
+status 0
+> echo `echo $((echo q) )`
+q
+status 0
+> cat <<E¶$((echo a) ) $((1+1))¶E
+a 2
+status 0
+> echo ${x:-$((echo a) )}
+a
+status 0
+> echo $((echo a
+shell: syntax error at line 2: unterminated arithmetic expansion
+status 2
+> f() { echo $((echo $1) ); }; f z; f y
+z
+y
+status 0
+> echo $(((echo a) ) )
+a
+status 0
+> for i in $((echo 1; echo 2) ); do echo $i; done
+1
+2
+status 0

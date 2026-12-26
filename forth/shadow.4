@@ -41,8 +41,8 @@
 \ reading order. Names after the | are scratch: saved and restored the
 \ same way, but zeroed rather than taking a stack argument.
 \
-\   : GLOB-MATCH ( pat plen text tlen --- f )
-\     SHADOW{ GM-PATTERN GM-PLEN GM-TEXT GM-TLEN | GM-P GM-S }
+\   : GLOB-WALK ( pos i --- )
+\     SHADOW{ GWK-POS GWK-I | GWK-J GWK-DIR GWK-NAME GWK-NLEN }
 \
 \ Restrictions, all deliberate:
 \   - The whole SHADOW{ ... } must be on one physical line. WORD does not

@@ -1,0 +1,28 @@
+## patterns: [...] with its ranges, classes and quoted characters, in case, in ${x#p} and as pathnames
+case a in [[=a=]]) echo m;; *) echo n;; esac; case a in [[.a.]]) echo m;; *) echo n;; esac; case - in [[.-.]]) echo m;; *) echo n;; esac
+case b in [[.a.]-c]) echo m;; *) echo n;; esac; case b in [a-[.c.]]) echo m;; *) echo n;; esac; case ] in [[.].]]) echo m;; *) echo n;; esac
+case b in [[=a=]b]) echo m;; *) echo n;; esac; case = in [[=a=]]) echo m;; *) echo n;; esac
+case '\' in [\\]) echo m;; *) echo n;; esac; case ] in [\\]) echo m;; *) echo n;; esac; case ] in ["a"]) echo m;; *) echo n;; esac
+case b in [\\a-c]) echo m;; *) echo n;; esac; case b in ['a'-'c']) echo m;; *) echo n;; esac; case b in [\a-\c]) echo m;; *) echo n;; esac; case b in [a'-'c]) echo m;; *) echo n;; esac
+case - in [a\-c]) echo m;; *) echo n;; esac; case b in [a\-c]) echo m;; *) echo n;; esac; case ] in [a\]c]) echo m;; *) echo n;; esac; case c in [a"]"c]) echo m;; *) echo n;; esac
+case ] in []a]) echo m;; *) echo n;; esac; case a in []a]) echo m;; *) echo n;; esac; case ] in [!]a]) echo m;; *) echo n;; esac; case b in [!]a]) echo m;; *) echo n;; esac; case ^ in []-a]) echo m;; *) echo n;; esac
+case a- in a[-]) echo m;; *) echo n;; esac; case - in [a-]) echo m;; *) echo n;; esac; case - in [-a]) echo m;; *) echo n;; esac; case - in [!a-]) echo m;; *) echo n;; esac; case b in [a-]) echo m;; *) echo n;; esac
+case ! in [a!]) echo m;; *) echo n;; esac; case ! in [\!a]) echo m;; *) echo n;; esac; case a in ["!"a]) echo m;; *) echo n;; esac; case b in ["!"a]) echo m;; *) echo n;; esac; case ^ in [a^]) echo m;; *) echo n;; esac
+case '[' in [) echo m;; *) echo n;; esac; case '[a' in [a) echo m;; *) echo n;; esac; case '[]' in []) echo m;; *) echo n;; esac; case '[!]' in [!]) echo m;; *) echo n;; esac; case '[' in [[]) echo m;; *) echo n;; esac
+case a in [[:alpha:]]) echo m;; *) echo n;; esac; case 1 in [[:alpha:][:digit:]]) echo m;; *) echo n;; esac; case - in [[:alpha:]-]) echo m;; *) echo n;; esac; case x in [![:digit:]]) echo m;; *) echo n;; esac
+case a in [[:nosuch:]]) echo m;; *) echo n;; esac; case n in [[:nosuch:]]) echo m;; *) echo n;; esac; case a in [[:alpha:]) echo m;; *) echo n;; esac; case ':' in [:]) echo m;; *) echo n;; esac; case : in [[:]) echo m;; *) echo n;; esac
+case '[:' in [[:) echo m;; *) echo n;; esac; case 'l]' in [[:alpha]]) echo m;; *) echo n;; esac; case a in [:alpha:]) echo m;; *) echo n;; esac; case b in [:alpha:]) echo m;; *) echo n;; esac
+for c in a Z 5 ' ' '	' _ . '
+' '~'; do for k in alpha digit alnum upper lower space blank xdigit punct print graph cntrl; do case $c in [[:$k:]]) printf 1;; *) printf 0;; esac; done; echo; done
+k='[:alpha:]'; case a in [$k]) echo m;; *) echo n;; esac; p='[a-c]'; case b in $p) echo m;; *) echo n;; esac; case b in "$p") echo m;; *) echo n;; esac; p='[a\-c]'; case b in $p) echo m;; *) echo n;; esac; case - in $p) echo m;; *) echo n;; esac
+x=a]b; echo ${x#*]} ${x%]*} ${x#*[]]} ${x#*"]"} ${x#*[\]]}; x='a\b'; echo "${x#*\\}" "${x#*[\\]}" "${x%\\*}" "${x#*'\'}"; x=a-b; echo ${x#*[-]} ${x#*["-"]} ${x%[!a]*}
+x=aXbXc; echo ${x#*X} ${x##*X} ${x%X*} ${x%%X*} ${x#?} ${x%?} ${x#[a-z]} ${x%%[!a]*} ${x#"*"} ${x#''} ${x%c} ${x%%*} ${x##*}
+case abc in a*c) echo m;; esac; case abc in *b*) echo m;; esac; case abc in a?c) echo m;; esac; case abc in ab) echo no;; abcd) echo no;; ?) echo no;; ???) echo m;; esac; case '' in ?) echo no;; '') echo e;; esac; case ab in **b) echo m;; esac; case aab in *ab) echo m;; esac
+case 'a*b' in a\*b) echo m;; esac; case axb in a\*b) echo no;; *) echo n;; esac; case 'a\' in a\\) echo m;; esac; case 'a?' in 'a?') echo m;; esac; case 'a\b' in 'a\b') echo m;; esac; case ab in a\b) echo m;; esac
+x='a\'; case 'a\' in $x) echo m;; *) echo n;; esac; x='\a'; case a in $x) echo m;; *) echo n;; esac; case '\a' in $x) echo m;; *) echo n;; esac
+> 'a]'; > 'a\'; > a-; > ab; echo a[]]; echo a[\\]; echo a["-"]; echo a[!-]; echo a[b\]]; echo a[-b]; echo a[[:alpha:]]; echo a[![:alpha:]]; echo a[; echo a[b; echo a[]; echo 'a['*
+mkdir '[d]'; > '[d]/x'; echo \[d]/*; echo '[d]'/x; echo [[]d]/x; echo ?d?/*; echo *; cd '[d]'; echo ../*/x
+mkdir d; mkfifo d/p; echo */p
+mkdir d; ln -s no d/l; echo */l; echo d/*; echo ?/l/
+mkdir d; > d/f; chmod 0 d/f; echo */f
+mkdir d e; > d/f; echo */f/; echo */f/x; echo */; echo ./*/; echo .//d//*

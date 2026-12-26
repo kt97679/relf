@@ -33,6 +33,7 @@ VARIABLE CMP-Q                   \ the quote the cursor is inside: 0, ' or "
 VARIABLE CMP-SL                  \ where the name part begins in CMP-W
 VARIABLE CMP-HASSLASH            \ the word names a directory as well
 VARIABLE CMP-W#
+VARIABLE CMP-LIT#                \ how much of the word a quote keeps as it is: a $ in it names no variable (1008)
 256 BUFFER: CMP-W                \ the word, its quoting removed
 VARIABLE CMP-N                   \ how many candidates
 VARIABLE CMP-USED                \ bytes used in CMP-BUF
@@ -60,17 +61,18 @@ VARIABLE CMP-PFX#
   UNTIL ;
 
 : CMP-W-ADD ( c --- )   CMP-W CMP-W# @ + C!  1 CMP-W# +! ;
+: CMP-LIT-ADD ( c --- )   CMP-W-ADD  CMP-W# @ CMP-LIT# ! ;
 : CMP-AT ( i --- c )   ED-BUF + C@ ;
 
 : CMP-STEP-SQ ( i --- i' )   \ inside '...': only ' ends it
-  DUP CMP-AT 39 = IF 0 CMP-Q ! ELSE DUP CMP-AT CMP-W-ADD THEN 1+ ;
+  DUP CMP-AT 39 = IF 0 CMP-Q ! ELSE DUP CMP-AT CMP-LIT-ADD THEN 1+ ;
 
 : CMP-STEP-DQ ( i --- i' )   \ inside "...": \ escapes only " \ $ `
   DUP CMP-AT 34 = IF 0 CMP-Q ! 1+ EXIT THEN
   DUP CMP-AT 92 = IF
     DUP 1+ ED-POS @ < IF
       DUP 1+ CMP-AT DUP 34 = OVER 92 = OR OVER 36 = OR SWAP 96 = OR IF
-        1+ DUP CMP-AT CMP-W-ADD 1+ EXIT
+        1+ DUP CMP-AT CMP-LIT-ADD 1+ EXIT
       THEN
     THEN
   THEN
@@ -80,7 +82,7 @@ VARIABLE CMP-PFX#
   DUP 32 = OVER 9 = OR  OVER 59 = OR  OVER 91 = OR  OVER 123 = OR  SWAP 40 = OR ;
 
 : CMP-STEP-UQ ( i --- i' )   \ outside quotes: a quote opens one; \ is itself
-  DUP CMP-AT CMP-SEPARATOR? IF 1+ DUP CMP-START !  0 CMP-W# ! EXIT THEN
+  DUP CMP-AT CMP-SEPARATOR? IF 1+ DUP CMP-START !  0 CMP-W# !  0 CMP-LIT# ! EXIT THEN
   DUP CMP-AT DUP 39 = SWAP 34 = OR IF DUP CMP-AT CMP-Q ! 1+ EXIT THEN
   DUP CMP-AT CMP-W-ADD 1+ ;
 
@@ -90,7 +92,7 @@ VARIABLE CMP-PFX#
   \ or after a backslash does not end the word, and `;` `|` `&` `(` `)`
   \ `<` `>` do even without a blank - so `"my n`, `my\ n` and `ls;zq`
   \ are all seen as the shell would see them (Iteration 420).
-  0 CMP-START !  0 CMP-Q !  0 CMP-W# !
+  0 CMP-START !  0 CMP-Q !  0 CMP-W# !  0 CMP-LIT# !
   ED-POS @ 2 + ENSURE-BUFFER CMP-W
   0 BEGIN DUP ED-POS @ < WHILE
     CMP-Q @ 39 = IF CMP-STEP-SQ ELSE
@@ -118,10 +120,7 @@ VARIABLE CMP-PFX#
 : CMP-AFTER-KEYWORD? ( start --- flag )   \ the word before is one a command follows: if elif while ! && || |
   CMP-PREV DUP 0< IF DROP 0 EXIT THEN  1+                 ( end )
   DUP CMP-WORD-FROM  TUCK -  SWAP ED-BUF +  SWAP          ( c-addr u )
-  2DUP S" if" CMP-STR= IF 2DROP -1 EXIT THEN  2DUP S" elif" CMP-STR= IF 2DROP -1 EXIT THEN
-  2DUP S" while" CMP-STR= IF 2DROP -1 EXIT THEN  2DUP S" &&" CMP-STR= IF 2DROP -1 EXIT THEN
-  2DUP S" ||" CMP-STR= IF 2DROP -1 EXIT THEN  2DUP S" |" CMP-STR= IF 2DROP -1 EXIT THEN
-  S" !" CMP-STR= ;
+  S" if elif while && || | !" IN-LIST? ;
 
 : CMP-CMD-AT? ( start --- flag )   \ a word there first in a command: first on the line or in a block or capture
   DUP CMP-PREV DUP 0< IF 2DROP -1 EXIT THEN
@@ -252,7 +251,7 @@ VARIABLE CMP-VAR?                    \ completing a $name (914)
   MAIN-SC @ ?DUP 0= IF EXIT THEN  CELL+ @
   BEGIN ?DUP WHILE  DUP CELL+ @ OVER 2 CELLS + @  OVER C@ [CHAR] % <> IF CMP-VAR-ADD ELSE 2DROP THEN  @  REPEAT ;
 : CMP-VAR-AT ( --- i+1 | 0 )   \ the word's last $ - in "..." too - with only a name's characters after it: where
-  CMP-W# @ BEGIN DUP WHILE  1-  CMP-W OVER + C@  DUP [CHAR] $ = IF DROP 1+ EXIT THEN   \ the $name begins, + 1
+  CMP-W# @ BEGIN DUP WHILE  1-  CMP-W OVER + C@  DUP [CHAR] $ = IF DROP DUP CMP-LIT# @ < IF DROP 0 ELSE 1+ THEN EXIT THEN   \ the $name begins, + 1
     DUP [CHAR] _ = OVER [CHAR] 0 [CHAR] 9 1+ WITHIN OR SWAP 32 OR [CHAR] a [CHAR] z 1+ WITHIN OR 0= IF DROP 0 EXIT THEN
   REPEAT ;
 \ ---- a value's operations (972): the word after a value first in a command - $l :co TAB is $l :count (979). The kinds
@@ -325,9 +324,7 @@ B-L B-M OR B-T OR CONSTANT B-ALL
   CMP-XLCP @ CMP-LCP @ MIN CMP-LCP ! ;        \ and the counted ones
 
 : CMP-SPECIAL? ( c --- flag )   \ a character cm reads specially in a plain word: the name goes in '...'
-  DUP 33 < OVER 34 = OR OVER 35 = OR OVER 36 = OR OVER 38 = OR OVER 39 = OR OVER 40 = OR OVER 41 = OR
-  OVER 42 = OR OVER 59 = OR OVER 60 = OR OVER 62 = OR OVER 63 = OR OVER 64 = OR OVER 91 = OR OVER 92 = OR
-  OVER 93 = OR OVER 123 = OR OVER 124 = OR SWAP 125 = OR ;
+  DUP 33 < OVER 34 = OR  S" #$&'()*;<>?@[\]{|}" 3 PICK SCAN NIP OR  NIP ;
 : CMP-OPEN-Q ( --- )   \ a ' where the word starts - a word is one thing in cm, no quote glued into it
   ED-POS @  CMP-START @ ED-POS !  39 ED-INSERT  1+ ED-POS !  39 CMP-Q ! ;
 : CMP-PUT ( c --- )   \ one character: in "..." \ before " \ and $; in '...' as it is; else, special, in '...'
@@ -346,23 +343,10 @@ B-L B-M OR B-T OR CONSTANT B-ALL
   CMP-Q @ ?DUP IF ED-INSERT THEN
   32 ED-INSERT ;
 
-: CMP-LESS? ( j --- flag )   \ entry j sorts before entry j-1
-  DUP CELLS CMP-IDX + @ DUP CSTRLEN
-  ROT 1- CELLS CMP-IDX + @ DUP CSTRLEN
-  COMPARE 0< ;
-
-: CMP-SWAP-IDX ( j --- )   \ entries j and j-1 change places
-  CELLS CMP-IDX +  DUP @  OVER 1 CELLS - @  2 PICK !  SWAP 1 CELLS - ! ;
-
 : CMP-SORT ( --- )   \ CMP-IDX: the candidates in byte order
   CMP-N @ CELLS ENSURE-BUFFER CMP-IDX
   CMP-BUF  CMP-N @ 0 ?DO DUP CMP-IDX I CELLS + !  DUP CSTRLEN + 1+ LOOP  DROP
-  CMP-N @ 1 ?DO
-    I BEGIN DUP 0> IF DUP CMP-LESS? ELSE 0 THEN WHILE
-      DUP CMP-SWAP-IDX 1-
-    REPEAT
-    DROP
-  LOOP ;
+  CMP-IDX CMP-N @ CSTR<-XT @XT SORT ;
 
 : CMP-LIST ( --- )   \ the candidates, sorted, under the line
   \ Sorted, as every shell lists them - they were in directory order,

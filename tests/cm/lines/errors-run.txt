@@ -1,0 +1,172 @@
+## what a script says as it runs, where it ends with the message (Iteration 1008; tests/each-line)
+echo ran¶echo $(( 1 / 0 ))
+echo $(( 1 % 0 ))
+var x 0¶echo $(( 7 / $x ))
+echo $(( 9223372036854775807 + 1 ))
+echo $(( -9223372036854775807 - 2 ))
+echo $(( 9223372036854775807 * 2 ))
+echo $(( - -9223372036854775807 - 1 ))
+var x -9223372036854775808¶echo $(( - $x ))
+var x -9223372036854775808¶echo $(( $x / -1 ))
+var l [1 2]¶echo $(( $l + 1 ))
+var m [a: 1]¶echo $(( $m * 1 ))
+var t abc¶echo $(( $t + 1 ))
+var b true¶echo $(( $b + 1 ))
+var f { }¶echo $(( $f - 1 ))
+var e ""¶echo $(( $e + 1 ))
+echo $(( "abc" < 1 ))
+var l [1]¶echo $(( $l < 2 ))
+var b true¶echo $(( $b < 2 ))
+echo $(( !1 ))
+echo $(( 1 && 2 ))
+echo $(( "x" || (1 == 1) ))
+echo $(( $(put a) + 1 ))
+echo $(( $(put 1; put 2) + 1 ))
+echo $(( 1 < 2 < 3 ))
+var l [1 2]¶echo $l[2]
+var l [1 2]¶echo $l[-3]
+var l [1 2]¶echo $l[x]
+var l []¶echo $l[0]
+var m [a: 1]¶echo $m[b]
+var m [a: [1 2]]¶echo $m[a][5]
+var t abc¶echo $t[3]
+var t abc¶echo $t[-4]
+var n 42¶echo $n[0]
+var b true¶echo $b[0]
+var f { }¶echo $f[0]
+echo $env[NOSUCH_NAME]
+var l [1 2]¶$l :set 2 x
+var l [1 2]¶$l :del 5
+var l [1 2]¶$l :set a x
+var m [a: 1]¶$m :del b
+var t abc¶$t :set 0 x
+var t abc¶$t :append x
+var m [a: 1]¶$m :append x
+var l [1]¶$l :merge [2]
+var m [a: 1]¶$m :merge [2]
+var m [a: 1]¶$m :merge
+var m [a: 1]¶$m :with 5
+var m [a: 1]¶$m :with [b: 2]
+var l [1]¶$l :keys
+var m [a: 1]¶$m :keys x
+var l [1]¶$l :split ,
+var t a,b¶$t :split
+var t a,b¶$t :split ""
+var t a,b¶$t :split , x
+var l [1]¶$l :join
+var l [1]¶$l :count 1
+var l [1]¶$l :has
+var l [1]¶$l :slice
+var l [1]¶$l :slice 1 2 3
+var l [1]¶$l :slice a
+var t a¶$t :match
+var t a¶$t :upper x
+var m [a: 1]¶$m :get
+var m [a: 1]¶$m :get b
+var n 5¶$n :count
+var b true¶$b :count
+var f { }¶$f :count
+var l [1]¶$l :set 0
+var n 5¶$n
+var n 5¶$n x
+var m [a: 1]¶$m
+var b true¶$b x
+var l []¶$l
+[]
+var f {|a| echo $a }¶f
+var f {|a| echo $a }¶f 1 2
+var f {|a| echo $a }¶$f 1 2
+var f { echo x }¶f 1
+f 1¶var f {|x| echo $x }
+var f { echo $x }¶f¶var x 1
+true || var x 1¶echo $x
+var x 5¶var f { true || var x 6; echo $x }¶f
+range
+range 1 2
+range x
+kind
+kind 1 2
+cd a b
+cd /no/such/dir
+cd /no/such/dir || echo $status
+exit 1 2
+exit x
+wait 1 2
+wait 99
+wait x
+trap
+trap x
+trap { echo x } KILL
+trap { echo t }¶trap { echo u } NOSUCH
+for x [1 2] { echo $x }
+echo @5
+echo a @5
+var n 5¶echo @n
+var x @(put 1 2)
+var x @(true)
+var x [1 2]¶set x @(put)
+if 1 { echo x }
+if abc { echo x }
+if [ -f x ] { echo x }
+var n 1¶if $n { echo x }
+while 1 { echo x }
+if $(( 1 )) { echo x }
+return
+nosuchprogram
+/no/such/program
+./
+var p ./nosuch¶$p
+echo x > /no/such/file
+echo x > /no/such/file || echo $status
+cat < /no/such/file
+echo a > d/e
+glob "/no/such/*"
+echo /no/such/*
+false
+false¶echo not here
+true && false
+false || false
+! true
+var x $(false)
+echo $(exit 3)
+echo a | false
+false | echo a
+false | cat
+{ false }
+var f { return 3 }¶f
+var f { return 256 }¶f || echo $status
+var f { return -1 }¶f || echo $status
+var f { return x }¶f
+exit 256
+exit -1
+exit 300
+var f { put { break } }¶var g @(f)¶for x 1 { $g }
+var h 0¶for x 1 2 { set h { break } }¶$h
+var h 0¶for x 1 2 { set h { continue } }¶$h
+var h 0¶var f { set h { return 1 }; true }¶f¶$h
+forth
+forth NOSUCHWORD
+forth DUP [1]
+forth '1 0 /'
+forth '0 @'
+var l [1 2]¶$l :append $l¶echo $(( $l == $l ))
+read x
+var x ""¶read x || echo end $status
+$env :set
+$env :set A
+$env :set "a=b" c
+$env :set "" c
+$env :del
+$env :del ""
+## programs that cannot be run (1008: found and started here, no more through /usr/bin/env)
+printf 'echo sh $0 $1\n' > s; chmod +x s; ./s x
+printf 'x' > s¶./s || echo $status
+mkdir d¶./d || echo $status
+./s/x || echo $status
+mkdir a b; printf 'no' > a/tool; printf 'echo b\n' > b/tool; chmod +x b/tool; $env :set PATH "a:b:$env[PATH]"; tool
+printf '#!/no/such/shell\n' > s; chmod +x s; ./s || echo $status
+printf 'echo here\n' > tool1; chmod +x tool1; $env :set PATH ":/bin:/usr/bin"; tool1
+$env :del PATH¶ls
+$env :set A 1; $env :set A "2 3"; sh -c 'echo "$A"'; $env :del A; sh -c 'echo "[$A]"'; if $env :has A { echo has }
+var t "a text¶of lines"; $t
+var t @(seq 1000 | tr '\n' -); $t

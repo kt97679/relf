@@ -8,3 +8,9 @@
 'b' :match '[a-c]' && echo ascii-ok
 ']' :match '[]a]' && echo bracket-ok
 '[' :match '[' && echo literal-ok
+# a * gives back whole characters (1008: a byte at a time, and the last byte of é is no é)
+'é' :match '*[!é]' && echo bad || echo star-neg-ok
+'acé' :match '*[!é]' && echo bad || echo star-neg-2-ok
+'aéa' :match '*[!é]' && echo star-neg-3-ok
+'aé' :match '*?' && echo star-one-ok
+'é' :match '*??' && echo bad || echo star-two-ok

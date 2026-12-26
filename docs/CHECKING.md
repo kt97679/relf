@@ -10,7 +10,7 @@ Everything below is a `make` target; `make help` lists them all.
 
 This file is the project-specific part: the commands, and the facts about
 this repository's suites. The reasoning behind them is stated once, in
-`prompts/`: why a suite must not depend on the machine it runs on is
+`kit/prompts/`: why a suite must not depend on the machine it runs on is
 `08-run-it-elsewhere.md`, what a failure report must contain is
 `11-report-from-elsewhere.md`, and why a recorded number is explained
 before it is re-recorded is `09-baseline-discipline.md`.
@@ -42,7 +42,13 @@ the targets that run each alone.
    for what bash is the *wrong* oracle for: this shell's diagnostics,
    forms it rejects on purpose, its limits, and behaviour where the
    references disagree. A `run-*` file is picked up by `run-all`; run it
-   through `run-all`, which sets `THIS_SH`.
+   through `run-all`, which sets `THIS_SH`. `run-lines` is a thousand
+   scripts of a line each (`tests/shell/lines/*.txt`, their reviewed output
+   beside them): the odd questions - a wrong option, a malformed operand
+   or expression, a quoted `]` in a pattern - that no generator of valid
+   scripts asks (1008). To ask more, write lines in a file and see where
+   this shell stands alone: `python3 tools/six-shells.py FILE`; what is
+   right goes into `lines/`, `sh tests/shell/run-lines --update` records it.
 3. **The differential cases** (`tests/diff/cases/`, `make diff`) - plain
    scripts run under this shell and bash, outputs compared, **no
    hand-written expectations at all**. The strongest layer, and the one
@@ -64,12 +70,18 @@ the targets that run each alone.
 8. **The external corpora** (`make busybox`, `make yash`) - fetched, not
    vendored; each prints CRASH, HANG or wrong per failure, and what the
    reference passes and this shell does not.
-9. **The fuzzers** (`tools/crashfuzz.py`, `tools/difffuzz.py`) - not in
+9. **The fuzzers** (`tools/crashfuzz.py`, `tools/difffuzz.py`,
+   `tools/shfuzz.py`, `tools/arithfuzz.py` for `$((...))`) - not in
    `make verify`: run them after changes to the parser, the expander or
-   the job code (GOALS.md, "Tools for finding the next bug").
+   the job code (GOALS.md, "Tools for finding the next bug"). A clean run
+   says the generator's kind of script is right, not that all are: until
+   1008 none of them wrote a bad option or a broken expression.
+   `tools/scaling.py` runs each kind of work at two sizes and says what
+   grows faster than its input; with `--cm`, rill3's.
 10. **rill3, the command model** (`sh tests/cm/run`) - its own image built
    and, in it, the runtime's Forth tests (`tests/cm/*.4`), the scripts
-   (`tests/cm/scripts/*.cm`, each with its output and status), the prompt's
+   (`tests/cm/scripts/*.cm`, each with its output and status), the errors, a
+   script a line (`tests/cm/lines/*.txt`, 1008), the prompt's
    sessions (`tests/cm/prompt/*.in`, piped), TAB completion through a pty
    (`tools/cm-tab-check.py`), every example of docs/REFERENCE.md and
    docs/TUTORIAL.md found in `reference.cm` and `tutorial.cm`
@@ -78,7 +90,10 @@ the targets that run each alone.
    relfasm64 (`CM_ENGINE=./relfasm64`) and with busybox's programs in place
    of GNU's, where busybox is; `RILL_GC_STRESS=1` collects at every safe point; `make
    rill3-native` then `sh tests/cm/run-native` runs its loops by the one
-   native executable.
+   native executable. Its fuzzer, `tools/cm-fuzz.py`, runs mutated scripts
+   and prompt sessions on the three engines and wants the same output,
+   no crash and no hang; `tools/mutate.py --cm` breaks the image a byte
+   at a time and lists what no test notices.
 
 `tools/coverage.py` measures layers 1-7 against every source of the shell
 image: which words never run, and why (called, reached by an execution
@@ -135,7 +150,7 @@ not compared; the 4-byte one is.
 
 Before running anything they set `LC_ALL=C`, close their own stdin and
 `unset LD_PRELOAD` - a collation order, a terminal that never answers,
-and a loader message on every exec (`prompts/08-run-it-elsewhere.md`
+and a loader message on every exec (`kit/prompts/08-run-it-elsewhere.md`
 explains the class). `make portability` checks that each suite does all
 three, and then
 proves it by running one of them with a hostile preload and in a second
@@ -217,6 +232,10 @@ the native pair, and puts it inside `relfsh` - the engine with its
 shell image appended (Iteration 506). On a 64-bit machine it builds
 `relfsh32` as well, the 4-byte pair, which the suites run too.
 `make HOSTBITS=32` shows a 64-bit machine what a 32-bit one does.
+
+Without the board, `make cross` (`tools/cross-check.sh`, 1008) compiles
+the engine for 32-bit ARM, AArch64 and RISC-V 64 and runs the shell's
+line tests on each under qemu-user, where the cross compilers are.
 
 One thing that build cannot do: hold a limit or a size that needs more
 than 32 bits. `ulimit -l` on a machine with more than 2 GB of lockable
@@ -310,7 +329,7 @@ does it by itself.
 
 A failing case, with the diff the runner prints, is the whole bug
 report: it names the construct, both shells' answers, and the file to
-put a new case in (`prompts/11-report-from-elsewhere.md` says why that
+put a new case in (`kit/prompts/11-report-from-elsewhere.md` says why that
 is enough). `tests/from-others/CATALOGUE.md` is where behaviours
 learned from other projects' suites are written down before they are
 fixed.

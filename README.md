@@ -6,8 +6,8 @@ self-hosting (docs/GOALS.md). What it is today:
 
 - **Two engines** that run the same byte-coded Forth image: `cv8.c`, a
   small virtual machine in portable C (33 KB on x86-64, static, with no
-  C library: `engine/rt-linux.c`), and
-  `relfasm64`, 18,512 bytes of x86-64 on raw system calls, no libc -
+  C library: `engine/rt-linux.c`, for x86, ARM and RISC-V), and
+  `relfasm64`, 18,552 bytes of x86-64 on raw system calls, no libc -
   **assembled by relf itself**, from `engine/relfasm64.4`, with an
   assembler written in Forth (`forth/asm64.4`). It reproduces itself,
   and from it alone - no compiler, assembler or linker, POSIX utilities
@@ -18,15 +18,17 @@ self-hosting (docs/GOALS.md). What it is today:
   `kernel64.img`, compiles `kernel.4` into a new `kernel64.img`, byte for
   byte. gforth builds the same bytes from the same source.
 - **A POSIX shell written in that Forth** - `shell.4`, `tree.4` and
-  `edit.4` - with job control, a line editor with history, and `$'...'`
-  and `set -o pipefail` from POSIX.1-2024. On yash's and busybox's test
-  suites it passes more cases than dash does (docs/DASH.md). The whole
-  shell is one static file of 137,707 bytes on the assembly engine, and
+  `edit.4` - with job control, a line editor with history, and what
+  POSIX.1-2024 added: `$'...'`, `set -o pipefail`, `;&` in `case`,
+  `read -d`, `trap -p`, `cd -e` and `test`'s `<` `>` `-nt` `-ot` `-ef`.
+  On yash's and busybox's test suites it passes more cases than dash
+  does (docs/DASH.md). The whole
+  shell is one static file of 132,931 bytes on the assembly engine, and
   `forth` drops from it into the live system it is written in: every
   word, compiler included, is there to extend it.
 - **A native back end** (docs/NATIVE.md): the same Forth compiled to
   x86-64 code rather than bytecode. `make relfsh-native` builds the
-  shell that way, one static file of 409,176 bytes compiled to x86-64,
+  shell that way, one static file of 388,456 bytes compiled to x86-64,
   which does the shell's own work about nine times as fast as on the
   bytecode engines.
 - **A shell language of its own, rill3** (the command model; docs/TUTORIAL.md, then docs/REFERENCE.md) - `bin/cm script.cm`,

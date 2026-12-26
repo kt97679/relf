@@ -1,0 +1,440 @@
+> echo ran¶echo $l[0
+cm: ] missing after a key (line 3)
+status 2
+> echo a¶echo [1¶2¶3
+cm: a [ is not closed (line 2)
+status 2
+> echo a¶var f {¶echo b¶
+cm: a { is not closed (line 2)
+status 2
+> echo a¶echo $(ls¶echo b
+cm: a ( is not closed (line 2)
+status 2
+> echo $l[0 1]
+cm: ] missing after a key (line 1)
+status 2
+> echo "${1}"
+cm: ${ wants a name (line 1)
+status 2
+> echo "${a"
+cm: } missing after ${name (line 1)
+status 2
+> echo "open
+cm: a double quote is not closed (line 1)
+status 2
+> echo a¶echo "open¶echo b¶
+cm: a double quote is not closed (line 2)
+status 2
+> echo 'open
+cm: a ' is not closed (line 1)
+status 2
+> echo $(( 1 + 2
+cm: a $(( is not closed (line 1)
+status 2
+> echo $(( abc ))
+cm: a word in $(( )) - a text there is quoted, a variable has its $ (line 1)
+status 2
+> echo $(( 1 + ))
+cm: (( )) ends too soon (line 1)
+status 2
+> echo $(( (1 + 2 ))
+cm: a $(( is not closed (line 1)
+status 2
+> echo $(( 1 2 ))
+cm: in (( )): more than one expression (line 1)
+status 2
+> echo $(( ) ))
+cm: a $(( is not closed (line 1)
+status 2
+> echo $(( 1 ~ 2 ))
+cm: (( )) holds numbers, $values, texts and operators (line 1)
+status 2
+> echo $(())
+cm: (( )) ends too soon (line 1)
+status 2
+> echo $(( 99999999999999999999 ))
+cm: a number past 64 bits (line 1)
+status 2
+> echo a'b'
+cm: a quote inside a plain word - a word is one thing; a double-quoted text joins texts (line 1)
+status 2
+> echo a$b
+cm: a $ inside a plain word - a double-quoted text joins a value to text: $dir/file in quotes (line 1)
+status 2
+> echo a"b"
+cm: a quote inside a plain word - a word is one thing; a double-quoted text joins texts (line 1)
+status 2
+> echo [a b]c
+cm: nothing right after a ] } quote or $value - a blank first; a double-quoted text joins texts (line 1)
+status 2
+> echo "a"b
+cm: nothing right after a ] } quote or $value - a blank first; a double-quoted text joins texts (line 1)
+status 2
+> echo {|1| echo x }
+cm: echo of a block - { } makes one: '{a,b}' is the text, quoted (line 1)
+status 2
+> echo {|a true| echo x }
+cm: echo of a block - { } makes one: '{a,b}' is the text, quoted (line 1)
+status 2
+> echo [a
+cm: a [ is not closed (line 1)
+status 2
+> echo {a,b}
+cm: echo of a block - { } makes one: '{a,b}' is the text, quoted (line 1)
+status 2
+> echo [k: 1 2]
+cm: a map: key: value - each key k: or 'a b': (line 1)
+status 2
+> echo ["k": 1 b]
+cm: a map: key: value - each key k: or 'a b': (line 1)
+status 2
+> echo [k: ]
+cm: a map: key: value - each key k: or 'a b': (line 1)
+status 2
+> echo [a "k": 1]
+cm: a map: key: value - each key k: or 'a b': (line 1)
+status 2
+> set "a" 2
+cm: a name to set (line 1)
+status 2
+> set a
+cm: var name value, set name value (line 1)
+status 2
+> set a 1
+cm: no variable a - var makes one, then set or read changes it (line 1)
+status 2
+> var 1x 2
+cm: var: a name, not 1x (line 1)
+status 2
+> var a- 2
+cm: var: a name, not a- (line 1)
+status 2
+> var a.b 2
+cm: var: a name, not a.b (line 1)
+status 2
+> var [a] 2
+cm: var: a name first (line 1)
+status 2
+> var a
+cm: var name value, set name value (line 1)
+status 2
+> var a 1 2
+cm: var name value, set name value (line 1)
+status 2
+> var true 1
+cm: true and false are booleans, not names (line 1)
+status 2
+> var cd { }
+cm: cd is a builtin's name - a function so named is never called by it; name it otherwise (line 1)
+status 2
+> var a 1; var a 2
+cm: a is declared here already - set changes it (line 1)
+status 2
+> read nosuch
+cm: no variable nosuch - var makes one, then set or read changes it (line 1)
+status 2
+> read
+cm: read takes one name (line 1)
+status 2
+> read a b
+cm: read takes one name (line 1)
+status 2
+> read -r a
+cm: read takes one name - it reads a line as it is: no -r (line 1)
+status 2
+> echo ${x}
+cm: ${name} is for a double-quoted text, where a name's letters follow it - $name here (line 1)
+status 2
+> echo $nosuch
+cm: no variable $nosuch - var makes one (line 1)
+status 2
+> echo "$nosuch"
+cm: no variable $nosuch - var makes one (line 1)
+status 2
+> cat <<
+cm: a redirection wants a file (line 1)
+status 2
+> cat << "END
+cm: a here-document's quoted END is not closed (line 1)
+status 2
+> cat << END
+cm: << END: no line after it that is END alone, the here-document's end (line 1)
+status 2
+> cat <<END¶a¶END
+cm: <<END and <<- are sh's - << END, blanks round it; an END indented takes that much off each line (line 1)
+status 2
+> cat <<- END¶a¶END
+cm: <<END and <<- are sh's - << END, blanks round it; an END indented takes that much off each line (line 1)
+status 2
+> cat <<< a
+cm: <<< is bash's - echo text | cmd, or << END and the lines (line 1)
+status 2
+> { echo x
+cm: a { is not closed (line 1)
+status 2
+> echo ((1 + 2))
+cm: arithmetic is $(( )) (line 1)
+status 2
+> echo @1
+cm: @ spreads a name, a [list] or a ( ) - not this (line 1)
+status 2
+> echo @
+cm: @ spreads a name, a [list] or a ( ) - not this (line 1)
+status 2
+> echo "@(put 1)"
+cm: @( ) is not taken in a double-quoted text or a here-document - $( ) is the text there, \@( the characters (line 1)
+status 2
+> echo $1
+cm: $1 is sh's - the script's arguments are $args, $args[0] the first (line 1)
+status 2
+> echo $?
+cm: $? is sh's - the last command's status is $status (line 1)
+status 2
+> echo $#
+cm: $# is sh's - $($args :count) counts the arguments (line 1)
+status 2
+> echo $@
+cm: $@ and $* are sh's - @args spreads the arguments, $args is their list (line 1)
+status 2
+> echo $*
+cm: $@ and $* are sh's - @args spreads the arguments, $args is their list (line 1)
+status 2
+> echo $!
+cm: $! is sh's - $job is the job & started last (line 1)
+status 2
+> echo `date`
+cm: `...` is sh's - $( ) captures a command's output (line 1)
+status 2
+> if
+cm: if condition { ... } - a block, not sh's then and fi (line 1)
+status 2
+> if true
+cm: if condition { ... } - a block, not sh's then and fi (line 1)
+status 2
+> if true echo x
+cm: if condition { ... } - a block, not sh's then and fi (line 1)
+status 2
+> if true { echo x } echo y
+cm: after if's block: else or elif (line 1)
+status 2
+> if true { echo x } else
+cm: else { ... } (line 1)
+status 2
+> if true { echo x } elif
+cm: if condition { ... } - a block, not sh's then and fi (line 1)
+status 2
+> if true { echo x } elif true
+cm: if condition { ... } - a block, not sh's then and fi (line 1)
+status 2
+> if true {|a| echo x }
+cm: a block with no parameters was expected (line 1)
+status 2
+> if { echo x }
+cm: a condition was expected (line 1)
+status 2
+> else { echo x }
+cm: else and elif follow an if's } - there is no if before this (line 1)
+status 2
+> while
+cm: while ... { body } - a block with no parameters (line 1)
+status 2
+> while true
+cm: while ... { body } - a block with no parameters (line 1)
+status 2
+> while true {|x| break }
+cm: while ... { body } - a block with no parameters (line 1)
+status 2
+> while { true }
+cm: a condition was expected (line 1)
+status 2
+> for
+cm: for ... { body } - a block with no parameters (line 1)
+status 2
+> for x
+cm: for ... { body } - a block with no parameters (line 1)
+status 2
+> for x in 1 2 { echo x }
+cm: for name values... { } - no in, as sh has (line 1)
+status 2
+> for x 1 2
+cm: for ... { body } - a block with no parameters (line 1)
+status 2
+> for x 1 {|a| echo a }
+cm: for ... { body } - a block with no parameters (line 1)
+status 2
+> for 1 2 3 { echo x }
+cm: for name words... { body } (line 1)
+status 2
+> each
+cm: each name { body } - the stage's values, or stdin's lines (line 1)
+status 2
+> each { echo x }
+cm: each {|x| ... } is gone (977) - each x { body }: a loop, as for's (line 1)
+status 2
+> each x
+cm: each name { body } - the stage's values, or stdin's lines (line 1)
+status 2
+> case
+cm: case value { patterns... { ... } } - an arm a line: patterns, then a block (line 1)
+status 2
+> case a
+cm: case value { patterns... { ... } } - an arm a line: patterns, then a block (line 1)
+status 2
+> case a { b }
+cm: case value { patterns... { ... } } - an arm a line: patterns, then a block (line 1)
+status 2
+> case a { b { echo x } c }
+cm: case value { patterns... { ... } } - an arm a line: patterns, then a block (line 1)
+status 2
+> case a { { echo x } }
+cm: case value { patterns... { ... } } - an arm a line: patterns, then a block (line 1)
+status 2
+> break
+cm: break outside a loop (line 1)
+status 2
+> continue
+cm: continue outside a loop (line 1)
+status 2
+> return 3
+cm: return outside a function - exit ends the script (line 1)
+status 2
+> true || break
+cm: break outside a loop (line 1)
+status 2
+> echo a |
+cm: an empty stage in a pipeline (line 1)
+status 2
+> | cat
+cm: an empty stage in a pipeline (line 1)
+status 2
+> echo a | | cat
+cm: an empty stage in a pipeline (line 1)
+status 2
+> echo a && && echo b
+cm: && and || stand between commands (line 1)
+status 2
+> && echo b
+cm: && and || stand between commands (line 1)
+status 2
+> echo a ||
+cm: && and || stand between commands (line 1)
+status 2
+> || echo a
+cm: && and || stand between commands (line 1)
+status 2
+> !
+cm: ! wants a command (line 1)
+status 2
+> &
+cm: & after nothing (line 1)
+status 2
+> echo a &
+cm: & runs programs - a builtin, a function, a block or an operation runs here, in the shell (line 1)
+status 2
+> > x
+cm: a stage with no program (line 1)
+status 2
+> echo a >
+cm: a redirection wants a file (line 1)
+status 2
+> echo a > x y
+cm: a builtin's or a function's redirections come after its words (line 1)
+status 2
+> echo a >x
+cm: an operator glued to a word - | > < & and 2> are words of their own, blanks round them (line 1)
+status 2
+> echo a 2>/dev/null
+cm: an operator glued to a word - | > < & and 2> are words of their own, blanks round them (line 1)
+status 2
+> echo a|cat
+cm: an operator glued to a word - | > < & and 2> are words of their own, blanks round them (line 1)
+status 2
+> echo a &>> x
+cm: an operator glued to a word - | > < & and 2> are words of their own, blanks round them (line 1)
+status 2
+> def f
+cm: def: no such program (line 1)
+cm: status 127 - the script stops (line 1)
+status 127
+> local x
+cm: local is sh's - var name value - a function's variables are its own (line 1)
+status 2
+> export A=1
+cm: export is sh's - $env :set NAME value (line 1)
+status 2
+> A=1
+cm: A=1 is sh's - var x 5 makes a variable, set x 5 changes one, $env :set X 5 the environment (line 1)
+status 2
+> x = 1
+cm: x: no such program (line 1)
+cm: status 127 - the script stops (line 1)
+status 127
+> unset x
+cm: unset is sh's - $m :del key, $env :del NAME (line 1)
+status 2
+> f() { echo x }
+cm: name() { } is sh's - var name {|params| ... } makes a function (line 1)
+status 2
+> function f
+cm: function is sh's - var name {|params| ... } (line 1)
+status 2
+> alias a
+cm: alias is sh's - var name {|params| ... } (line 1)
+status 2
+> if true; then echo a; fi
+cm: if condition { ... } - a block, not sh's then and fi (line 1)
+status 2
+> do
+cm: do is sh's - blocks: if cond { }, while cond { }, for x values { }, case v { } (line 1)
+status 2
+> done
+cm: done is sh's - blocks: if cond { }, while cond { }, for x values { }, case v { } (line 1)
+status 2
+> esac
+cm: esac is sh's - blocks: if cond { }, while cond { }, for x values { }, case v { } (line 1)
+status 2
+> [1 2] :nosuch
+cm: no operation :nosuch - quoted, a word given to the program (line 1)
+status 2
+> append l 1
+cm: append is gone (976) - $l :append values: a list's operation (line 1)
+status 2
+> del m[k]
+cm: del is gone (976) - $m :del key: a list's or a map's operation (line 1)
+status 2
+> run ls
+cm: run is gone (979) - a value first runs: $cmd words, 'echo' words (line 1)
+status 2
+> set m[k] 1
+cm: set name[key] is gone (976) - $m :set key value changes an element (line 1)
+status 2
+> read m[k]
+cm: read name[key] is gone (976) - $m :set key $line, after read line (line 1)
+status 2
+> source
+cm: source takes one file name (line 1)
+status 2
+> source a b
+cm: source takes one file name (line 1)
+status 2
+> source nosuch.cm
+cm: source cannot open ../nosuch.cm (line 1)
+status 2
+> source $x
+cm: source takes one file name (line 1)
+status 2
+> echo a \ b
+cm: a \ word goes on to the next line - at a line's end; the text \ is '\' (line 1)
+status 2
+> echo a\¶b
+cm: a \ that continues the line is a word of its own - a blank before it (line 1)
+status 2
+> echo "\q"
+cm: \q is no escape in a double-quoted text; \n \t \r are, and \ before \ $ @ [ or a quote - \\ for a backslash, '...' takes all as written (line 1)
+status 2
+> echo "\¶"
+cm: \ at a line's end is no escape in a double-quoted text; \n \t \r are, and \ before \ $ @ [ or a quote - \\ for a backslash, '...' takes all as written (line 1)
+status 2
+> echo -n x
+cm: echo -n and -e are sh's - echo prints its words and a newline; printf '%s' text prints none (line 1)
+status 2

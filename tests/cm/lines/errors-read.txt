@@ -1,0 +1,147 @@
+## what a script is refused for as it is read: nothing of it runs (Iteration 1008; tests/each-line)
+echo ran¶echo $l[0
+echo a¶echo [1¶2¶3
+echo a¶var f {¶echo b¶
+echo a¶echo $(ls¶echo b
+echo $l[0 1]
+echo "${1}"
+echo "${a"
+echo "open
+echo a¶echo "open¶echo b¶
+echo 'open
+echo $(( 1 + 2
+echo $(( abc ))
+echo $(( 1 + ))
+echo $(( (1 + 2 ))
+echo $(( 1 2 ))
+echo $(( ) ))
+echo $(( 1 ~ 2 ))
+echo $(())
+echo $(( 99999999999999999999 ))
+echo a'b'
+echo a$b
+echo a"b"
+echo [a b]c
+echo "a"b
+echo {|1| echo x }
+echo {|a true| echo x }
+echo [a
+echo {a,b}
+echo [k: 1 2]
+echo ["k": 1 b]
+echo [k: ]
+echo [a "k": 1]
+set "a" 2
+set a
+set a 1
+var 1x 2
+var a- 2
+var a.b 2
+var [a] 2
+var a
+var a 1 2
+var true 1
+var cd { }
+var a 1; var a 2
+read nosuch
+read
+read a b
+read -r a
+echo ${x}
+echo $nosuch
+echo "$nosuch"
+cat <<
+cat << "END
+cat << END
+cat <<END¶a¶END
+cat <<- END¶a¶END
+cat <<< a
+{ echo x
+echo ((1 + 2))
+echo @1
+echo @
+echo "@(put 1)"
+echo $1
+echo $?
+echo $#
+echo $@
+echo $*
+echo $!
+echo `date`
+if
+if true
+if true echo x
+if true { echo x } echo y
+if true { echo x } else
+if true { echo x } elif
+if true { echo x } elif true
+if true {|a| echo x }
+if { echo x }
+else { echo x }
+while
+while true
+while true {|x| break }
+while { true }
+for
+for x
+for x in 1 2 { echo x }
+for x 1 2
+for x 1 {|a| echo a }
+for 1 2 3 { echo x }
+each
+each { echo x }
+each x
+case
+case a
+case a { b }
+case a { b { echo x } c }
+case a { { echo x } }
+break
+continue
+return 3
+true || break
+echo a |
+| cat
+echo a | | cat
+echo a && && echo b
+&& echo b
+echo a ||
+|| echo a
+!
+&
+echo a &
+> x
+echo a >
+echo a > x y
+echo a >x
+echo a 2>/dev/null
+echo a|cat
+echo a &>> x
+def f
+local x
+export A=1
+A=1
+x = 1
+unset x
+f() { echo x }
+function f
+alias a
+if true; then echo a; fi
+do
+done
+esac
+[1 2] :nosuch
+append l 1
+del m[k]
+run ls
+set m[k] 1
+read m[k]
+source
+source a b
+source nosuch.cm
+source $x
+echo a \ b
+echo a\¶b
+echo "\q"
+echo "\¶"
+echo -n x

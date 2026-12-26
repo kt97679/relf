@@ -1,0 +1,4 @@
+# a last line with no newline, the script's and a sourced file's: rill3 had faulted on any such script (890-1008)
+source lib/no-newline-lib.cm
+echo $from-lib
+if true { echo last } else { echo no }

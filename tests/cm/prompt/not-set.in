@@ -1,0 +1,16 @@
+var l $(nosuch-program-here)
+$l
+var x $(( 1 + a ))
+echo $x
+var y [1 2][9]
+echo $y
+set y 5
+var y 5
+echo $y
+true || var z 1
+echo "$z"
+var f { echo f $y }
+false && var g { echo g }
+g
+f
+$env :has RELF_ARGV0 || echo not there

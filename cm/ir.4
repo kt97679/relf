@@ -92,22 +92,3 @@ VARIABLE XT-SQ   ' (S") XT-SQ !XT
       TRUE ABORT" cm: a token unknown"
     ENDCASE
   REPEAT ;
-
-\ ---- IR. : the tokens shown as the Forth they stand for - CM-SHOW's, for reading what a script became
-: TK-TICK. ( --- )   91 EMIT 39 EMIT 93 EMIT SPACE ;   \ the tick, as text
-: IR. ( c-addr u --- )
-  OVER + IE ! IP !
-  BEGIN IP @ IE @ < WHILE
-    IN-C CASE
-      32 OF ENDOF
-      TK-X OF IN-XT >NAME NAME>STRING TYPE SPACE ENDOF
-      TK-I OF IN-XT >NAME NAME>STRING TYPE SPACE ENDOF
-      TK-N OF IN-CELL . ENDOF
-      TK-S OF IN-C IP @ SWAP DUP IP +!  ." S" [CHAR] " EMIT SPACE TYPE [CHAR] " EMIT SPACE ENDOF
-      TK-G OF ." G" IN-3 . ENDOF
-      TK-Q OF TK-TICK. ." G" IN-3 . ENDOF
-      TK-T OF TK-TICK. IN-XT >NAME NAME>STRING TYPE SPACE ENDOF
-      TK-D OF ." : G" IN-3 . ENDOF
-      TK-F OF ." ; " ENDOF
-    ENDCASE
-  REPEAT ;

@@ -1603,10 +1603,15 @@ L_filemode: SPILL(); { /* c-addr follow? --- mode : the file's st_mode, or
     /* follow? 3 and 4 (Iteration 958): the owner and the group, for
      * test -O and -G - read only once the file is known to exist, since
      * 0, the failure, is root's too */
-    {   UNS64 v[5];
+    /* follow? 5 and 6 (Iteration 1008): when it was last written, seconds
+     * and nanoseconds, for test -nt and -ot; 7: whether it holds anything,
+     * for test -s, which had opened it and so failed where it may not */
+    {   UNS64 v[8];
         v[0] = (UNS64)st.st_mode;  v[1] = (UNS64)st.st_ino;  v[2] = (UNS64)st.st_dev;
         v[3] = (UNS64)st.st_uid;   v[4] = (UNS64)st.st_gid;
-        DS1 = r ? 0 : v[DS0 < 5 ? DS0 : 0];   /* lstat's 0 and stat's -1: the mode */
+        v[5] = (UNS64)st.st_mtim.tv_sec;  v[6] = (UNS64)st.st_mtim.tv_nsec;
+        v[7] = st.st_size > 0;
+        DS1 = r ? 0 : v[DS0 < 8 ? DS0 : 0];   /* lstat's 0 and stat's -1: the mode */
     }
     dsp += CELL_BYTES;
     FILLNEXT();

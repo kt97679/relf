@@ -1,0 +1,56 @@
+# tables that start small, grown past their first size, and what is as long as it takes (1008: mutants of the growing
+# survived - nothing had grown them)
+# a block that captures more variables than its record first has room for: eight
+var a1 1
+var a2 2
+var a3 3
+var a4 4
+var a5 5
+var a6 6
+var a7 7
+var a8 8
+var a9 9
+var a10 10
+var a11 11
+var make {
+    var b1 21; var b2 22; var b3 23; var b4 24; var b5 25; var b6 26; var b7 27; var b8 28; var b9 29; var b10 30
+    var add {
+        set b1 $(( $b1 + 1 )); set b10 $(( $b10 + 1 ))
+        put $(( $b1 + $b2 + $b3 + $b4 + $b5 + $b6 + $b7 + $b8 + $b9 + $b10 ))
+    }
+    put [add: $add]
+}
+var f @(make)
+$f[add]
+$f[add]
+echo $(( $a1 + $a2 + $a3 + $a4 + $a5 + $a6 + $a7 + $a8 + $a9 + $a10 + $a11 ))
+# more jobs than a row of the table, waited for one at a time, out of order, and again
+var jobs []
+for i @(range 13) { sh -c "exit $(( $i + 1 ))" & ; $jobs :append $job }
+for i 5 0 11 3 { wait $jobs[$i] || echo "job $i: $status" }
+wait || echo "the rest: $status"
+for i 1 2 4 6 7 8 9 10 12 { wait $jobs[$i] || printf '%s ' $status }
+echo
+# a capture past a pipe's 64 KB
+var big $(seq 1 30000)
+echo $($big :count)
+var lines [@(seq 1 30000)]
+echo $($lines :count) $lines[29999]
+var again $(for l @lines { echo $l })
+if $(( $again == $big )) { echo the same }
+# a list and a map grown an entry at a time
+var l []
+var m [:]
+for i @(range 1000) { $l :append $(( $i + 1 )); $m :set "k$(( $i + 1 ))" $(( $i * 2 + 2 )) }
+echo $($l :count) $($m :count) $l[999] $m['k1000'] $m['k500']
+for i @(range 500) { $m :del "k$(( $i * 2 + 1 ))" }
+if $m :has k999 { echo bad }
+echo $($m :count) $m['k1000']
+# a character of each length, from its code point and back
+echo $('$ ¢ € 𐍈' :upper) $('ÀÉ' :lower) $('é€𐍈' :count) $('straße' :count)
+# equal, or not, whatever the two are
+var none ''
+for p @[[1 '1'] [1 '01'] [1 1.0] ['a' 'a'] ['' 0] [[1 2] [1 2]] [[1 2] [2 1]] [[a: 1] [a: 1]] [[a: 1 b: 2] [b: 2 a: 1]] [[a: 1] [a: 2]] [[a: 1] [b: 1]] [true true] [true 'true'] [true 1] [[] [:]] [[1] 1]] {
+    if $(( $p[0] == $p[1] )) { printf 'equal ' } else { printf 'not ' }
+}
+echo

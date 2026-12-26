@@ -570,7 +570,7 @@ VARIABLE CMP-XLCP                \ ... and how much of the first they share
   BUILTIN-LIST @
   BEGIN ?DUP WHILE
     START @ +                                 ( entry )
-    DUP BI-ENTRY-NAME OVER 2 CELLS + @ CMP-ADD
+    DUP BI-NAME CMP-ADD
     @
   REPEAT ;
 
@@ -641,23 +641,10 @@ VARIABLE CMP-XLCP                \ ... and how much of the first they share
   CMP-Q @ ?DUP IF ED-INSERT THEN
   32 ED-INSERT ;
 
-: CMP-LESS? ( j --- flag )   \ entry j sorts before entry j-1
-  DUP CELLS CMP-IDX + @ DUP CSTRLEN
-  ROT 1- CELLS CMP-IDX + @ DUP CSTRLEN
-  COMPARE 0< ;
-
-: CMP-SWAP-IDX ( j --- )   \ entries j and j-1 change places
-  CELLS CMP-IDX +  DUP @  OVER 1 CELLS - @  2 PICK !  SWAP 1 CELLS - ! ;
-
 : CMP-SORT ( --- )   \ CMP-IDX: the candidates in byte order
   CMP-N @ CELLS ENSURE-BUFFER CMP-IDX
   CMP-BUF  CMP-N @ 0 ?DO DUP CMP-IDX I CELLS + !  DUP CSTRLEN + 1+ LOOP  DROP
-  CMP-N @ 1 ?DO
-    I BEGIN DUP 0> IF DUP CMP-LESS? ELSE 0 THEN WHILE
-      DUP CMP-SWAP-IDX 1-
-    REPEAT
-    DROP
-  LOOP ;
+  CMP-IDX CMP-N @ CSTR<-XT @XT SORT ;
 
 : CMP-LIST ( --- )   \ the candidates, sorted, under the line
   \ Sorted, as every shell lists them - they were in directory order,

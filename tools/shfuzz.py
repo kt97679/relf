@@ -13,7 +13,7 @@ the program is set aside. Findings are shrunk, statement by statement,
 to the smallest program that still disagrees. TESTING-IDEAS.md 6;
 written in Iteration 559.
 """
-import os, random, shutil, subprocess, sys, tempfile
+import os, random, re, shutil, signal, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 300
@@ -23,7 +23,9 @@ REFS = [['dash'], ['bash', '--posix']]
 VARS = ['a', 'b', 'c']
 VALUES = ["''", "x", "'two words'", "'*'", "'a*b'", "' lead'", "'trail '", "'back\\slash'",
           "'q\"uote'", "\"it's\"", "'-n'", "'line1\nline2'", "'[ab]'", "'$x'", "'~'", "0", "7", "-3"]
-PATTERNS = ['*', 'x', '?', '[ab]*', '*o*', 'two*', "''", '-*']
+PATTERNS = ['*', 'x', '?', '[ab]*', '*o*', 'two*', "''", '-*',
+            # brackets: quoted members, ranges, classes, a ] first (1008: `[\\]` matched ] too)
+            r'[\\]*', '*[!a-w]*', '["*-["]*', '[[:alpha:]]*', '*[[:space:]]', '[]x]*', r'*[\a-c]*', "*['-t']*", '[a-', '[!]*']
 depth_limit = 3
 
 def word(d=0):
@@ -39,17 +41,18 @@ def word(d=0):
     if r < 0.67: return '${#%s}' % v
     if r < 0.73: return '$((%s))' % arith()
     if r < 0.80 and d < depth_limit: return '"$(%s)"' % simple(d + 1)
-    if r < 0.84: return '"$@"'
+    if r < 0.84: return rng.choice(['"$@"', '"$@"', '$*', '"$*"', '"${@:-none}"', '"${*:+some}"', '${@#x}'])
     if r < 0.87: return '"$#"'
     if r < 0.90: return 'pre"$%s"post' % v
     if r < 0.93: return "'lit'\"$%s\"" % v
     return rng.choice(['word', 'a\\ b', '\\$x', '"\\\\"', "''", '""'])
 
 def arith():
-    t = [str(rng.randrange(-5, 20)), '${#%s}' % rng.choice(VARS), 'n']
+    t = [str(rng.randrange(-5, 20)), '${#%s}' % rng.choice(VARS), 'n', '(n ? 3 : n + 1)', '(n = %d)' % rng.randrange(9),
+         '010', '0x1F', '!n', '~n', '(2 - n)']
     e = rng.choice(t)
     for _ in range(rng.randrange(0, 3)):
-        e = '%s %s %s' % (e, rng.choice(['+', '-', '*', '%', '<', '==', '&&', '||', '<<', '&']),
+        e = '%s %s %s' % (e, rng.choice(['+', '-', '*', '%', '<', '>=', '==', '!=', '&&', '||', '<<', '>>', '&', '|', '^']),
                           rng.choice(t))
     return e.replace('% 0', '% 1').replace('%s 0' % '%', '% 1')
 
@@ -87,8 +90,10 @@ def body(d, loop=False):
     return '; '.join(p for p in parts if not p.endswith('\n')) or ':'
 
 def program():
-    lines = ['a=%s b=%s c=%s n=0' % tuple(rng.choice(VALUES) for _ in VARS),
-             'f() { echo "f:$#:$1"; %s; return %d; }' % (simple(1), rng.randrange(0, 3))]
+    b = simple(1)
+    while re.search(r'\bf ', b): b = simple(1)            # f calling itself never ends - in a $( ), a process a call, and
+    lines = ['a=%s b=%s c=%s n=0' % tuple(rng.choice(VALUES) for _ in VARS),   # it took the machine's memory (1008)
+             'f() { echo "f:$#:$1"; %s; return %d; }' % (b, rng.randrange(0, 3))]
     for _ in range(rng.randrange(2, 8)):
         c = command(0)
         lines.append(c.rstrip('\n'))
@@ -100,10 +105,10 @@ def run(argv, lines, work):
     open(path, 'w').write('\n'.join(lines) + '\n')
     for f in os.listdir(work):
         if f != 'p.sh': os.remove(os.path.join(work, f))
-    try:
-        r = subprocess.run(argv + [path], cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
-        return (r.stdout, r.returncode)
+    p = subprocess.Popen(argv + [path], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    try: return (p.communicate(timeout=5)[0], p.returncode)
     except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL); p.communicate()  # its children too, not the shell alone (1008)
         return (b'<timeout>', -1)
 
 def verdict(lines, work):

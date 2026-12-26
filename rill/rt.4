@@ -43,7 +43,6 @@ DEFER R-FULL   \ the arena full: R-FULL-IMPL below says why, and where (791)
   7 + -8 AND  R-TOP @ SWAP OVER + DUP R-END @ U> IF R-FULL THEN  R-TOP ! ;   \ the test a branch, its message only when full (768)
 : R-TEXT ( c-addr u --- t )   DUP CELL+ R-ALLOT >R  DUP R@ !  R@ CELL+ SWAP MOVE  R> ;
 : R-T@ ( t --- c-addr u )   DUP CELL+ SWAP @ ;
-VARIABLE RB-T
 
 : R-NUM ( n --- t )   DUP ABS 0 <# #S ROT SIGN #> R-TEXT ;
 VARIABLE RC-N   VARIABLE RC-T   VARIABLE RC-P
@@ -65,7 +64,6 @@ VARIABLE RC-N   VARIABLE RC-T   VARIABLE RC-P
 \ by a new array twice the size, the old one left in the arena.
 : /STRING ( c-addr u n --- c-addr' u' )   TUCK - >R + R> ;   \ not in the kernel
 1 CONSTANT K-NUM   2 CONSTANT K-TEXT   3 CONSTANT K-BOOL   4 CONSTANT K-LIST   5 CONSTANT K-REC   \ 6 was Rill's decimal (923)
-VARIABLE RL   VARIABLE RJ-SEP
 : R-BOX ( v kind --- box )   2 CELLS R-ALLOT >R  R@ !  R@ CELL+ !  R> ;   \ boxsmall tried and taken out (752)
 : R-UNBOX ( box --- v kind )   DUP CELL+ @ SWAP @ ;
 \ ---- Where a run-time error happened (Iteration 781) -----------------------
@@ -98,7 +96,6 @@ VARIABLE R-OUT-KEPT                       \ the real stdout while an error is to
   R-OUT-KEPT @ ?DUP 0= IF EXIT THEN  PAD 0 1 WRITE DROP  1 DUP2 DROP  R-OUT-KEPT @ CLOSE-FILE DROP  0 R-OUT-KEPT !
   CT-WAS @ CT-ON ! ;
 DEFER R-LINE. ( n --- )   \ "line n" - the command model's says the file, for a sourced one's (890)
-: R-LINE-N. ( n --- )   ." line " 0 <# #S #> TYPE ;   ' R-LINE-N. IS R-LINE.
 : R-WHERE ( --- )   \ " (line n)", the innermost of the script's statements running
   R0 @ RP@ ?DO  I @ MK-LINE ?DUP IF ."  (" R-LINE. ." )" UNLOOP EXIT THEN  1 CELLS +LOOP ;
 : R-ERR-NL ( --- )   R-WHERE R-NL ;
@@ -179,7 +176,6 @@ DEFER R-CONT>TEXT-D   \ a list's or a record's text: R-CONT>TEXT, below (793)
 VARIABLE RK-A  VARIABLE RK-U   \ a key's bytes, while it is looked for (775)
 
 \ records
-VARIABLE RK
 : R-NEW-RECORD ( --- r )   \ keys, values, and a hash table and its size (0 0: none yet; gene rechash, 750)
   4 CELLS R-ALLOT  R-NEW-LIST OVER !  R-NEW-LIST OVER CELL+ !  0 OVER 2 CELLS + !  0 OVER 3 CELLS + ! ;
 : R-KEYS ( r --- l )   @ ;
@@ -198,9 +194,11 @@ VARIABLE RH-R  VARIABLE RH-K
     DROP 1+ RH-R @ RH-CAP 1- AND
   AGAIN ;
 : RH-POW2 ( n --- p )   1 BEGIN 2DUP > WHILE 2* REPEAT NIP ;
-: RH-BUILD ( r cap --- )   \ a table of cap slots for every key r has
-  OVER 3 CELLS + !  DUP RH-CAP CELLS R-ALLOT DUP 2 PICK RH-CAP CELLS ERASE OVER 2 CELLS + !
+: RH-FILL ( r --- )   \ every key r has, into its table
+  DUP RH-TABLE OVER RH-CAP CELLS ERASE
   DUP @ R-LEN 0 ?DO  DUP @ I R-AT R-UNBOX DROP OVER RH-PROBE  I 1+ SWAP !  LOOP DROP ;
+: RH-BUILD ( r cap --- )   \ a table of cap slots
+  OVER 3 CELLS + !  DUP RH-CAP CELLS R-ALLOT OVER 2 CELLS + !  RH-FILL ;
 : RH-MAINTAIN ( r --- )   \ a key was added: past G-RECHASH keys a table, kept at most half full
   G-RECHASH 0= IF DROP EXIT THEN
   DUP @ R-LEN                                                  ( r n )
@@ -225,24 +223,11 @@ VARIABLE RH-R  VARIABLE RH-K
 : R-DEL ( l i --- )   \ the item at i taken out, those after it moved down: in place (905)
   OVER @ OVER U> 0= IF R-INDEX THEN
   >R DUP R-ITEMS R@ 1+ CELLS +  OVER R-ITEMS R@ CELLS +  2 PICK @ R> - 1- CELLS MOVE  -1 SWAP +! ;
-: R-REC-DEL ( key r --- )   \ a key and its value taken out; its table, if it has one, made again (905)
+: R-REC-DEL ( key r --- )   \ a key and its value taken out; its table, if it has one, filled again (905) -
+  \ in place: a new one a key had been 512 KB each of a map of 16,000 (1008)
   2DUP R-FIND DUP 0< IF DROP DROP R-ERR> ." cm: no key " R-TYPE R-ERR-NL -4003 THROW THEN
   ROT DROP  2DUP SWAP R-KEYS SWAP R-DEL  OVER R-VALS SWAP R-DEL
-  DUP RH-TABLE IF DUP RH-CAP RH-BUILD ELSE DROP THEN ;
-\ texts and lists
-VARIABLE SW-END
-
-
-DEFER R-SHOW-D   \ R-SHOW, below (793)
-: R-ITEM>TEXT ( box --- t )   \ an item among others: a list or a record in it as Rill writes them (793)
-  DUP R-UNBOX NIP DUP K-LIST = SWAP K-REC = OR IF R-SHOW-D ELSE R-ANY>TEXT THEN ;
-: R-JOIN ( l sep --- t )   \ the items as texts, sep between
-  RJ-SEP !  0 SWAP  DUP @ 0 ?DO
-    I IF RJ-SEP @ ROT 1+ ROT THEN  DUP I R-AT  RJ-SEP @ >R R-ITEM>TEXT R> RJ-SEP !  ROT 1+ ROT   \ an item's own join kept from ours (793)
-  LOOP DROP R-CONCAT ;
-
-
-VARIABLE RG-S  VARIABLE RG-B
+  DUP RH-TABLE IF RH-FILL ELSE DROP THEN ;
 
 CREATE RN-T 40 ALLOT
 : RN-UPPER ( a u --- a' u )   \ hex digits in capitals: the kernel's >NUMBER knows no others (782)
@@ -253,44 +238,39 @@ CREATE RN-T 40 ALLOT
   BASE @ >R  IF 2 /STRING RN-UPPER HEX ELSE DECIMAL THEN  >NUMBER  R> BASE !
   NIP IF R-ERR> ." cm: not a number" R-ERR-NL -4004 THROW THEN  0<> OVER 0< OR IF R-OVF THEN  R> IF NEGATE THEN ;   \ past 64 bits (794)
 
-
 \ Commands, pipelines, output captured, ports redirected (stage 1b,
 \ Iteration 738). Rill's own executor on the kernel's FORK, EXECVE,
-\ WAITPID, PIPE and DUP2 - nothing of the shell's. A program is found on
-\ PATH by env, one exec more, until the search is written in Forth.
+\ WAITPID, PIPE and DUP2 - nothing of the shell's.
 : R-CSTR ( t --- c-addr )   R-T@ DUP 1+ R-ALLOT >R  TUCK R@ SWAP MOVE  R@ + 0 SWAP C!  R> ;
-\ setenv(name, value) (783): for env(name), and for every command Rill runs from then on - each
-\ gets NAME=value from env, which starts them all. The NAME=value strings live in the C heap.
-VARIABLE SE-P  VARIABLE SE-CAP   VARIABLE SE-N   VARIABLE SE-B   VARIABLE SE-U   \ setenv's names: in the heap, grown
-: SE-A ( --- a )   SE-P @ ;                        \ as they come (907: 32 at most before); each NAME=value or --unset=NAME
-: SE-ROOM ( --- )   SE-N @ SE-CAP @ < IF EXIT THEN  SE-CAP @ 2* 16 MAX DUP SE-CAP !  CELLS SE-P @ ?DUP IF SWAP RESIZE ELSE ALLOCATE THEN THROW SE-P ! ;
-: SE-UNSET? ( e --- f )   DUP CSTRLEN 8 MIN S" --unset=" COMPARE 0= ;
-: SE-MATCH? ( a u e --- f )   \ the C string e is NAME=... for the name a u - or --unset=NAME
-  DUP SE-UNSET? IF  8 + DUP CSTRLEN COMPARE 0= EXIT  THEN
-  >R  R@ CSTRLEN OVER > 0= IF 2DROP R> DROP 0 EXIT THEN
-  DUP R@ + C@ [CHAR] = <> IF 2DROP R> DROP 0 EXIT THEN
-  R> OVER COMPARE 0= ;
-: SE-FIND ( a u --- i )   SE-N @ 0 ?DO 2DUP I CELLS SE-A + @ SE-MATCH? IF 2DROP I UNLOOP EXIT THEN LOOP 2DROP -1 ;
-: R-SETENV ( name value --- )
-  SWAP R-T@ ROT R-T@                                       ( na nu va vu )
-  2 PICK OVER + 2 + ALLOCATE THROW SE-B !
-  2SWAP DUP SE-U !  SE-B @ SWAP MOVE                      ( va vu )
-  [CHAR] = SE-B @ SE-U @ + C!
-  DUP >R SE-B @ SE-U @ 1+ + SWAP MOVE  0 SE-B @ SE-U @ 1+ R> + + C!
-  SE-B @ SE-U @ SE-FIND DUP 0< IF
-    DROP SE-ROOM  SE-N @ 1 SE-N +!
-  ELSE DUP CELLS SE-A + @ FREE DROP THEN
-  CELLS SE-A + SE-B @ SWAP ! ;
+\ The environment is the process's own, as the shell's is (1008): $env :set and :del change it with the engine's
+\ SETENV and UNSETENV, and every program run after has it. Till then the changes were a table here, NAME=value or
+\ --unset=NAME, given to /usr/bin/env, which every program was run through once there was one - two execs for each
+: R-ENV-OK ( ior name --- )   \ a name the environment cannot hold: "", or with a = in it
+  SWAP IF  R-ERR> ." cm: the environment has no such name: " R-T@ TYPE R-ERR-NL -4004 THROW  THEN DROP ;
+: R-SETENV ( name value --- )   R-CSTR OVER R-CSTR SETENV SWAP R-ENV-OK ;
+: R-UNSETENV ( name --- )   DUP R-CSTR UNSETENV SWAP R-ENV-OK ;
+: R-ENV ( t --- t )   \ $env[NAME]: unset, nothing
+  R-CSTR GETENV ?DUP IF DUP CSTRLEN ELSE 0 0 THEN R-TEXT ;
 VARIABLE RV-N   VARIABLE RV-V
 
-DEFER R-WHICH-D ( t --- t2 | 0 )   \ R-WHICH, defined once R-ENV and R-SPLIT are
+DEFER R-SPLIT-D ( t sep --- l )   \ R-SPLIT, below
+: R-NAME. ( c-addr u --- )   \ a program's name in an error: its first line, no more than 60 of it - a text may stand there (1008)
+  TUCK 2DUP 10 SCAN NIP - 60 MIN  ROT OVER > >R TYPE R> IF ."  ..." THEN ;
 DEFER R-NO-PROG ( c-addr u --- )   \ a program not found, said: its name - and, the command model's, a hint (967)
-: R-NO-PROG' ( c-addr u --- )   TYPE ." : no such program" ;   ' R-NO-PROG' IS R-NO-PROG
-: R-EXECV ( argv --- )   \ (834) with no setenv names, the command itself, found on PATH: one exec, not env's two;
-  DUP SE-N @ 1+ CELLS + @ ?DUP IF  DUP CSTRLEN R-TEXT R-WHICH-D ?DUP 0= IF     \ none there, said as cm's (916): env had said
-      R-ERR> ." cm: " DUP SE-N @ 1+ CELLS + @ DUP CSTRLEN R-NO-PROG R-ERR-NL  127 SYS-EXIT  THEN   \ it - or, for x=5, printed
-    SE-N @ IF DROP ELSE R-CSTR OVER CELL+ SWAP EXECVE DROP THEN  THEN                   \ the environment
-  S" /usr/bin/env" R-TEXT R-CSTR EXECVE DROP  127 SYS-EXIT ;   \ else env: it sets the names, and says what it cannot find
+VARIABLE RX-ERR                                    \ why one found was not run: a program's error is said once, when all have failed
+: R-EXEC1 ( argv path --- argv )   \ path, a C string, run with argv - back only if it cannot be
+  2DUP EXECVE  DUP -8 = IF  DROP  OVER !  CELL-      \ -8, ENOEXEC: no #! and no binary - sh's to run, as sh runs it:
+      S" /bin/sh" R-TEXT R-CSTR  2DUP SWAP !  OVER SWAP EXECVE  SWAP CELL+ SWAP   ELSE NIP THEN   \ sh path words...
+  DUP -2 = OVER -20 = OR IF DROP ELSE RX-ERR ! THEN ;            \ -2, -20: none there
+: R-EXECV ( argv --- )   \ in the child: the program argv names, at its path if it has a /, else in each of PATH's
+  0 RX-ERR !  DUP @ DUP CSTRLEN R-TEXT                         \ directories, the first that runs (1008: the first that
+  DUP @ IF  DUP R-T@ [CHAR] / SCAN NIP IF  TUCK R-CSTR R-EXEC1 SWAP      \ opened, then env's search if it would not)
+  ELSE  S" PATH" R-TEXT R-ENV DUP @ 0= IF DROP S" /usr/bin:/bin" R-TEXT THEN  S" :" R-TEXT R-SPLIT-D   ( argv t l )
+    DUP R-LEN 0 ?DO  DUP I R-AT CELL+ @ DUP @ 0= IF DROP S" ." R-TEXT THEN  S" /" R-TEXT 3 PICK 3 R-CONCAT R-CSTR   ( argv t l path )
+      3 ROLL SWAP R-EXEC1 ROT ROT  LOOP DROP  THEN THEN                                                    ( argv t )
+  NIP R-ERR> ." cm: " R-T@  RX-ERR @ ?DUP IF  >R R-NAME. ." : cannot run it - "
+      R> DUP -13 = IF DROP ." permission denied" ELSE DUP -7 = IF DROP ." its words are too many or too long" ELSE ." error " NEGATE R-.N THEN THEN  126
+    ELSE  R-NO-PROG 127  THEN  R-ERR-NL SYS-EXIT ;
 VARIABLE SIG-SEEN   VARIABLE SIG-CNT   \ a signal taken while waiting; safe points till the next look (786)
 : R-SIGNAL ( --- signo | 0 )   SIG-SEEN @ ?DUP IF 0 SIG-SEEN ! ELSE SIGNALS-PENDING THEN ;
 : R-WAIT ( pid --- raw )   \ WAITPID - again when a caught signal cut it short, the signal kept for the next safe point (786)
@@ -365,12 +345,10 @@ VARIABLE PL-DEPTH   VARIABLE PL-SAVED
   DUP -1 <> IF 0 DUP2 DROP ELSE DROP THEN
   PL-NF @ 0 ?DO  PL-FDS I CELLS + @ CLOSE-FILE DROP  LOOP
   R-RD-APPLY ;
-: R-ARGV-L ( l --- argv )   \ a list's items, as texts, a NUL-ended vector: "env", what setenv set (870), the words (744)
-  DUP R-LEN DUP RV-N !  2 + SE-N @ + CELLS R-ALLOT RV-V !
-  0  RV-V @ RV-N @ SE-N @ + 1+ CELLS + !
-  RV-N @ 0 ?DO  DUP I R-AT R-ANY>TEXT R-CSTR  RV-V @ I SE-N @ + 1+ CELLS + !  LOOP DROP
-  SE-N @ 0 ?DO  I CELLS SE-A + @  RV-V @ I 1+ CELLS + !  LOOP
-  S" env" R-TEXT R-CSTR RV-V @ !  RV-V @ ;
+: R-ARGV-L ( l --- argv )   \ a list's items, as texts, a NUL-ended vector (744) - a cell before it free, for sh's (R-EXEC1)
+  DUP R-LEN DUP RV-N !  2 + CELLS R-ALLOT CELL+ RV-V !
+  0  RV-V @ RV-N @ CELLS + !
+  RV-N @ 0 ?DO  DUP I R-AT R-ANY>TEXT R-CSTR  RV-V @ I CELLS + !  LOOP DROP  RV-V @ ;
 : PL-STAGE-V ( argv last? --- )   \ PL-MAX stages at most: past it had written over the next buffers (891)
   PL-NP @ PL-MAX = IF R-ERR> ." cm: a pipeline of more than 64 programs" R-ERR-NL -4004 THROW THEN
   >R  PL-PREV @ PL-IN !  -1 PL-NEXT !  0 PL-OWN !
@@ -406,7 +384,6 @@ VARIABLE PL-DEPTH   VARIABLE PL-SAVED
 
 VARIABLE R-STATUS
 \ Ending, and what the script is given (Iteration 744)
-CREATE R-NLB 10 C,
    \ to the err port, a line
 VARIABLE R-EXITED   \ `exit` ran: the prompt ends - an error's -4000 (a command failed, $x not set) does not (824)
 VARIABLE R-SIGGED   \ ended by INT or TERM, not by exit: at the prompt, the line ends and the prompt goes on (824)
@@ -435,11 +412,6 @@ VARIABLE JB-CAP  JB-MAX JB-CAP !                   \ grown when full (891): the 
 : JB-MORE ( --- )   JB-KEY' BODY-OF BUF-GROW  JB-NP' BODY-OF BUF-GROW  JB-PIDS' BODY-OF BUF-GROW  JB-CAP @ 2* JB-CAP ! ;
 : JB-PID ( slot i --- addr )   SWAP PL-MAX * + CELLS JB-PIDS + ;
 
-
-
-
-
-
 : PL-NULL-IN ( --- )   \ & 's begin (874, Rill's spawn, 813): a slot free, and /dev/null the first stage's stdin
   JB-N @ JB-CAP @ < 0= IF JB-MORE THEN
   S" /dev/null" R/O OPEN-FILE THROW  DUP PL-PREV ! PL-FD+ ;
@@ -456,25 +428,6 @@ VARIABLE JB-CAP  JB-MAX JB-CAP !                   \ grown when full (891): the 
 
 : R-ARGS ( --- l )   R-NEW-LIST  SYS-ARGC 1 MAX 1 ?DO  I R-ARG K-TEXT R-BOX OVER R-PUSH  LOOP ;   \ 974: at the prompt SYS-ARGC
     \ is 0, and 0 1 ?DO ran past the arguments until memory ran out - $args at the prompt took the machine
-: R-UNSETENV ( name --- )   \ del env[NAME] (907): programs run after it do not have it - env's --unset=NAME
-  R-T@ DUP 9 + ALLOCATE THROW SE-B !  DUP SE-U !  S" --unset=" SE-B @ SWAP MOVE  SE-B @ 8 + SWAP MOVE
-  0 SE-B @ SE-U @ 8 + + C!
-  SE-B @ 8 + SE-U @ SE-FIND DUP 0< IF DROP SE-ROOM SE-N @ 1 SE-N +! ELSE DUP CELLS SE-A + @ FREE DROP THEN
-  CELLS SE-A + SE-B @ SWAP ! ;
-: R-ENV ( t --- t )   \ env(name): what setenv gave it (783), or the process's - unset, nothing
-  DUP R-T@ SE-FIND DUP 0< IF DROP R-CSTR GETENV ?DUP IF DUP CSTRLEN R-TEXT ELSE 0 0 R-TEXT THEN EXIT THEN
-  DUP CELLS SE-A + @ SE-UNSET? IF 2DROP 0 0 R-TEXT EXIT THEN
-  CELLS SE-A + @  SWAP R-T@ NIP 1+ +  DUP CSTRLEN R-TEXT ;
-     \ the first unless it is empty
-
-
-VARIABLE PX-XT
-
-
-
-\ par for: each body in a child of its own, all waited for at the end (745)
-VARIABLE R-BRK   \ break, from a loop body made a def of its own by a continue
-VARIABLE R-RET   VARIABLE R-RETV   \ return, from such a body: R-RET set, R-RETV the value; each loop passes it on (779)
 
 \ The image boots into R-BOOT: its first argument is the Forth that
 \ tools/rillc.py made of a Rill script, evaluated; the image leaves with
@@ -535,6 +488,7 @@ VARIABLE R-TRAP-XT   ' R-TRAP R-TRAP-XT !XT
 ' R-LOCALS-FAILED START @ -   START @ 8 + !
 : R-BOOT ( --- )
   ALLOC-BUFFERS  R-INIT  R-ARENA-INIT
+  S" RELF_ARGV0" R-TEXT R-CSTR UNSETENV DROP       \ the native start's, for a shell's $0: not the script's to see, nor its programs' (1008)
   S" RILL_GC_STRESS" R-TEXT R-ENV @ IF -1 G-STRESS !  0 R-GC-AT ! THEN     \ a collection at every safe point: the tests' (776)
   0 R-ON-EXIT-XT !
   0 JB-N !  0 R-OUT-KEPT !  R-TRAP-XT @XT TRAP-XT!
@@ -552,35 +506,18 @@ VARIABLE R-TRAP-XT   ' R-TRAP R-TRAP-XT !XT
 \ places (733's decision), a number scaled by a million - a library over */,
 \ the engine unchanged.
 
-
-
-
-VARIABLE RC-LO  VARIABLE RC-HI  VARIABLE RC-D
-
 : R-CLAMP ( n len --- n' )   OVER 0< IF + 0 MAX ELSE MIN THEN ;     \ negative from the end, as Python's
 : R-TSLICE ( t a b --- t2 )   \ slice(text, a, b): characters a up to (not with) b
   >R >R R-T@ R> R>  2 PICK R-CLAMP  SWAP 2 PICK R-CLAMP SWAP  2DUP > IF DROP DUP THEN
   >R >R DROP R> R>  OVER - >R + R>  R-TEXT ;
-VARIABLE RS-NEW
-
-
-
-
 
 \ ---- What the second pilot needs (Iteration 758) ---------------------------
 : R-CMP ( b1 b2 --- n )   \ two boxes: by kind, then texts by bytes, else by what the box holds - a number's value,
   OVER @ OVER @ 2DUP <> IF  > IF 2DROP 1 ELSE 2DROP -1 THEN EXIT THEN   \ a block's address (962: Rill's lists item by
   DROP K-TEXT = IF CELL+ @ R-T@ ROT CELL+ @ R-T@ 2SWAP COMPARE EXIT THEN   \ item, and its records' refusal, unreached
   CELL+ @ SWAP CELL+ @ SWAP 2DUP = IF 2DROP 0 ELSE < IF -1 ELSE 1 THEN THEN ;   \ since 961: cm's == compares lists itself)
-VARIABLE SRT
-: R-SORT ( l --- l2 )   \ sort(list): a copy, in Python's order, stable
-  R-NEW-LIST SRT !  DUP R-LEN 0 ?DO DUP I R-AT SRT @ R-PUSH LOOP DROP
-  SRT @ R-LEN 1 MAX 1 ?DO
-    SRT @ I R-AT  I
-    BEGIN DUP 0> IF OVER SRT @ 2 PICK 1- R-AT R-CMP 0< ELSE 0 THEN WHILE
-      SRT @ OVER 1- R-AT SRT @ 2 PICK R-SET 1-
-    REPEAT  SRT @ SWAP R-SET
-  LOOP SRT @ ;
+: R-CMP< ( b1 b2 --- f )   R-CMP 0< ;
+VARIABLE R-CMP<-XT   ' R-CMP< R-CMP<-XT !XT
 VARIABLE SP-L  VARIABLE SP-A  VARIABLE SP-U
 : SP-FIND ( a u --- i | -1 )   \ where the separator first stands: SCAN to its first byte, COMPARE there (775)
   OVER >R
@@ -592,150 +529,58 @@ VARIABLE SP-L  VARIABLE SP-A  VARIABLE SP-U
   BEGIN 2DUP SP-FIND DUP 0< 0= WHILE
     >R OVER R@ R-TEXT K-TEXT R-BOX SP-L @ R-PUSH  R> SP-U @ + /STRING
   REPEAT DROP  R-TEXT K-TEXT R-BOX SP-L @ R-PUSH  SP-L @ ;
-
-   \ a bool as text (759)
+' R-SPLIT IS R-SPLIT-D
 
 \ ---- What the third pilot needs (Iteration 760) ----------------------------
 
 : R-CONTAINS ( t s --- f )   \ contains(text, part)
   R-T@ SP-U ! SP-A !  R-T@ SP-FIND 0< 0= ;
 
-
-
-
-: R-WHICH ( t --- t2 | 0 )   \ a command's file: itself if it has a /; else the first on PATH that opens (834)
-  DUP R-T@ [CHAR] / SCAN NIP IF EXIT THEN
-  S" PATH" R-TEXT R-ENV  S" :" R-TEXT R-SPLIT
-  DUP R-LEN 0 ?DO  DUP I R-AT R-ANY>TEXT  S" /" R-TEXT  3 PICK  3 R-CONCAT
-    DUP R-T@ R/O OPEN-FILE 0= IF CLOSE-FILE DROP NIP NIP UNLOOP EXIT THEN  DROP DROP
-  LOOP  2DROP 0 ;
-' R-WHICH IS R-WHICH-D
-
-
-
-
-   \ $x[i], x an item: checked (801)
-   \ $x[f], x an item: no key boxed (801)
-
-
 \ ---- Paths (Iteration 782) ------------------------------------------------
 
-
-\ ---- Glob patterns (Iteration 783): case's arms, as the shell's: * ? [...] and \ ----------
-VARIABLE GL-T  VARIABLE GL-N  VARIABLE GL-P  VARIABLE GL-M  VARIABLE GL-I  VARIABLE GL-J  VARIABLE GL-ST  VARIABLE GL-MK
-VARIABLE GC-C  VARIABLE GC-NEG  VARIABLE GC-HIT  VARIABLE GC-K0
-: GL-PC ( j --- c )   GL-P @ + C@ ;
+\ ---- Glob patterns (Iteration 783): case's arms, as the shell's: * ? [...] and \ - by character, UTF-8 (879, 909) ----
+VARIABLE GL-PE  VARIABLE GL-TE   \ the pattern's end and the text's
+VARIABLE GL-C                    \ the text's character, its code point
+VARIABLE GL-SP  VARIABLE GL-ST   \ past the last * in the pattern, or 0, and the text it has taken so far
 : CONT? ( c --- f )   192 AND 128 = ;           \ a UTF-8 byte that goes on a character, starting none (879)
 : U-CP ( addr len --- cp n )   \ the UTF-8 character at addr: its code point and its bytes - a stray byte, itself (909)
   OVER C@ DUP 192 < IF NIP NIP 1 EXIT THEN  DUP 248 < 0= IF NIP NIP 1 EXIT THEN
   DUP 224 < IF 31 AND 2 ELSE DUP 240 < IF 15 AND 3 ELSE 7 AND 4 THEN THEN       ( addr len b0' n )
   ROT OVER < IF 2DROP C@ 1 EXIT THEN
   >R R@ 1 ?DO  6 LSHIFT OVER I + C@ 63 AND OR  LOOP NIP R> ;
-: GL-CP ( k --- cp n )   GL-P @ OVER + GL-M @ ROT - U-CP ;   \ the pattern's character at k
-: GL-CLASS ( c j --- j' f )   \ the class whose [ is at j, against the code point c: j' past its ], and whether c is
-  SWAP GC-C !  1+  0 GC-NEG ! 0 GC-HIT !                    \ in it - j' 0 if it never closes; by character (909)
-  DUP GL-M @ < IF DUP GL-PC DUP [CHAR] ! = SWAP [CHAR] ^ = OR IF -1 GC-NEG ! 1+ THEN THEN
-  DUP GC-K0 !
-  BEGIN DUP GL-M @ < WHILE
-    DUP GL-PC [CHAR] ] = OVER GC-K0 @ <> AND IF 1+ GC-HIT @ GC-NEG @ XOR EXIT THEN
-    DUP GL-CP                                                                   ( k lo n )
-    2 PICK OVER + DUP 1+ GL-M @ < IF DUP GL-PC [CHAR] - = SWAP 1+ GL-PC [CHAR] ] <> AND ELSE DROP 0 THEN IF
-      ROT + 1+ DUP GL-CP >R  ROT GC-C @ > 0= SWAP GC-C @ < 0= AND IF -1 GC-HIT ! THEN  R> +
-    ELSE  SWAP GC-C @ = IF -1 GC-HIT ! THEN  +  THEN
-  REPEAT DROP 0 0 ;
-: GL-STEP? ( --- f )   \ the pattern at J takes the text's character at I: both moved past
-  GL-J @ GL-M @ < 0= IF 0 EXIT THEN
-  GL-I @ GL-T @ + C@  GL-J @ GL-PC
-  DUP [CHAR] ? = IF 2DROP 1 GL-I +! 1 GL-J +!                    \ ? takes a character - its bytes all (879)
-    BEGIN GL-I @ GL-N @ < IF GL-I @ GL-T @ + C@ CONT? ELSE 0 THEN WHILE 1 GL-I +! REPEAT  -1 EXIT THEN
-  DUP [CHAR] [ = IF 2DROP  GL-T @ GL-I @ + GL-N @ GL-I @ - U-CP >R  GL-J @ GL-CLASS        \ the text's character, its
-    OVER IF IF GL-J ! R> GL-I +! -1 ELSE DROP R> DROP 0 THEN EXIT THEN                     \ code point, against the class
-    2DROP R> DROP  GL-I @ GL-T @ + C@ [CHAR] [ THEN
-  DUP [CHAR] \ = GL-J @ 1+ GL-M @ < AND IF DROP 1 GL-J +! GL-J @ GL-PC THEN
-  = IF 1 GL-I +! 1 GL-J +! -1 ELSE 0 THEN ;
+: U-CP+ ( addr end --- addr' cp )   OVER - OVER SWAP U-CP ROT + SWAP ;
+: GL-CLASS ( p --- p' f )   \ a [...], p past the [: past its ], and whether GL-C is in it - p' 0 if it never closes
+  COUNT DUP [CHAR] ! = SWAP [CHAR] ^ = OR DUP >R 0= IF 1- THEN  0 SWAP              ( in? p ) ( R: neg? )
+  BEGIN  DUP GL-PE @ < 0= IF R> 2DROP DROP 0 0 EXIT THEN
+    GL-PE @ U-CP+ DUP                                                               ( in? p lo hi )
+    2 PICK C@ [CHAR] - = IF 2 PICK 1+ DUP GL-PE @ < SWAP C@ [CHAR] ] <> AND IF
+      DROP SWAP 1+ GL-PE @ U-CP+ ROT SWAP  THEN THEN
+    GL-C @ < 0= SWAP GL-C @ > 0= AND ROT OR SWAP
+  DUP C@ [CHAR] ] = OVER GL-PE @ < AND UNTIL  1+ SWAP R> XOR ;                      \ a ] first is a member
+: GL-ITEM ( p --- p' f )   \ the pattern's item at p, not a *: past it, and whether GL-C matches it
+  DUP C@ DUP [CHAR] ? = IF DROP 1+ -1 EXIT THEN
+  [CHAR] [ = IF DUP 1+ GL-CLASS OVER IF ROT DROP EXIT THEN 2DROP THEN              \ one that never closes is a [
+  DUP C@ [CHAR] \ = OVER 1+ GL-PE @ < AND IF 1+ THEN  GL-PE @ U-CP+ GL-C @ = ;
 : R-GLOB? ( t pat --- f )   \ the whole text matches the pattern
-  R-T@ GL-M ! GL-P !  R-T@ GL-N ! GL-T !  0 GL-I ! 0 GL-J ! -1 GL-ST ! 0 GL-MK !
-  BEGIN GL-I @ GL-N @ < WHILE
-    GL-J @ GL-M @ < IF GL-J @ GL-PC [CHAR] * = ELSE 0 THEN IF
-      GL-J @ GL-ST !  GL-I @ GL-MK !  1 GL-J +!
-    ELSE GL-STEP? 0= IF
-      GL-ST @ 0< IF 0 EXIT THEN
-      GL-ST @ 1+ GL-J !  1 GL-MK +!  GL-MK @ GL-I !
-    THEN THEN
-  REPEAT
-  BEGIN GL-J @ GL-M @ < IF GL-J @ GL-PC [CHAR] * = ELSE 0 THEN WHILE 1 GL-J +! REPEAT
-  GL-J @ GL-M @ = ;
+  R-T@ OVER + GL-PE !  SWAP R-T@ OVER + GL-TE !  0 GL-SP !                          ( p t )
+  BEGIN DUP GL-TE @ < WHILE
+    OVER DUP GL-PE @ < SWAP C@ [CHAR] * = AND IF  SWAP 1+ SWAP 2DUP GL-ST ! GL-SP !
+    ELSE  DUP GL-TE @ U-CP+ GL-C !  2 PICK DUP GL-PE @ < IF GL-ITEM ELSE 0 THEN     ( p t t' p' f )
+      IF 2SWAP 2DROP SWAP ELSE  2DROP 2DROP
+        GL-SP @ ?DUP 0= IF 0 EXIT THEN  GL-ST @ GL-TE @ U-CP+ DROP DUP GL-ST !      \ the last * takes one more
+      THEN
+    THEN
+  REPEAT DROP
+  BEGIN DUP GL-PE @ < WHILE COUNT [CHAR] * <> IF DROP 0 EXIT THEN REPEAT DROP -1 ;
 
 : R-ANY-CMP ( box1 box2 --- n )   \ two items in order: texts by their bytes, numbers and decimals by value; a text and a number cannot be (786)
   OVER R-UNBOX NIP K-TEXT =  OVER R-UNBOX NIP K-TEXT =  2DUP AND IF 2DROP R-ANY>TEXT >R R-ANY>TEXT R> R-TCMP EXIT THEN
   OR IF R-ERR> ." cm: a text and a number cannot be put in order" R-ERR-NL -4001 THROW THEN
   R-ANY>NUM >R R-ANY>NUM R>  2DUP < IF 2DROP -1 ELSE > IF 1 ELSE 0 THEN THEN ;
 
-
-
-      \ an item against a number, on one scale
-
-   \ len() of an item: a record's fields counted (799)
-   \ abs() of an item (799)
 : R-ARITH ( n1 n2 op --- box )   \ op 0 + 1 - 2 * 3 / 4 %: checked (decimals gone, 923)
   CASE 0 OF R-ADD ENDOF 1 OF R-MINUS ENDOF 2 OF R-MUL ENDOF 3 OF R-DIV ENDOF >R R-MODC R> ENDCASE K-NUM R-BOX ;
 : R-ARITH-AA ( box box op --- box )   >R >R R-ANY>NUM R> R-ANY>NUM R> R-ARITH ;
-
-   \ @name of an item (799)
-
-
-   \ pop(record, key): its field's value, out (799)
-
-
-
-VARIABLE SBL-F  VARIABLE SBL-D
-
-
-
-   \ - item: its kind kept (796)
-
-
-\ ---- Showing a value (Iteration 793): a list or a record inside another, and any record, as Rill writes them -
-\ texts quoted, lists [a b], records {k: v, ...}. A list on its own stays its items with a blank between.
-VARIABLE SH-B  VARIABLE SH-N  VARIABLE SH-CAP  CREATE SH-C 1 ALLOT
-: SH-ROOM ( u --- )   SH-N @ + DUP SH-CAP @ > 0= IF DROP EXIT THEN  2* 256 MAX DUP SH-CAP !  SH-B @ ?DUP IF SWAP RESIZE ELSE ALLOCATE THEN THROW SH-B ! ;
-: SH-ADD ( a u --- )   DUP SH-ROOM  TUCK SH-B @ SH-N @ + SWAP MOVE  SH-N +! ;
-: SH-CH ( c --- )   SH-C C!  SH-C 1 SH-ADD ;
-: R-SHOW-TEXT ( t --- t' )   \ "...": \ before " and \, \n and \t for line ends and tabs
-  0 SH-N !  [CHAR] " SH-CH
-  R-T@ 0 ?DO DUP I + C@ CASE
-      [CHAR] " OF [CHAR] \ SH-CH [CHAR] " SH-CH ENDOF
-      [CHAR] \ OF [CHAR] \ SH-CH [CHAR] \ SH-CH ENDOF
-      10 OF [CHAR] \ SH-CH [CHAR] n SH-CH ENDOF
-      9 OF [CHAR] \ SH-CH [CHAR] t SH-CH ENDOF
-      DUP SH-CH
-    ENDCASE LOOP DROP
-  [CHAR] " SH-CH  SH-B @ SH-N @ R-TEXT ;
-: SH-NC? ( c --- f )   DUP [CHAR] _ = OVER [CHAR] - = OR OVER [CHAR] 0 [CHAR] 9 1+ WITHIN OR SWAP 32 OR [CHAR] a [CHAR] z 1+ WITHIN OR ;
-: SH-NAME? ( a u --- f )   \ a field name written bare: a letter or _ first, then letters, digits, _ and -
-  DUP 0= IF 2DROP 0 EXIT THEN
-  OVER C@ DUP [CHAR] _ = SWAP 32 OR [CHAR] a [CHAR] z 1+ WITHIN OR 0= IF 2DROP 0 EXIT THEN
-  0 ?DO DUP I + C@ SH-NC? 0= IF DROP 0 UNLOOP EXIT THEN LOOP DROP -1 ;
-: R-SHOW-KEY ( t --- t' )   DUP R-T@ SH-NAME? IF EXIT THEN  R-SHOW-TEXT ;
-: R-SHOW-LIST ( l --- t )   \ [a, b, c]: as Rill writes a list (commas, 802)
-  R-NEW-LIST SWAP  DUP @ 0 ?DO DUP I R-AT R-SHOW-D K-TEXT R-BOX 2 PICK R-PUSH LOOP DROP
-  S" , " R-TEXT R-JOIN  S" [" R-TEXT SWAP S" ]" R-TEXT 3 R-CONCAT ;
-: R-SHOW-REC ( r --- t )   \ {k: v, ...}
-  R-NEW-LIST SWAP
-  DUP R-KEYS @ 0 ?DO
-    DUP R-KEYS I R-AT R-ANY>TEXT R-SHOW-KEY  S" : " R-TEXT  2 PICK R-VALS I R-AT R-SHOW-D  3 R-CONCAT
-    K-TEXT R-BOX 2 PICK R-PUSH
-  LOOP DROP
-  S" , " R-TEXT R-JOIN  S" {" R-TEXT SWAP S" }" R-TEXT 3 R-CONCAT ;
-: R-SHOW ( box --- t )   \ a value as Rill writes it
-  DUP R-UNBOX NIP
-  DUP K-TEXT = IF DROP R-ANY>TEXT R-SHOW-TEXT EXIT THEN
-  DUP K-LIST = IF DROP R-UNBOX DROP R-SHOW-LIST EXIT THEN
-  K-REC = IF R-UNBOX DROP R-SHOW-REC EXIT THEN
-  R-ANY>TEXT ;
-' R-SHOW IS R-SHOW-D
-: R-CONT>TEXT ( v kind --- t )   K-LIST = IF S"  " R-TEXT R-JOIN ELSE R-SHOW-REC THEN ;
-' R-CONT>TEXT IS R-CONT>TEXT-D
 
 \ ---- glob (Iteration 786) -------------------------------------------------
 \ glob(pattern): the paths it matches, sorted - * ? [...] in any part (in the last only, 786-879); a name starting with . only for a pattern that does; . and .. never. No wildcard:
@@ -764,7 +609,7 @@ VARIABLE GB-DIR  VARIABLE GB-COMP  VARIABLE GB-OUT  VARIABLE GB-P
   DUP R-T@ GB-WILD? 0= IF DUP R-CSTR FILE-KIND IF K-TEXT R-BOX OVER R-PUSH ELSE DROP THEN EXIT THEN
   GB-SPLIT  OVER R-T@ GB-WILD? IF                   \ wildcards before the last / too (880): each directory they match
     >R RECURSE R>  OVER R-LEN 0 ?DO  OVER I R-AT R-ANY>TEXT  OVER 4 PICK GB-LIST  LOOP 2DROP
-  ELSE 2 PICK GB-LIST THEN  R-SORT ;
+  ELSE 2 PICK GB-LIST THEN  DUP R-ITEMS OVER R-LEN R-CMP<-XT @XT SORT ;
 
 \ ---- now (Iteration 783) --------------------------------------------------
 
@@ -774,10 +619,6 @@ VARIABLE GB-DIR  VARIABLE GB-COMP  VARIABLE GB-OUT  VARIABLE GB-P
 \ built in a block of the C heap kept from call to call, then made a text.
 \ f rounds half away from zero on Rill's exact decimals (Python rounds the
 \ binary float's value: the two differ only on an exact tie).
-VARIABLE FM-B  VARIABLE FM-N  VARIABLE FM-CAP  VARIABLE FM-C
-
-
-
 
 \ ---- The collector (Iteration 776) ---------------------------------------
 \ Rill's values live in the arena, which only grew. At a safe point - between two statements of
@@ -810,9 +651,7 @@ DEFER G-COPY ( a kind --- a' )
 : G-PTR-KIND-IMPL ( kind --- f )   DUP K-TEXT = OVER K-LIST = OR SWAP K-REC = OR ;
 DEFER G-PTR-KIND? ( kind --- f )   \ a kind whose value points into the arena - a runtime may add its own (855)
 ' G-PTR-KIND-IMPL IS G-PTR-KIND?
-: G-MORE-NONE ( --- ) ;
 DEFER G-MORE ( --- )   \ roots beyond the registered variables - a runtime may add its own (855)
-' G-MORE-NONE IS G-MORE
 \ The copy's depth (961): the walk is a call deeper for each level a value nests, through G-BOX alone, and
 \ once it is 16 KB of return stack below where the collection began (G-RLOW, some 250 levels) what a box
 \ holds goes on a work list instead (GW, ALLOCATEd), each copied once the roots are done, from the top again

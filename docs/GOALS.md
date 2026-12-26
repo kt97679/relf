@@ -22,7 +22,7 @@ https://github.com/kt97679/relf) working toward:
    words and suckless's: each thing does one job and does it well; what
    crosses to a person or another program is text that reads back; less
    code, its size a budget; nothing added that something already does.
-   prompts/32 is the table that checks it before anything is added
+   kit/prompts/32 is the table that checks it before anything is added
    (Iteration 982, at the owner's word).
 
 ## How this file is kept
@@ -42,12 +42,12 @@ stops describing the present - a snapshot of where things stood, a
 `attic/docs/GOALS-HISTORY.md`; the attic went at Iteration 489, and 493
 removed the last of them from here, two-thirds of the file.) How the log
 and the register below are used, and why, is
-`prompts/12-progress-log.md`.
+`kit/prompts/12-progress-log.md`.
 
 ## Open now
 
 The one current queue. Worked in order of severity
-(`prompts/13-severity-first.md`): crashes and hangs, then wrong results
+(`kit/prompts/13-severity-first.md`): crashes and hangs, then wrong results
 ordinary scripts hit, then edge cases and wording.
 
 1. **No known crashes.** The fuzzer's last findings - `printf` and
@@ -99,7 +99,7 @@ ordinary scripts hit, then edge cases and wording.
    definitions, 7.6% of an empty loop iteration's dispatches, and could
    be engine opcodes like the tiny words of CV8.md 6.4; the tree's field
    reads `X@`/`XF@`, 4.1%, could be primitives. Price each first
-   (`prompts/10-price-before-refactor.md`): a direct opcode moves the
+   (`kit/prompts/10-price-before-refactor.md`): a direct opcode moves the
    map by one (CV8.md 2.2).
 8. **`intr-at-prompt` loses a race under full-suite load** (406, again
    in 423): passes alone, fails about one verify in five on one CPU.
@@ -315,9 +315,9 @@ the account of what each gained and cost.
    Checks: `sh tests/cm/run` - the runtime's tests, the scripts (whole ones among
    them), the prompt's sessions - and again with RILL_GC_STRESS=1; in make verify as cm:passed.
 
-16. **forth-vm-evolution's copy of prompts/** lacks this library's 15-22
-   and its added items (prompts/SYNC.md lists them, and how to merge):
-   to carry there when that project next syncs.
+16. **forth-vm-evolution's copy of the prompts** lacked this library's
+   15-22. *Done*: both projects take `kit/` from one shared branch since
+   988, and `kit/README.md` says how a change travels.
 
 17. **Hybrid-native** - the subproject from 950: CV8 bytecode and native
    code in one image, the words that hold the time native, on the assembly
@@ -440,7 +440,7 @@ work begins.
    shorter code, keeping the shell's features. Open: whether it replaces
    POSIX sh as the language users write, or is an internal form the
    shell compiles sh into (see the questions below).
-   `prompts/02-escape-recall.md` applies before any candidate is named.
+   `kit/prompts/02-escape-recall.md` applies before any candidate is named.
 5. **An assembly engine on raw syscalls: no libc** - GOALS' first end
    state, deferred since phase 5 traded it for portability. `cv8.c`
    uses libc for `malloc` (`ALLOCATE`), stdio-free I/O wrappers, `fork`,
@@ -675,7 +675,7 @@ against a second reference (`dash`) before being recorded, because
 
 ### Crashes: how they are looked for here (Iteration 421)
 
-The method is `prompts/13-severity-first.md`. This project's tools for
+The method is `kit/prompts/13-severity-first.md`. This project's tools for
 it: `tools/crashfuzz.py [--seconds N]` (mutated snippets, both widths,
 crash and hang only, shrunk); `make busybox` and `make yash` print
 CRASH / HANG / wrong per failure, `YASH_KEEP=DIR` keeping yash's result
@@ -708,7 +708,7 @@ it before starting anything it could cover.
   time; reverted (373). The profile that suggests it never changes.
 - **Refactoring per-word expansion bookkeeping** - priced at ~1% by doing
   the work twice, not done (374; the method is
-  `prompts/10-price-before-refactor.md`).
+  `kit/prompts/10-price-before-refactor.md`).
 - **A field-level quoting flag for an empty quoted field** - changed
   nothing, reverted; the case is still open (359).
 - **Splitting a braced word's literal text as a region, alone** - fixes
@@ -740,7 +740,7 @@ it before starting anything it could cover.
 
 ## Method, and the evidence for it
 
-**Prompt overrides** (as `prompts/USAGE.md` asks a project to record
+**Prompt overrides** (as `kit/prompts/USAGE.md` asks a project to record
 them): `04-expert-review` and `05-reader-review` wait for the article
 about the Forth shell (End state); until it is written, nothing is
 published from this repository. `01-problem-framing`,
@@ -748,37 +748,37 @@ published from this repository. `01-problem-framing`,
 any benchmark, `02` to any design choice, and `06` to review feedback of
 any kind, the user's included.
 
-Each rule is stated once, in `prompts/`; this project's instances stay
+Each rule is stated once, in `kit/prompts/`; this project's instances stay
 here as the evidence for it.
 
 - Measure before proposing, and measure the HARNESS -
-  `prompts/03-audit-tooling.md`. Here: three wrong conclusions came
+  `kit/prompts/03-audit-tooling.md`. Here: three wrong conclusions came
   from a broken oracle - the mrsh reference shell (124), the token
   decoder (135, 141), two flattering benchmarks (140, 141).
 - Compare against something that is not this system -
-  `prompts/02-escape-recall.md`. Here: a 4x regression in the outer
+  `kit/prompts/02-escape-recall.md`. Here: a 4x regression in the outer
   interpreter survived 200 iterations of RelF-against-RelF measurement
   and was found in an afternoon by running SOD32 on the same input.
 - Check why a test passes, not just that it does -
-  `prompts/03-audit-tooling.md`. Here: `ulimit.sh` passed while `ulimit`
+  `kit/prompts/03-audit-tooling.md`. Here: `ulimit.sh` passed while `ulimit`
   did not exist (122).
 - One feature per test case. Here: a case exercising two attributes
   the fault to whichever one you were thinking about (147).
 - A session that picks up the work starts with
-  `prompts/27-session-start.md`: the baseline verify first, the
+  `kit/prompts/27-session-start.md`: the baseline verify first, the
   environment's gaps found by looking, the start message reconciled with
   the repository, and what only the message held committed (656). A
-  start message points at `prompts/INDEX.md`, not the directory: the
+  start message points at `kit/prompts/INDEX.md`, not the directory: the
   library is fetched when a prompt fires.
 - What only the user's machine can give comes back through one script,
-  `tools/pack-results.sh` (`prompts/28-round-trip.md`; its template,
-  `prompts/28-round-trip.sh`, for other projects): it applies the newest
+  `tools/pack-results.sh` (`kit/prompts/28-round-trip.md`; its template,
+  `kit/prompts/28-round-trip.sh`, for other projects): it applies the newest
   bundle from ~/Downloads by fast-forward, runs itself again if that
   changed it, cleans into a trash kept one run, measures, verifies, and
   packs one file. A question for that machine becomes a step in it (664).
 - A fix and `tests/verify --update` go in the same commit, and a changed
   line is explained before it is recorded -
-  `prompts/09-baseline-discipline.md`.
+  `kit/prompts/09-baseline-discipline.md`.
 
 ## End state (what "done" looks like)
 
@@ -959,9 +959,9 @@ where the value fits, and says so.
   at 950 so no message has to carry them): forth-vm-evolution, the lab, is
   reference only - read it, never change it, and say what relf should take;
   commits are made as Claude; a "push" is a new bundle in
-  /mnt/user-data/outputs/ (`sh tools/make-bundle.sh /mnt/user-data/outputs`),
+  /mnt/user-data/outputs/ (`sh notebook/tools/make-bundle.sh /mnt/user-data/outputs`),
   never GitHub unless the owner asks. A session starts as
-  prompts/27-session-start.md says: build, the verify detached, then read.
+  kit/prompts/27-session-start.md says: build, the verify detached, then read.
 
 - **`FORTH-STYLE.md` is the coding-practice reference.** Read it
   before writing Forth here. Every rule in it is paired with the
@@ -1020,11 +1020,11 @@ where the value fits, and says so.
   project actually had, before they were found here. When a design
   question comes up, check what bash does and why, rather than
   deriving it from scratch — and record the finding.
-- **`prompts/` is a library that outlives this project.** The user
+- **`kit/prompts/` is a library that outlives this project.** The user
   extends it and uses it in other projects, so nothing in it is removed
   here - not even a prompt this project does not cite (recorded at 497,
   after 496 audited it). When a failure here teaches something a prompt
-  would have prevented, add to the library, as `prompts/USAGE.md`'s
+  would have prevented, add to the library, as `kit/prompts/USAGE.md`'s
   "Growing the library" says.
 - **Watch for development-process wins, and raise them.** Alongside
   feature work, actively look for ways the *process* of working on

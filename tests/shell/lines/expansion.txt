@@ -1,0 +1,226 @@
+## words: parameters and their forms, quoting, splitting, substitutions - each line a script (tests/each-line); ¶ is a newline
+a=hello; echo ${a:0:2}; echo $?
+a=hello; echo ${a:2}; echo $?
+a=hello; echo ${a: -2}; echo $?
+echo ${a:}; echo $?
+echo ${}; echo $?
+echo ${ a}; echo $?
+echo ${a b}; echo $?
+echo ${1a}; echo $?
+echo ${a.b}; echo $?
+echo ${-}; echo $?
+echo ${#}; echo $?
+echo ${##}; echo $?
+echo ${#*}; echo $?
+echo ${#@}; echo $?
+echo ${#a#b}; echo $?
+echo ${#a-b}; echo $?
+echo ${?} ${$+x} ${!-y}; echo $?
+echo ${@:-x} ${*:+y}; echo $?
+echo ${@%1} ${*#p}; echo $?
+echo ${a:=1} ${1:=2}; echo $?
+echo ${3:=2}; echo $?
+echo ${a?}; echo $?
+echo ${a:?}; echo $?
+a=x; echo ${a%}; echo $?
+a='a/b/c'; echo ${a##*/} ${a%/*} ${a%%/*} ${a#*/}; echo $?
+a='a"b'; echo ${a%\"*}; echo $?
+a='x}y'; echo ${a%\}*} "${a%\}*}" "${a%'}'*}"; echo $?
+echo "${a:-"b c"}" "${a:-'b c'}" ${a:-'b c'}; echo $?
+echo ${a-${b-${c-d}}}; echo $?
+echo "${a-"${b-"c"}"}"; echo $?
+a=~; echo ${b:-~} "${b:-~}" | sed "s,$HOME,H,g"; echo $?
+echo ${b+~}x; echo $?
+echo $a_b $a"_b" ${a}_b; echo $?
+echo $1a ${1}a $10 ${10}; echo $?
+echo $; echo $?
+echo "$" "$ x" $"a"; echo $?
+echo $'a' "$'a'"; echo $?
+echo \$a \\ \" \' "\'" '\"'; echo $?
+echo a#b #c
+echo a;#b
+echo a\ b "c  d" e\	f; echo $?
+echo a""b ''"" ""; echo $?
+a="b c" d=e; echo $a$d; echo $?
+a=b c=d echo $a; echo $?
+a=1 a=2; echo $a; echo $?
+a=1; a=2 echo $a; echo $a; echo $?
+>f; ls f; echo $?
+> f echo x; cat f; echo $?
+echo x > f y; cat f; echo $?
+2>&1 echo x; echo $?
+echo a >&2 2>/dev/null; echo $?
+a=1 >f; echo $a; echo $?
+echo x > $nosuch; echo $?
+a='f g'; echo x > $a; ls; echo $?
+echo x > *; ls; echo $?
+cat < f; echo $?
+cat < f | cat; echo $?
+< f; echo $?
+f=1; echo $f > $f; cat 1; echo $?
+echo "${@:-x}" "${*:-x}"
+set --; echo "${@:-x}" ${@:-x} "${*-y}" ${@+z}
+set -- ''; echo "[${@:-x}]" "[${@-x}]" "[${@:+x}]" "[${@+x}]"
+set -- a b; echo "[${@+x}]" "[${*+x}]" "[${@:+x}]"
+set -- '' ''; echo "[${*:-x}]" "[${@:-x}]"
+set -- a b; for i in "${@:-x y}"; do echo "[$i]"; done
+set -- a b; for i in "${@:+x y}"; do echo "[$i]"; done
+set -- a b; for i in ${@:-x y}; do echo "[$i]"; done
+set -- a b; for i in "${@-x}"; do echo "[$i]"; done
+set -- a b; for i in "pre${@:-x}post"; do echo "[$i]"; done
+set -- a b; for i in "${@:?no}"; do echo "[$i]"; done
+set --; echo ${@:?no}; echo $?
+set -- a b; echo ${@:=x}; echo $?
+set --; echo ${@:=x}; echo $?
+set -- xa xb; for i in "${@#x}"; do echo "[$i]"; done
+set -- xa xb; for i in "${*#x}"; do echo "[$i]"; done
+set -- a.c b.c; echo ${@%.c}
+set -- a b; echo ${#@} ${#*} ${##}; echo "${#}x"
+set -- a b; IFS=-; echo "$*" "${*}" "${*:-z}" ${*:+q}
+set -- a b; x=$@; echo "$x"; y=$*; echo "$y"; z="$@"; echo "$z"
+set -- a b; IFS=-; x=$@; echo "$x"; y=$*; echo "$y"; z="$*"; echo "$z"
+IFS=; set -- a b; x=$*; echo "$x"; x=$@; echo "$x"
+unset IFS; set -- a b; x="$*"; echo "$x"
+case $@ in 'p1 p 2') echo y;; *) echo n;; esac
+case "$*" in 'p1 p 2') echo y;; *) echo n;; esac
+echo ${?:-x} ${#?} ${$:+x} ${-:+x} ${!:-none} ${0:+x} ${1:+x} ${9:-none}
+echo ${?%0}x ${?#1}x
+false; echo ${?} ${?#1}x
+a=abc; echo ${a#"a"} ${a#'a'} ${a#$a} ${a%"c"}
+a=abcabc; p='a*'; echo ${a#$p} ${a##$p} ${a#"$p"}
+a='[x]y'; echo ${a#[x]} ${a#'[x]'} ${a#\[x\]}
+a='a\b'; echo "${a#a\\}" "${a%\\*}" ${a#*\\}
+a=äöü; echo ${#a}
+a=; echo "${a:-d}" "${a-d}" "${a:+s}" "${a+s}"
+echo "${nosuch-"a b"}" ${nosuch-"a  b"} ${nosuch-a  b}
+echo "${nosuch-a'b}'c}"
+echo ${nosuch-'}'} ${nosuch-"}"} ${nosuch-\}}
+a=1; echo ${a:+"x y"} "${a:+x y}" ${a:+x y}
+a=1; for i in ${a:+"x y" z}; do echo "[$i]"; done
+a='x y'; for i in ${nosuch:-$a} ${nosuch:-"$a"}; do echo "[$i]"; done
+a='*'; echo ${nosuch:-$a} | wc -w; echo ${nosuch:-"$a"}
+a=b; echo ${a:=c} ${d:=e f} $d
+unset a; b=${a=x}; echo $a $b
+unset a; : ${a:=$(echo q)}; echo $a
+readonly r=1; echo ${r:=2}; echo ${q:=$r}
+a=xyz; echo ${a%%[xy]*}. ${a##[!x]*} ${a%z}
+a=a1b2; echo ${a%%[0-9]*} ${a##*[[:digit:]]}. ${a#[[:alpha:]]}
+a='a  b'; echo $a "$a" ${a}
+a='a:b:c'; IFS=:; for i in $a; do echo $i; done
+a=':a::b:'; IFS=:; set -- $a; echo $#; for i; do echo "[$i]"; done
+a=' :a : b: '; IFS=' :'; set -- $a; echo $#; for i; do echo "[$i]"; done
+IFS=x; a=1x2; echo $a "$a" ${a}x3
+a[1]=5; echo $?; echo ${a[1]}
+let x=1; echo $?
+f() { echo "$# $*"; }; f a b; f; f "" ; f "a b" c
+f() { shift; echo $1; }; f a b; echo $1
+f() { set -- x y; echo $#; }; f; echo $#
+f() { return $1; }; f 3; echo $?; f; echo $?
+f() { f2() { echo in; }; }; f; f2
+f() { x=2; }; x=1; f; echo $x; (x=3); echo $x
+f() { echo $x; }; x=1 f; x=2; f
+f() { eval "$1"; }; f 'echo $1'
+f () { echo sp; } ; f
+echo nl
+f() { :; }; f() { echo two; }; f
+f() { cat; }; echo in | f; f <<E¶here¶E
+f() { echo out; echo err >&2; } 2>/dev/null; f
+f() { exit 3; }; (f); echo $?; f; echo no
+f() { return; }; false; f; echo $?
+f() { false; return; }; f; echo $?
+f() { trap 'echo t' EXIT; }; f; echo end
+f() { local a=1; g; }; g() { echo ${a-none}; }; f; g
+f() { local a; a=5; }; a=1; f; echo $a
+f() { local a=$1 b=$2; echo "$a$b"; }; f 'x y' z
+f() { local; }; f; echo $?
+echo() { printf 'my %s\n' "$*"; }; echo a; unset -f echo; echo b
+cd() { echo mycd; }; cd /; command cd /; pwd
+test() { echo t; }; test
+echo "${a:}"; echo $?
+echo "x${}y"; echo $?
+echo ${11}; echo $?
+echo ${01}; echo $?
+echo ${a:0:2}; echo $?
+echo ${a:x}; echo $?
+echo ${#a:-b}; echo $?
+echo ${#1x}; echo $?
+echo ${#:-x}; echo $?
+echo ${#-}; echo $?
+echo ${#-x}; echo $?
+echo ${#?}; echo $?
+echo ${#?x}; echo $?
+[ ${#$} -gt 0 ]; echo $?
+echo ${#!}; echo $?
+echo ${?a}; echo $?
+echo ${$a}; echo $?
+echo ${*a}; echo $?
+echo ${@a}; echo $?
+echo ${-a}; echo $?
+echo ${!}; echo $?
+echo ${a,}; echo $?
+echo ${a/x/y}; echo $?
+echo ${a[0]}; echo $?
+echo ${%a}; echo $?
+echo ${+a}; echo $?
+echo ${:-a}; echo $?
+echo ${=a}; echo $?
+echo ${"a"}; echo $?
+echo ${'a'}; echo $?
+echo ${\a}; echo $?
+echo ${?}; echo $?
+if false; then echo ${a:0:1}; fi; echo $?
+if false; then echo ${}; fi; echo $?
+f() { echo ${a/x/y}; }; echo $?
+false && echo ${a^}; echo $?
+echo ok; echo ${a^}; echo no
+(echo ${a^}); echo $?
+echo $(echo ${a^}); echo $?
+eval 'echo ${a^}'; echo $?
+a='x y'; command command export b=$a c=$a; echo "$b$c"
+f() { local a=$1 b; b=$2; echo "$a$b"; }; f 'x y' 'z w'
+export a='*' b=*; echo "$a$b"
+touch q1 q2; export a=q*; echo "$a"
+touch q1 q2; echo a=q*; x=q*; echo "$x"
+a='b=1 c=2'; export $a; echo $b $c
+a='b c'; b=1 c=2; export $a; env | grep '^[bc]=' | sort
+export "a=x y"; echo "$a"
+export a="x y" b='z  w'; echo "$a$b"
+export a=$(echo 'x  y'); echo "$a"
+export a=`echo 'x  y'`; echo "$a"
+set -- 1 2 3; export a=$@; echo "$a"
+set -- 1 2 3; export a="$*"; echo "$a"
+a=1 export b=$a; echo "$b$a"
+a='x y'; echo b=$a
+a='x y'; b=1 c=$a export d=$a; echo "$c|$d"
+> f export a=$PWD; [ "$a" = "$PWD" ] && echo ok
+export a=$PWD > f; [ "$a" = "$PWD" ] && echo ok
+e=export; $e a='p q'; echo "$a"
+a='x y'; e=export; $e b=$a; echo "$b"
+a='x y'; \export b=$a; echo "$b"
+a='x y'; 'export' b=$a; echo "$b"
+alias e=export; a='x y'; eval 'e b=$a'; echo "$b"
+export a=; echo "[$a]"
+export a= b; echo "[$a]"
+readonly a=1 b='2 3'; echo "$a$b"; readonly | grep -c '^readonly [ab]='
+a='x y'; export b+=$a; echo $?
+a='x y'; export b$a=c; echo $?
+if a='x y' true; then export b=$a; fi; echo "[$b]"
+for i in 1; do a='p  q'; export b=$a; done; echo "$b"
+x=1; x=2 export y=$x; echo $x $y
+echo $((echo a) )
+echo $((echo a); echo b)
+echo $(( (echo a) | cat ))
+echo "x$((echo a) | cat)y"
+x=$((echo a; echo b) | wc -l); echo $x
+echo $(((1+2)*3)) $(( (1) )) $(((1)))
+echo $((1) )
+echo $((echo $((1+2))) )
+echo $((echo ")") )
+echo $((echo a)¶)
+echo `echo $((echo q) )`
+cat <<E¶$((echo a) ) $((1+1))¶E
+echo ${x:-$((echo a) )}
+echo $((echo a
+f() { echo $((echo $1) ); }; f z; f y
+echo $(((echo a) ) )
+for i in $((echo 1; echo 2) ); do echo $i; done

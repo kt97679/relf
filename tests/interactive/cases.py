@@ -44,6 +44,11 @@ CASES = [
     # dash having none - and read: no message, `after` not printed, 130.
     ("intr-forth-spin", {}, [("forth ': SPIN BEGIN 0 UNTIL ; SPIN'; echo after\n", 'nowait'), 0.5, "INTR", "echo $?\n", ("exit\n", 'nowait')]),
     ("eof-exits", {}, ["echo one\n", ("EOF", 'nowait')]),
+    # set -o ignoreeof (1008): ^D says how to leave and prompts again - ten
+    # times in a row at most, as the terminal may be gone. Recorded from
+    # this shell; dash says the same in its own words.
+    ("ignoreeof", {}, ["set -o ignoreeof\n", "EOF", "echo still $-\n", "EOF", "set +o ignoreeof\n", ("EOF", 'nowait')]),
+    ("ignoreeof-ten", {}, ["set -o ignoreeof\n"] + ["EOF"] * 10 + [("EOF", 'nowait')]),
     ("ps1-from-env", {"PS1": "P1> ", "PS2": "P2> "}, ["echo hi\n", ("exit\n", 'nowait')]),
     ("ps2-continuation", {"PS1": "P1> ", "PS2": "P2> "}, ["for i in 1\n", "do echo $i\n", "done\n", ("exit\n", 'nowait')]),
     ("empty-lines", {}, ["\n", "\n", "echo after-blanks\n", ("exit\n", 'nowait')]),

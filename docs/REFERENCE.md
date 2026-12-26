@@ -165,7 +165,8 @@ list and leaves `a` its own. `[@l]` is a new list of the same items, `$m :merge 
 
 Scope is lexical. A function - a block - sees its parameters, its own variables, the variables around
 it, and the script's top-level variables wherever they are declared: those are known from the script's
-start, though one read before its `var` has run is not yet set. A loop's variable is a new one each time round, so a block made in a loop keeps that time's
+start, and one read before its `var` has run is an error - `cm: a variable read before its var has run` -
+not an empty text (1008). A loop's variable is a new one each time round, so a block made in a loop keeps that time's
 value. `$env` is the environment, a map: `$env[HOME]` reads a name - one not set is an error, as a
 map's missing key is; `$env :get EDITOR vi` gives a default - `$env :has NAME`, `$env :keys` and `$env :count`
 as any map's; `$env :set NAME value` sets it for programs run after, and `$env :del NAME` takes it away;

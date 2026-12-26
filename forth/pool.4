@@ -210,5 +210,29 @@ VARIABLE FN-RETIRED   0 FN-RETIRED !
   REPEAT DROP
   ARENA @ ?DUP IF FREE DROP THEN  0 ARENA !  0 ARENA-END ! ;   \ once
 
+\ ---- sorting the cells of a buffer (Iteration 1008) -----------------------
+\ One Shell sort, gaps n/2, n/4 ... 1, for the shell's variables, a glob's
+\ paths and a completion's candidates. Each had its own; those of the paths
+\ and the candidates were insertion sorts, and `echo *` in a directory of
+\ 6,000 files took a second.
+VARIABLE SORT-A                          \ where the cells are
+VARIABLE SORT-GAP                        \ in bytes
+VARIABLE SORT-XT                         \ ( x1 x2 --- f ) x1 goes before x2
+: SORT ( a-addr n xt --- )
+  SORT-XT !  SWAP SORT-A !
+  DUP BEGIN 2/ DUP WHILE                 ( n gap )
+    DUP CELLS SORT-GAP !
+    2DUP ?DO
+      I CELLS SORT-A @ + DUP @ SWAP      ( x a )   \ x, moved down past all that go after it
+      BEGIN  DUP SORT-GAP @ -            ( x a a' )
+        DUP SORT-A @ U< IF 0 ELSE 2 PICK OVER @ SORT-XT @ EXECUTE THEN
+      WHILE  SWAP OVER @ SWAP !  REPEAT DROP !
+    LOOP
+  REPEAT 2DROP ;
+\ The xt is given as an offset, kept with !XT and fetched with @XT: ['] in
+\ a word compiles an address, wrong once the saved image loads elsewhere.
+: CSTR< ( c-addr1 c-addr2 --- f )   >R DUP CSTRLEN R> DUP CSTRLEN COMPARE 0< ;
+VARIABLE CSTR<-XT   ' CSTR< CSTR<-XT !XT
+
 
 BASE !

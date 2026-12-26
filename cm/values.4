@@ -137,18 +137,14 @@ VARIABLE UC-A  VARIABLE UC-U  VARIABLE UC-N  VARIABLE UC-I  VARIABLE UC-B  VARIA
 : D-SET ( x i v --- )   \ x[i] = v
   D-BOXED ROT  DUP D-KIND K-REC = IF D-REC ROT D-TEXT SWAP R-PUT EXIT THEN
   D-LIST ROT D>N R-SET ;
-\ $env a map (969): the process's environment, what setenv gave it and del took from it over it - made each time
-\ a map's operation, a print or merge wants it. Its $env[NAME] reads the name alone, as it did
+\ $env a map (969): the process's environment, made a map each time a map's operation, a print or merge wants it.
+\ Its $env[NAME] reads the name alone, as it did
 VARIABLE EV-A  VARIABLE EV-U
 : ENV-ADD ( m c-addr u --- m )   \ NAME=value, its entry; none without its =
   2DUP [CHAR] = SCAN DUP 0= IF 2DROP 2DROP EXIT THEN
   1 /STRING EV-U ! EV-A !  EV-U @ 1+ -  R-TEXT K-TEXT R-BOX  OVER SWAP  EV-A @ EV-U @ R-TEXT K-TEXT R-BOX  D-SET ;
 : ENV>MAP ( --- item )
   R-NEW-RECORD K-REC R-BOX
-  0 BEGIN DUP ENV-AT ?DUP WHILE  DUP CSTRLEN ROT >R ENV-ADD R> 1+  REPEAT DROP
-  SE-N @ 0 ?DO  I CELLS SE-A + @ DUP CSTRLEN  OVER SE-UNSET? IF
-      8 /STRING R-TEXT K-TEXT R-BOX  2DUP SWAP D-IN D-TRUE? IF OVER SWAP D-DEL ELSE DROP THEN
-    ELSE ENV-ADD THEN  LOOP ;
+  0 BEGIN DUP ENV-AT ?DUP WHILE  DUP CSTRLEN ROT >R ENV-ADD R> 1+  REPEAT DROP ;
 ' ENV>MAP IS D-ENV-MAP
-: ENV-SET? ( t --- f )   \ env[NAME] set - by setenv, or the process's and not taken away
-  DUP R-T@ SE-FIND DUP 0< IF DROP R-CSTR GETENV 0<> EXIT THEN  NIP CELLS SE-A + @ SE-UNSET? 0= ;
+: ENV-SET? ( t --- f )   R-CSTR GETENV 0<> ;   \ $env[NAME] set

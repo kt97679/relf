@@ -33,6 +33,9 @@ VARIABLE MFP                                       \ the main frame's, a script'
 \ ---- upvalues: a captured variable's cell, shared by its frame and the blocks that captured it ----
 : UPV-NEW ( item --- upv )   1 CELLS R-ALLOT  TUCK !  K-UPV R-BOX ;
 : UPV@ ( upv --- item )   CELL+ @ @ ;
+: ?SET ( item|upv --- item|upv )   \ a variable whose var may not have run (1008): read before it, after a && or ||, or
+  DUP 0= IF S" cm: a variable read before its var has run" R-FAIL THEN ;   \ on a prompt's line that failed. Its slot is
+  \ 0: `echo` had printed none, and a captured one faulted. The front end asks where it cannot know (READ$)
 : UPV! ( item upv --- )   CELL+ @ ! ;
 
 \ ---- blocks: code and what it captured; run with its captures at hand ----

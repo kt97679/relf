@@ -91,7 +91,7 @@ globbing it, removing quotes from it. Part 2 starts there.
 A design, not an implementation: what it is, how it reads, what it
 removes, and what is still open. Where an idea echoes an existing shell
 it says so; nothing here has yet been checked for novelty against the
-literature (`prompts/02-escape-recall.md` comes before any such claim
+literature (`kit/prompts/02-escape-recall.md` comes before any such claim
 goes into the article).
 
 ### The five decisions
@@ -288,7 +288,7 @@ data flowing - a command is a value until it is used, and then a
 stream - and a shell's work is mostly plumbing streams together. The
 name is also four letters, like `bash` and `dash`, pleasant to type
 as a command, and not, as far as I know, the name of a well-known
-language - unchecked; `prompts/02` comes first if it ever matters. It
+language - unchecked; `kit/prompts/02` comes first if it ever matters. It
 is a working name, and costs nothing to change today.
 
 ### What writing the grammar changed

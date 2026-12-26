@@ -28,14 +28,15 @@
 11 CONSTANT T-UNTIL     \ fields: redirs, cond, body
 12 CONSTANT T-FOR       \ fields: redirs, name, words (0: "$@"), body
 13 CONSTANT T-CASE      \ fields: redirs, word, vec of items
-14 CONSTANT T-CASEITEM  \ fields: vec of patterns, body (0: none)
+14 CONSTANT T-CASEITEM  \ fields: vec of patterns, body (0: none), whether it goes on into the next
 15 CONSTANT T-FUNCDEF   \ fields: redirs, name, body
 16 CONSTANT T-REDIR     \ fields: fd (-1: default), op, word, here-doc text
 
 \ SIMPLE item tags
-0 CONSTANT I-ASSIGN
-1 CONSTANT I-WORD
+0 CONSTANT I-WORD
+1 CONSTANT I-ASSIGN
 2 CONSTANT I-REDIR
+4 CONSTANT I-DECL        \ export's, readonly's or local's NAME=value: expanded as an assignment is (1008)
 
 \ word flags
 1 CONSTANT WF-QUOTED     \ some part is quoted or escaped
@@ -129,11 +130,16 @@ VARIABLE VERBOSE-FROM   \ where the line just read begins in STDIN-TEXT
   OPT-VERBOSE @ 0= IF EXIT THEN
   STDIN-TEXT VERBOSE-FROM @ +  SRC-LEN @ VERBOSE-FROM @ -  ERR-TYPE ;
 
+VARIABLE EOFS   \ the ends of input in a row under set -o ignoreeof
 : EDIT-LINE ( --- f )   \ one edited line, into the source buffer
   0 TERM-RAW DROP
   ED-LINE                                    ( c-addr u flag )
   0 TERM-RESTORE DROP
-  0= IF 2DROP -1 SRC-EOF? ! 0 EXIT THEN      ( c-addr u )
+  IF 0 EOFS ! ELSE                           ( c-addr u )
+    \ an empty line instead, ten times in a row at most: the terminal may be gone
+    1 EOFS +!  OPT-IGNOREEOF @ EOFS @ 11 < AND 0= IF 2DROP -1 SRC-EOF? ! 0 EXIT THEN
+    DROP 0  S" shell: use exit to leave the shell" ERR-TYPE ERR-NL
+  THEN
   DUP SRC-LEN @ + 2 + ENSURE-BUFFER STDIN-TEXT
   DUP >R  STDIN-TEXT SRC-LEN @ +  SWAP MOVE  \ the length stays on R
   \ Blank, not empty (Iteration 567): a line of spaces made the next
@@ -237,6 +243,7 @@ VARIABLE VERBOSE-FROM   \ where the line just read begins in STDIN-TEXT
 9 CONSTANT OP-LESS      10 CONSTANT OP-GREAT     11 CONSTANT OP-DGREAT
 12 CONSTANT OP-LESSAND  13 CONSTANT OP-GREATAND  14 CONSTANT OP-LESSGREAT
 15 CONSTANT OP-DLESS    16 CONSTANT OP-DLESSDASH 17 CONSTANT OP-CLOBBER
+18 CONSTANT OP-SEMIAND  \ ;& - a case item that goes on into the next (POSIX.1-2024; 1008)
 
 VARIABLE TK-KIND
 VARIABLE TK-OP
@@ -298,6 +305,7 @@ DEFER PARSE-SUBLIST   \ for $(...): parse a compound list up to `)`
 17 CONSTANT EV-TRIM-PRE-LONG
 18 CONSTANT EV-TRIM-SUF
 19 CONSTANT EV-TRIM-SUF-LONG
+20 CONSTANT EV-BAD         \ no form of the shell's, ${a/x/y}, ${}: an error if it is expanded (1008)
 
 \ ENC-TILDE's position byte: the expander expands the first always, the
 \ others only in an assignment word
@@ -480,33 +488,6 @@ VARIABLE DSQ-N
   R> SCAN-IN-DQ? !
   ENC-END ENC-CODE, ;
 
-: SCAN-ARITH ( --- )      \ at $((: to past the matching ))
-  3 SRC-SKIP
-  ENC-ARITH ENC-CODE,  -1 ENC-COMPLEX? !
-  \ The expression is encoded like a word (Iteration 286): POSIX expands
-  \ parameters and command substitutions in it before it is evaluated,
-  \ and it used to reach the evaluator as written.
-  2
-  BEGIN
-    0 SRC-C
-    DUP -1 = IF DROP S" unterminated arithmetic expansion" SYNTAX THEN
-    DUP 40 = IF DROP 1+ 40 ENC-LIT, 1 SRC-SKIP ELSE
-    DUP 41 = IF DROP 1- DUP 1 > IF 41 ENC-LIT, THEN 1 SRC-SKIP ELSE
-    DUP 36 = IF DROP SCAN-DOLLAR ELSE
-    DUP 39 = IF DROP SCAN-SQUOTE ELSE
-    DUP 34 = IF DROP SCAN-DQUOTE ELSE
-    96 = IF SCAN-BACKQUOTE ELSE
-      \ a line continuation inside the expression is not part of it
-      0 SRC-C 92 = 1 SRC-C 10 = AND IF
-        2 SRC-SKIP
-      ELSE
-        0 SRC-C ENC-LIT, 1 SRC-SKIP
-      THEN
-    THEN THEN THEN THEN THEN THEN
-    DUP 0=
-  UNTIL DROP
-  ENC-END ENC-CODE, ;
-
 : SCAN-CMDSUB ( --- )     \ at $(: parse the contents, to past the )
   2 SRC-SKIP
   ENC-SUB-BEGIN
@@ -550,6 +531,41 @@ VARIABLE DSQ-N
   -1 ENC-MUTE +!
   ENC-SUB-END ;
 
+: SCAN-ARITH ( --- )      \ at $((: to past the matching ))
+  \ ... or, where a ) comes that no second one follows, a command
+  \ substitution that begins with a subshell, `$((echo a) | cat)`: the
+  \ source is taken up again from the $ (XCU 2.6.3; an error until 1008)
+  SRC-POS @ >R  SRC-LINE @ >R  ENC# @ >R  ENC-SUBS @ >R  ENC-COMPLEX? @ >R
+  3 SRC-SKIP
+  ENC-ARITH ENC-CODE,  -1 ENC-COMPLEX? !
+  \ The expression is encoded like a word (Iteration 286): POSIX expands
+  \ parameters and command substitutions in it before it is evaluated,
+  \ and it used to reach the evaluator as written.
+  2
+  BEGIN
+    0 SRC-C
+    DUP -1 = IF DROP S" unterminated arithmetic expansion" SYNTAX THEN
+    DUP 40 = IF DROP 1+ 40 ENC-LIT, 1 SRC-SKIP ELSE
+    DUP 41 = IF DROP 1-
+      DUP 1 = IF 1 SRC-C 41 <> IF
+        DROP  R> ENC-COMPLEX? !  R> ENC-SUBS !  R> ENC# !  R> SRC-LINE !  R> SRC-POS !  SCAN-CMDSUB EXIT
+      THEN THEN
+      DUP 1 > IF 41 ENC-LIT, THEN 1 SRC-SKIP ELSE
+    DUP 36 = IF DROP SCAN-DOLLAR ELSE
+    DUP 39 = IF DROP SCAN-SQUOTE ELSE
+    DUP 34 = IF DROP SCAN-DQUOTE ELSE
+    96 = IF SCAN-BACKQUOTE ELSE
+      \ a line continuation inside the expression is not part of it
+      0 SRC-C 92 = 1 SRC-C 10 = AND IF
+        2 SRC-SKIP
+      ELSE
+        0 SRC-C ENC-LIT, 1 SRC-SKIP
+      THEN
+    THEN THEN THEN THEN THEN THEN
+    DUP 0=
+  UNTIL DROP  R> R> R> R> R> 2DROP 2DROP DROP
+  ENC-END ENC-CODE, ;
+
 : SPECIAL-PARAM? ( c --- f )   \ NAME-CHAR? comes from shell.4
   DUP 64 = OVER 42 = OR OVER 35 = OR OVER 63 = OR OVER 36 = OR
   OVER 33 = OR SWAP 45 = OR ;
@@ -588,15 +604,17 @@ VARIABLE DSQ-N
     THEN
   0= UNTIL ;
 
-: SCAN-BRACE-NAME ( --- )   \ ${ ... : the name, or a special parameter
+: SCAN-BRACE-NAME ( --- bad? )   \ ${ ... : the name, a number, or a special parameter - bad? none of them (1008)
   SKIP-CONTINUATIONS
   0 SRC-C SPECIAL-PARAM? IF
     0 SRC-C DUP 64 = OVER 42 = OR IF WF-AT-PARAM TK-FLAGS @ OR TK-FLAGS ! THEN
-    ENC-C, 1 SRC-SKIP EXIT
+    ENC-C, 1 SRC-SKIP  0 EXIT
   THEN
+  0 SRC-C 48 - 10 U< >R  0 0                              ( n bad? )
   BEGIN SKIP-CONTINUATIONS 0 SRC-C DUP -1 <> SWAP NAME-CHAR? AND WHILE
+    R@ IF 0 SRC-C 48 - 10 U< 0= OR THEN  SWAP 1+ SWAP     \ ${1a}
     0 SRC-C ENC-C, 1 SRC-SKIP
-  REPEAT ;
+  REPEAT  R> DROP  SWAP 0= OR ;
 
 : SCAN-BRACE-OP ( --- op )   \ the operator after the name, or EV-PLAIN
   SKIP-CONTINUATIONS
@@ -612,7 +630,7 @@ VARIABLE DSQ-N
     DUP 61 = IF DROP 1 SRC-SKIP EV-ASSIGN EV-COLON + EXIT THEN
     DUP 63 = IF DROP 1 SRC-SKIP EV-ERROR EV-COLON + EXIT THEN
     43 = IF 1 SRC-SKIP EV-ALT EV-COLON + EXIT THEN
-    EV-DEFAULT EV-COLON + EXIT                         \ ${x:} - as ${x:-}
+    EV-BAD EXIT                                        \ ${x:}, ${x:0:2}
   THEN
   0 SRC-C
   DUP 45 = IF DROP 1 SRC-SKIP EV-DEFAULT EXIT THEN
@@ -627,7 +645,7 @@ VARIABLE DSQ-N
     1 SRC-SKIP  SKIP-CONTINUATIONS
     0 SRC-C 37 = IF 1 SRC-SKIP EV-TRIM-SUF-LONG ELSE EV-TRIM-SUF THEN EXIT
   THEN
-  EV-PLAIN ;
+  EV-BAD ;
 
 : SCAN-BRACE ( --- )      \ at ${: to past the matching }
   2 SRC-SKIP
@@ -653,15 +671,16 @@ VARIABLE DSQ-N
   OVER 35 = OR SWAP 37 = OR
   2 SRC-C 125 <> AND
   1 SRC-C 58 =  2 SRC-C DUP 43 = OVER 45 = OR OVER 61 = OR SWAP 63 = OR  AND  OR
-  0= AND IF
-    1 SRC-SKIP  EV-LENGTH ENC-C,  SCAN-BRACE-NAME  0 ENC-C,
-    0 SRC-C 125 = IF 1 SRC-SKIP THEN EXIT
-  THEN
+  0= AND DUP IF 1 SRC-SKIP THEN           ( length? )
   \ the operator is only known after the name, so the name is written to
   \ one side and the operator byte goes in first
   ENC# @ >R  0 ENC-C,                     \ the operator's place
-  SCAN-BRACE-NAME
-  SCAN-BRACE-OP DUP R> ENC-BUF + C!       ( op )
+  SCAN-BRACE-NAME SWAP                    ( bad? length? )
+  IF SKIP-CONTINUATIONS 0 SRC-C 125 = IF EV-LENGTH ELSE EV-BAD THEN ELSE SCAN-BRACE-OP THEN
+  \ A form the shell has not was a syntax error when read, or taken for something else: `${a:0:2}` was
+  \ ${a:-0:2}, `${#a-b}` the length and then `-b}`. It is an error when expanded, as dash has it, so a
+  \ script with bash's forms behind a test of $BASH_VERSION runs (1008).
+  SWAP IF DROP EV-BAD THEN  DUP R> ENC-BUF + C!       ( op )
   \ Inside double quotes a single quote is literal text in a VALUE word
   \ - `"${x:+'b c' d}"` is one field with the quotes in it - while in a
   \ trim PATTERN it still quotes, so `"${x##*'*'}"` matches a literal
@@ -669,9 +688,9 @@ VARIABLE DSQ-N
   \ the value operators are below EV-TRIM-PRE, with or without their
   \ colon; masking the colon off first mapped the trims into that range
   DUP EV-TRIM-PRE < SCAN-IN-DQ? @ AND BRACE-VALUE-WORD? !
-  DUP EV-PLAIN <> OVER EV-LENGTH <> AND IF -1 ENC-COMPLEX? ! THEN
+  DUP EV-LENGTH > IF -1 ENC-COMPLEX? ! THEN
   0 ENC-C,                                \ the name's end
-  EV-PLAIN <> IF                          \ a word follows, up to the }
+  EV-LENGTH > IF                          \ a word follows, up to the }
     \ A `~` at the START of that word is a tilde prefix, as it is at the
     \ start of any other word: `HOME=/foo; echo ${a-~}` prints /foo in
     \ dash and bash, and printed `~` here (Iteration 381). Inside double
@@ -877,7 +896,7 @@ VARIABLE OP-LA3  \ ... and of a third, for `<<-`
   K-OP TK-KIND !
   OP-LA-INIT
   0 SRC-C OP-LA @ SRC-C
-  OVER 59 = IF NIP 59 = IF OP-DSEMI 2 ELSE OP-SEMI 1 THEN ELSE
+  OVER 59 = IF NIP DUP 59 = IF DROP OP-DSEMI 2 ELSE 38 = IF OP-SEMIAND 2 ELSE OP-SEMI 1 THEN THEN ELSE
   OVER 38 = IF NIP 38 = IF OP-AND 2 ELSE OP-AMP 1 THEN ELSE
   OVER 124 = IF NIP 124 = IF OP-OR 2 ELSE OP-PIPE 1 THEN ELSE
   OVER 40 = IF 2DROP OP-LPAREN 1 ELSE
@@ -1221,6 +1240,7 @@ VARIABLE MSG#
 : EXPECT-OP ( op c-addr u --- )   ROT OP? IF 2DROP NEXT ELSE SYNTAX THEN ;
 
 
+: ITEM-END? ( --- f )   OP-DSEMI OP? OP-SEMIAND OP? OR ;   \ the end of a case item, ;; or ;&
 : CLOSER? ( --- f )   \ a token that ends a compound list
   \ An alias may expand to a reserved word, and `}` after a `;` is in
   \ command position, so `alias c='}'` closes a group (XCU 2.3.1).
@@ -1228,7 +1248,7 @@ VARIABLE MSG#
   \ so the closer was tested before it (Iteration 388). Deferred
   \ because EXPAND-ALIASES is defined further down.
   EXPAND-ALIASES-CALL
-  K-EOF KIND? OP-RPAREN OP? OR OP-DSEMI OP? OR IF -1 EXIT THEN
+  K-EOF KIND? OP-RPAREN OP? OR ITEM-END? OR IF -1 EXIT THEN
   S" then" KW? S" else" KW? OR S" elif" KW? OR S" fi" KW? OR
   S" do" KW? OR S" done" KW? OR S" esac" KW? OR S" }" KW? OR ;
 
@@ -1508,7 +1528,15 @@ VARIABLE JOIN#
 \ ---- simple commands ----
 VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
 
-: SIMPLE-ITEM ( words --- words' done? )
+\ What was read of the command: 0 no name yet, 1 its name, and the words after it are words, 2 `command`, the name
+\ still to come, 3 a declaration utility's: export, readonly - POSIX.1-2024 - or local, as dash has it. Their
+\ NAME=value words are assignments in all but name: `a='x y'; export b=$a` gave b x, and a word y (1008).
+: SI-STATE ( word state --- word state' )
+  DUP 1 AND IF EXIT THEN  DROP  DUP 0 F@ TSTR
+  S" command" 2 PICK STR0= IF DROP 2 EXIT THEN
+  S" export" 2 PICK STR0=  S" readonly" 3 PICK STR0= OR  S" local" 3 PICK STR0= OR NIP  IF 3 ELSE 1 THEN ;
+
+: SIMPLE-ITEM ( state --- state' done? )
   ALIAS-NEXT? @ IF
     PEEK TK-START @ ALIAS-NEXT-AT @ < 0= IF 0 ALIAS-NEXT? ! EXPAND-ALIASES THEN
   THEN
@@ -1524,8 +1552,10 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
   PEEK
   REDIR-START? IF -1 SI-PREFIX? ! I-REDIR >VEC PARSE-REDIRECT >VEC 0 EXIT THEN
   K-WORD KIND? 0= IF -1 EXIT THEN
-  DUP 0= ASSIGN-TOKEN? AND IF -1 SI-PREFIX? ! I-ASSIGN ELSE 1+ I-WORD THEN
-  >VEC TOKEN-WORD >VEC NEXT 0 ;
+  ASSIGN-TOKEN? IF
+    DUP 0= IF -1 SI-PREFIX? !  I-ASSIGN >VEC TOKEN-WORD >VEC NEXT 0 EXIT THEN
+    DUP 3 = IF I-DECL ELSE I-WORD THEN
+  ELSE I-WORD THEN  >VEC  TOKEN-WORD SWAP SI-STATE SWAP >VEC  NEXT 0 ;
 
 : HAS-REDIR? ( items --- f )   \ any redirection among a simple command's items
   0 SWAP DUP V# 0 ?DO
@@ -1535,7 +1565,7 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
 : PARSE-SIMPLE ( first-word | 0 --- node )
   SRC-LINE @ >R                              \ where it begins, for $LINENO
   VEC-MARK SWAP                              ( base first )
-  ?DUP IF I-WORD >VEC >VEC 1 ELSE 0 THEN     ( base words )
+  ?DUP IF I-WORD >VEC  0 SI-STATE SWAP >VEC ELSE 0 THEN     ( base state )
   0 SI-PREFIX? !
   BEGIN SIMPLE-ITEM UNTIL DROP               ( base )
   \ An alias may expand to nothing at all - `alias a=` and then a line
@@ -1630,9 +1660,9 @@ VARIABLE SI-PREFIX?   \ an assignment or redirection came before this word
   VEC>                                      ( pats )
   OP-RPAREN S" expected ')' after a pattern" EXPECT-OP
   LINEBREAK
-  OP-DSEMI OP? S" esac" KW? OR IF 0 ELSE -1 PARSE-COMPOUND-LIST THEN
-  T-CASEITEM 2 NODE  TUCK 1 F!  TUCK 0 F!
-  OP-DSEMI OP? IF NEXT LINEBREAK ELSE
+  ITEM-END? S" esac" KW? OR IF 0 ELSE -1 PARSE-COMPOUND-LIST THEN
+  T-CASEITEM 3 NODE  TUCK 1 F!  TUCK 0 F!  OP-SEMIAND OP? OVER 2 F!
+  ITEM-END? IF NEXT LINEBREAK ELSE
     S" esac" KW? 0= IF S" expected ';;' or 'esac'" SYNTAX THEN
   THEN ;
 
@@ -1716,6 +1746,7 @@ VARIABLE PE-N
   DUP EV-TRIM-PRE-LONG = IF DROP S" ##" TYPE EXIT THEN
   DUP EV-TRIM-SUF = IF DROP S" %" TYPE EXIT THEN
   DUP EV-TRIM-SUF-LONG = IF DROP S" %%" TYPE EXIT THEN
+  DUP EV-BAD = IF DROP S" bad" TYPE EXIT THEN
   DUP EV-COLON AND IF S" :" TYPE THEN
   EV-COLON 1- AND
   DUP EV-DEFAULT = IF DROP 45 EMIT EXIT THEN
@@ -1983,9 +2014,10 @@ VARIABLE XP-NAME          \ where the name is, in the encoding
 : XE-C ( --- c )        XE-P @ C@ ;
 
 DEFER XE-LIT-REGION ( c-addr u --- )   \ literal text as a region: below
+: XE-RUN ( --- )   \ XR-START and XE-P round the bytes up to the next control byte
+  XE-P @ DUP XR-START !  XE-END @ OVER - ENC-CTL SCAN DROP XE-P ! ;
 : XE-LIT-RUN ( --- )   \ the literal bytes up to the next control byte
-  XE-P @ XR-START !
-  BEGIN XE-P @ XE-END @ < IF XE-C ENC-CTL <> ELSE 0 THEN WHILE 1 XE-P +! REPEAT
+  XE-RUN
   XE-IN-WORD? @ IF
     \ A substituted word is an expansion result: split, literal text
     \ too. As a REGION, like the expansions beside it, so XE-SPLIT
@@ -2008,8 +2040,7 @@ DEFER XE-LIT-REGION ( c-addr u --- )   \ literal text as a region: below
   THEN THEN ;
 
 : XE-QUOTED-RUN ( --- )   \ inside '...': literal to the run's end
-  XE-P @ XR-START !
-  BEGIN XE-P @ XE-END @ < IF XE-C ENC-CTL <> ELSE 0 THEN WHILE 1 XE-P +! REPEAT
+  XE-RUN
   PATTERN-CAPTURE? @ IF
     XE-P @ XR-START @ ?DO I C@ EMIT-QUOTED LOOP
   ELSE
@@ -2065,44 +2096,20 @@ VARIABLE XE-REG-START
 
 : XE-REGION-BEGIN ( --- )
   TOK-OUT @ OUT-BASE - XE-REG-START ! ;
-VARIABLE XM-CH
-VARIABLE XM-A
-VARIABLE XM-U
-: XE-MARK-DASH ( char --- )   \ marked, but not a reason to glob
-  XM-CH !
-  XM-A @ XM-U @
-  BEGIN DUP WHILE
-    2DUP XM-CH @ SCAN                         ( a u a2 u2 )
-    DUP 0= IF
-      2DROP 2DROP 0 0
-    ELSE
-      OVER OUT-BASE - GLOB-MARK-DASH
-      SWAP 1+ SWAP 1-
-      2SWAP 2DROP
-    THEN
-  REPEAT 2DROP ;
-
-: XE-MARK-CHAR ( char --- )   \ every one of them in the region, by SCAN
-  XM-CH !
-  XM-A @ XM-U @
-  BEGIN DUP WHILE
-    2DUP XM-CH @ SCAN                         ( a u a2 u2 )
-    DUP 0= IF
-      2DROP 2DROP 0 0
-    ELSE
-      OVER OUT-BASE - GLOB-MARK-OFF
-      SWAP 1+ SWAP 1-
-      2SWAP 2DROP
-    THEN
-  REPEAT 2DROP ;
+: XE-MARK ( c-addr u char --- c-addr u )   \ every one of them in the text, by SCAN
+  >R 2DUP BEGIN R@ SCAN DUP WHILE
+    OVER OUT-BASE - GLOB-MARK-AT
+    R@ 42 = R@ 63 = OR R@ 91 = OR IF 1 GLOB-META# +! THEN    \ * ? [ make the word a pattern
+    1 /STRING
+  REPEAT 2DROP R> DROP ;
 : XE-MARK-PATTERNS ( from to --- )
-  OVER - DUP 0= IF 2DROP EXIT THEN
-  XM-U !  OUT-BASE + XM-A !
-  42 XE-MARK-CHAR  63 XE-MARK-CHAR  91 XE-MARK-CHAR
+  TOKEN-IS-ASSIGN-PREFIX? IF 2DROP EXIT THEN
+  OVER - DUP 0= IF 2DROP EXIT THEN  SWAP OUT-BASE + SWAP
+  42 XE-MARK  63 XE-MARK  91 XE-MARK
   \ `-` and `]` are marked here too, so an unquoted expansion's dash is
   \ a live range - `x=-9; echo f[0$x]` is `f[0-9]` - while a quoted one
-  \ stays a member (Iteration 370). They go through GLOB-MARK-DASH,
-  \ which does not count them as a reason to expand the word.
+  \ stays a member (Iteration 370). They do
+  \ not count as a reason to expand the word.
   \ A backslash is marked the same way: live in a pattern, where it
   \ escapes the next character, but no reason to glob (Iteration 428;
   \ shell.4's GLOB-MARK-BACKSLASH is the per-character path).
@@ -2110,8 +2117,7 @@ VARIABLE XM-U
   \ live one must be told apart from a quoted one, and no mark was ever
   \ recorded for them either way (Iteration 463, busybox
   \ ash-quoting/quoted_punct).
-  45 XE-MARK-DASH  93 XE-MARK-DASH  92 XE-MARK-DASH
-  33 XE-MARK-DASH  94 XE-MARK-DASH ;
+  45 XE-MARK  93 XE-MARK  92 XE-MARK  33 XE-MARK  94 XE-MARK  2DROP ;
 
 : XE-REGION-END ( --- )
   TOK-OUT @ OUT-BASE - XE-REG-START @ = IF EXIT THEN
@@ -2156,7 +2162,7 @@ VARIABLE XSK-WORD?   \ the parameter being skipped has a word of its own
       DUP ENC-SQ = OVER ENC-DQ = OR OVER ENC-ARITH = OR OVER ENC-TILDE = OR IF DROP R> 1+ >R ELSE
       DUP ENC-VAR = IF
         DROP 1 XE-P +!                       \ the operator byte
-        XE-C DUP EV-PLAIN <> SWAP EV-LENGTH <> AND XSK-WORD? !
+        XE-C EV-LENGTH > XSK-WORD? !
         BEGIN XE-P @ XE-END @ < IF XE-C ELSE 0 THEN WHILE 1 XE-P +! REPEAT
         \ ... to the name's NUL, which the common step below skips. This
         \ skipped it here too, and the common step then took the first
@@ -2249,9 +2255,33 @@ VARIABLE XP-VAL
   DUP 33 = IF DROP BG-PID @ ?DUP IF SP-NUMBER ELSE 0 THEN EXIT THEN
   DROP 0 ;
 
+: XP-ALL? ( --- f )   \ the parameter is @ or *
+  XP-NAME @ C@ DUP 64 = SWAP 42 = OR ;
+: XP-EMIT ( --- )   \ its value, or for @ and * all the parameters
+  XP-ALL? IF XP-NAME @ C@ 64 = EMIT-ALL-POS-PARAMS ELSE XP-VAL @ XE-VALUE THEN ;
+: XP-FAIL-AS ( c-addr u before n --- )   \ an expansion error, the parameter's name between the two: a script ends
+  ERR-TYPE  XP-NAME @ ERR-CSTR  ERR-TYPE  ERR-NL
+  -1 UNSET-FATAL? !  -1 EXPANSION-FAILED? ! ;
+: XP-FAIL ( c-addr u --- )   S" shell: " XP-FAIL-AS ;
+
+: XP-TRIMMED ( c-addr --- )   \ a value less what the pattern in XW-BUF matches of it
+  XP-VAL !  XW-BUF XW-LEN @  XP-VAL @ DUP CSTRLEN
+  XP-OP @ EV-TRIM-SUF < 0=  XP-OP @ 1 AND 0<>
+  FIND-TRIM-LEN                                      ( match-len | -1 )
+  DUP -1 = IF  DROP XP-VAL @ XE-VALUE EXIT  THEN
+  XP-OP @ EV-TRIM-SUF < 0= IF
+    XP-VAL @ DUP CSTRLEN ROT - XE-VALUE-N
+  ELSE
+    XP-VAL @ OVER + SWAP XP-VAL @ CSTRLEN SWAP - XE-VALUE-N
+  THEN ;
+' XP-TRIMMED IS EAP-TRIMMED
+
 : XE-PARAM-OP ( --- )   \ the operator forms: defaults, assign, error, trims
-  XP-NAME @ LOOKUP-VAR XP-VAL !               \ the name is in the encoding
-  XP-VAL @ 0= IF XP-NAME @ SPECIAL-PARAM-VALUE XP-VAL ! THEN
+  XP-OP @ EV-BAD = IF XE-SKIP-WORD  S" ...}: bad substitution" S" shell: ${" XP-FAIL-AS EXIT THEN
+  \ $@ and $* had no value here, so `${@:-x}` was x whatever the parameters were (1008): unset with none, empty
+  \ with one that is, and else as set as can be - any text not empty stands for them, XP-EMIT gives them
+  XP-ALL? IF POS-PARAM-COUNT @ DUP IF 1 = IF 0 POS-PARAM-SLOT ELSE XP-NAME @ THEN THEN  ELSE
+    XP-NAME @ LOOKUP-VAR ?DUP 0= IF XP-NAME @ SPECIAL-PARAM-VALUE THEN  THEN  XP-VAL !   \ the name is in the encoding
   XP-OP @ EV-TRIM-PRE < IF                   \ - = ? + , with or without :
     XP-OP @ EV-COLON AND IF
       \ unset or empty counts. ?DUP left the 0 here when it was unset,
@@ -2265,7 +2295,7 @@ VARIABLE XP-VAL
       DROP IF XE-SKIP-WORD ELSE XE-WORD-INLINE THEN EXIT
     THEN
     DUP EV-DEFAULT = IF
-      DROP IF XE-WORD-INLINE ELSE XE-SKIP-WORD XP-VAL @ XE-VALUE THEN EXIT
+      DROP IF XE-WORD-INLINE ELSE XE-SKIP-WORD XP-EMIT THEN EXIT
     THEN
     DUP EV-ASSIGN = IF
       DROP IF
@@ -2274,54 +2304,39 @@ VARIABLE XP-VAL
         \ a variable called `1` here (Iteration 434, yash param-p.tst:198
         \ and :202).
         XP-NAME @ C@ DUP NAME-CHAR? SWAP 48 - 10 U< 0= AND 0= IF
-          XE-SKIP-WORD
-          S" shell: " ERR-TYPE XP-NAME @ ERR-CSTR S" : bad variable name" ERR-TYPE ERR-NL
-          -1 UNSET-FATAL? !  -1 EXPANSION-FAILED? !  EXIT
+          XE-SKIP-WORD  S" : bad variable name" XP-FAIL EXIT
         THEN
         0 XE-WORD-ASIDE-SAFE
         XP-NAME @ XW-BUF SET-SHVAR
         XW-BUF XE-VALUE
-      ELSE XE-SKIP-WORD XP-VAL @ XE-VALUE THEN EXIT
+      ELSE XE-SKIP-WORD XP-EMIT THEN EXIT
     THEN
     EV-ERROR = IF
       IF
         0 XE-WORD-ASIDE-SAFE
-        S" shell: " ERR-TYPE XP-NAME @ ERR-CSTR S" : " ERR-TYPE
-        XW-LEN @ IF XW-BUF ERR-CSTR ELSE S" parameter not set" ERR-TYPE THEN
-        ERR-NL
         \ `${x?}` ends a non-interactive shell, as `set -u` does (XCU
         \ 2.6.2). This reported the error and carried on, so a script
         \ using it as a guard ran everything after it (Iteration 376).
-        -1 UNSET-FATAL? !
-        -1 EXPANSION-FAILED? !
-      ELSE XE-SKIP-WORD XP-VAL @ XE-VALUE THEN
+        XW-LEN @ IF  S" shell: " ERR-TYPE XP-NAME @ ERR-CSTR S" : " ERR-TYPE  XW-BUF ERR-CSTR ERR-NL
+          -1 UNSET-FATAL? !  -1 EXPANSION-FAILED? !
+        ELSE S" : parameter not set" XP-FAIL THEN
+      ELSE XE-SKIP-WORD XP-EMIT THEN
     ELSE DROP THEN EXIT
   THEN
   \ the trims: the word is the pattern, in which quoted pattern
   \ characters are literal (Iteration 273)
   -1 XE-WORD-ASIDE-SAFE
-  XP-NAME @ LOOKUP-VAR XP-VAL !               \ it may have moved
+  XP-ALL? IF  -1 EAP-TRIM? !  XP-EMIT  0 EAP-TRIM? !  EXIT THEN   \ each parameter's, as bash's: ${@%/}
+  XP-NAME @ LOOKUP-VAR                        \ it may have moved
   \ ... and a special parameter is in none of the variables, so a trim
   \ of one came out empty: `${##x}` is `$#` without a leading x, which
   \ is `$#` itself (Iteration 457, busybox ash-vars/param_expand_len).
-  \ The branch above has this fallback; this one had lost it.
-  XP-VAL @ 0= IF XP-NAME @ SPECIAL-PARAM-VALUE XP-VAL ! THEN
+  ?DUP 0= IF XP-NAME @ SPECIAL-PARAM-VALUE THEN
   \ `set -u` applies to the trim operators too: only the forms that
   \ handle an unset parameter themselves - `-`, `+`, `=`, `?` and their
   \ `:` variants - are exempt (XCU 2.6.2). This exited quietly
   \ (Iteration 379).
-  XP-VAL @ 0= IF XP-NAME @ XP-LEN @ NOUNSET-CHECK EXIT THEN
-  XW-BUF XW-LEN @  XP-VAL @ DUP CSTRLEN
-  XP-OP @ EV-TRIM-SUF < 0=  XP-OP @ 1 AND 0<>
-  -1 GM-ESCAPES? !  FIND-TRIM-LEN  0 GM-ESCAPES? !   ( match-len | -1 )
-  DUP -1 = IF
-    DROP XP-VAL @ XE-VALUE EXIT
-  THEN
-  XP-OP @ EV-TRIM-SUF < 0= IF
-    XP-VAL @ DUP CSTRLEN ROT - XE-VALUE-N
-  ELSE
-    XP-VAL @ OVER + SWAP XP-VAL @ CSTRLEN SWAP - XE-VALUE-N
-  THEN ;
+  ?DUP IF XP-TRIMMED ELSE XP-NAME @ XP-LEN @ NOUNSET-CHECK THEN ;
 
 : XE-PARAM ( --- )   \ at the operator byte
   XE-C XP-OP !  1 XE-P +!
@@ -2336,7 +2351,7 @@ VARIABLE XP-VAL
     DUP 35 = IF DROP POS-PARAM-COUNT @ EMIT-DECIMAL EXIT THEN
     DUP 63 = IF DROP LAST-STATUS @ EMIT-DECIMAL EXIT THEN
     DUP 36 = IF DROP SHELL-PID @ EMIT-DECIMAL EXIT THEN
-    DUP 33 = IF DROP BG-PID @ EMIT-DECIMAL EXIT THEN
+    DUP 33 = IF DROP BG-PID @ ?DUP IF EMIT-DECIMAL THEN EXIT THEN   \ empty before the first & (1008: 0)
     DUP 45 = IF DROP EMIT-OPTION-FLAGS EXIT THEN
     DROP
   THEN
@@ -2374,10 +2389,10 @@ VARIABLE XP-VAL
   \ minus sign in it is a live range: `f[0$((-9))]` is `f[0-9]` while
   \ `f[0"$((-9))"]` is three characters (Iteration 371).
   IN-DQ-CONTEXT? @ IF
-    XW-BUF XW-LEN @ AE-EVAL EMIT-DECIMAL
+    XW-BUF AE-EVAL EMIT-DECIMAL
   ELSE
     XE-REGION-BEGIN
-    XW-BUF XW-LEN @ AE-EVAL EMIT-DECIMAL
+    XW-BUF AE-EVAL EMIT-DECIMAL
     XE-REGION-END
   THEN ;
 
@@ -2864,7 +2879,7 @@ DEFER EXPAND-DQ-TEXT-INNER   ( c-addr u --- c-addr' u' )
   DUP SPECIAL-BUILTIN? IF DROP 0 EXIT THEN
   DUP S" command" ROT STR0= IF DROP 0 EXIT THEN   \ it runs other commands
   DUP FIND-FUNC -1 <> IF DROP 0 EXIT THEN        \ a function of that name runs
-  FIND-BUILTIN-CALL 0<> ;
+  FIND-BUILTIN 0<> ;
 
 : EXPAND-AND-RUN ( --- )   \ ARGV's raw words: what the line path does next
   WANT-EXEC? @  0 WANT-EXEC? !  >R          \ taken now, so nothing nested sees it
@@ -2951,6 +2966,24 @@ DEFER EXPAND-DQ-TEXT-INNER   ( c-addr u --- c-addr' u' )
   IF END-REDIRECT THEN                       \ the early redirections, undone
   0 EXEC-LAST? ! ;
 
+: EXEC-ASSIGNS ( items --- )   \ a command that is assignments and no more, not even a redirection
+  \ Each is expanded and made, then the next. By the way of any other
+  \ command it was made for the next one's sake, unmade, and made again,
+  \ its name looked for in the text four times (1008: a third of the time).
+  0 EXPANSION-FAILED? !  0 CMDSUB-RAN? !  0 VALUE-FAILED? !  0 WANT-EXEC? !
+  0 EXP-OVERFLOW? !  BUFFER-BODY EXP-BUF OUT-BODY !
+  1 EW-ASSIGN C!  0 EW-RTGT C!  0 EW-IONUM C!  0 EW-ARGQ C!  0 EW-QUOT C!  0 EW-I !
+  DUP XV# 1 ?DO
+    OUT-BODY @ DUP @ DUP TOK-OUT !  SWAP CELL+ @ + TOK-OUT-END !
+    0 GLOB-MARKS# !  0 GLOB-META# !  0 IFS-CACHED? !  0 ARGC !
+    DUP I XV@  DUP EW-NODES !  DUP 0 XF@ XSTR EW-ARGV !
+    1 XF@ WF-QUOTED WF-EXPAND OR WF-SPECIAL OR AND 0= EW-LIT C!
+    EW-ENTRY
+    EXPANSION-OK? 0= IF DROP UNLOOP EXIT THEN
+    0 ARGV@ DUP FIND-EQ-OR-END OVER +  0 OVER C!  1+ SET-SHVAR-A
+  2 +LOOP DROP
+  VALUE-FAILED? @ IF 2 ELSE CMDSUB-RAN? @ IF CMDSUB-STATUS @ ELSE 0 THEN THEN LAST-STATUS ! ;
+
 : EXEC-SIMPLE ( node --- )
   DUP 2 XF@ CUR-LINENO !                    \ $LINENO (Iteration 475)
   \ A command with no items at all is one an alias expanded away. It
@@ -2958,12 +2991,14 @@ DEFER EXPAND-DQ-TEXT-INNER   ( c-addr u --- c-addr' u' )
   \ by a line holding only a blank alias still reports 1
   \ (Iteration 382).
   DUP 0 XF@ XV# 0= IF DROP EXIT THEN
+  DUP 1 XF@ OPT-XTRACE @ OR 0= IF             \ assignments come first: the last an assignment, all are
+    DUP 0 XF@ DUP DUP XV# 2 - XV@ I-ASSIGN = IF NIP EXEC-ASSIGNS EXIT THEN DROP THEN
   XTRACE-PREPARE                           \ PS4, before the words (421)
   DUP 1 XF@ DUP 0= NO-REDIRS? !
   IF DUP 0 XF@ PREPARE-SIMPLE-HEREDOCS THEN
   0 ARGC !  0 ARGV !  0 FDW# !
   0 XF@ DUP XV# 0 ?DO
-    DUP I XV@ I-ASSIGN = 1 AND ARGV-ASSIGN-NEXT !
+    DUP I XV@ 5 AND ARGV-ASSIGN-NEXT !      \ I-ASSIGN and I-DECL as they are, the others 0
     DUP I 1+ XV@  OVER I XV@ I-REDIR = IF ADD-REDIR ELSE ADD-WORD THEN
   2 +LOOP DROP
   EXPAND-AND-RUN ;
@@ -3271,19 +3306,20 @@ VARIABLE CASE-TEXT#
       0 ARGV@ DUP CSTRLEN CASE-TEXT CASE-TEXT# @ COMPARE 0= EXIT
     THEN
     0 ARGV@ DUP CSTRLEN PATTERN-FROM-MARKS
-    -1 GM-ESCAPES? !
     CASE-TEXT CASE-TEXT# @ GLOB-MATCH
-    0 GM-ESCAPES? !
   ELSE
     ARGC @ IF 0 ARGV-QUOTED@ ELSE 0 THEN >R JOIN-ARGV R>
     \ A pattern with no quoting in it can only have got a backslash from
     \ an expansion, and in a pattern that backslash escapes the next
     \ character, as dash and bash have it: `b='a\*b'; case 'a*b' in
     \ $b)` matches (Iteration 424, busybox's glob_bkslash_in_var and
-    \ yash's quote-p.tst). It was matched with escapes off.
+    \ yash's quote-p.tst).
     IF CASE-TEXT CASE-TEXT# @ COMPARE 0=
-    ELSE -1 GM-ESCAPES? !  CASE-TEXT CASE-TEXT# @ GLOB-MATCH  0 GM-ESCAPES? ! THEN
+    ELSE CASE-TEXT CASE-TEXT# @ GLOB-MATCH THEN
   THEN ;
+
+: ANY-PATTERN? ( pats --- f )   \ does CASE-TEXT match one
+  DUP XV# 0 ?DO DUP I XV@ PATTERN-MATCHES? IF DROP -1 UNLOOP EXIT THEN LOOP DROP 0 ;
 
 : EXEC-CASE ( node --- )
   DUP 1 XF@ EXPAND-ONE DROP                 ( node a u )
@@ -3291,63 +3327,54 @@ VARIABLE CASE-TEXT#
   DUP CASE-TEXT# !  CASE-TEXT SWAP MOVE
   \ `$?` stands until a body runs; `case` itself only sets it when no
   \ pattern matched, which the reset here used to hide (Iteration 329).
-  2 XF@ DUP XV# 0 ?DO                       ( items )
-    DUP I XV@                               ( items item )
-    DUP 0 XF@ DUP XV# 0 ?DO                 ( items item pats )
-      DUP I XV@ PATTERN-MATCHES? IF
-        DROP 1 XF@ ?DUP IF EXEC ELSE 0 LAST-STATUS ! THEN
-        DROP UNLOOP UNLOOP EXIT
-      THEN
-    LOOP 2DROP
+  0 SWAP 2 XF@ DUP XV# 0 ?DO                ( into? items )
+    DUP I XV@  2 PICK IF -1 ELSE DUP 0 XF@ ANY-PATTERN? THEN IF        ( into? items item )
+      DUP 2 XF@ >R  1 XF@ ?DUP IF EXEC ELSE 0 LAST-STATUS ! THEN
+      R> 0= STOP? OR IF 2DROP UNLOOP EXIT THEN
+      NIP -1 SWAP                           \ ;& - the next item's body, whatever its patterns
+    ELSE DROP THEN
   LOOP DROP
-  0 LAST-STATUS ! ;                          \ nothing matched
+  0= IF 0 LAST-STATUS ! THEN ;               \ nothing matched
 
 \ Functions: the body's range of the arena is copied into a block of its
-\ own, and run with EXEC-BASE pointing so that its offsets land in it.
-MAX-FUNCS CELLS BUFFER: FT-BLOCK
-MAX-FUNCS CELLS BUFFER: FT-BASE
-MAX-FUNCS CELLS BUFFER: FT-NODE
-CREATE NO-TEXT CSTR," "
-
-: FT-SHIFT ( i --- i )   \ move row i+1 down to i, for `unset -f`
-  DUP 1+ CELLS FT-BLOCK + @  OVER CELLS FT-BLOCK + !
-  DUP 1+ CELLS FT-BASE  + @  OVER CELLS FT-BASE  + !
-  DUP 1+ CELLS FT-NODE  + @  OVER CELLS FT-NODE  + ! ;
-
-' FT-SHIFT IS FT-SHIFT-CALL
-
-: FT-GROW ( cap --- )   \ this file's three rows of the function table
-  DUP CELLS ENSURE-BUFFER FT-BLOCK
-  DUP CELLS ENSURE-BUFFER FT-BASE
-  CELLS ENSURE-BUFFER FT-NODE ;
-
-' FT-GROW IS FUNC-GROW-CALL
+\ own, and run with EXEC-BASE pointing so that its offsets land in it. A
+\ row of the table (shell.4's FUNCS): the name, the block, the base, the
+\ node. A block no longer wanted is RETIRED, not freed: its function may
+\ be running (FN-RETIRE, pool.4).
+: FT ( i --- a-addr )   FUNC-NAME-SLOT FUNC-NAME-MAX + ;   \ the row's three cells
+: SET-FUNC ( name-addr --- i | -1 )   \ the row of the function of this name, made if there is none
+  DUP CSTRLEN FUNC-NAME-MAX < 0= IF
+    S" shell: " ERR-TYPE ERR-CSTR S" : name too long" ERR-TYPE ERR-NL  -1 EXIT THEN
+  DUP FIND-FUNC DUP 0< 0= IF NIP EXIT THEN DROP
+  FUNC-COUNT @  1 FUNC-COUNT +!  FUNC-COUNT @ FUNC-ROW * ENSURE-BUFFER FUNCS
+  DUP FUNC-NAME-SLOT DUP FUNC-ROW 0 FILL  ROT DUP CSTRLEN ROT SWAP MOVE ;
+: REMOVE-FUNC ( name-addr --- )   \ for `unset -f`: the last row takes its place
+  FIND-FUNC DUP 0< IF DROP EXIT THEN
+  DUP FT @ ?DUP IF FN-RETIRE THEN
+  -1 FUNC-COUNT +!  FUNC-COUNT @ FUNC-NAME-SLOT  SWAP FUNC-NAME-SLOT  FUNC-ROW MOVE ;
+' REMOVE-FUNC IS REMOVE-FUNC-CALL
 
 : EXEC-FUNCDEF ( node --- )
-  DUP 1 XF@ 0 XF@ XSTR NO-TEXT 0 SET-FUNC
-  DUP 1 XF@ 0 XF@ XSTR FIND-FUNC            ( node i )
+  DUP 1 XF@ 0 XF@ XSTR SET-FUNC             ( node i )
   DUP 0< IF 2DROP 1 LAST-STATUS ! EXIT THEN
-  OVER 4 XF@ 2 PICK 3 XF@ -                 ( node i len )
-  DUP 1 MAX ALLOCATE DROP                   ( node i len block )
-  3 PICK 3 XF@ XSTR OVER 3 PICK MOVE NIP    ( node i block )
-  OVER CELLS FT-BLOCK + DUP @ ?DUP IF FN-RETIRE THEN       \ its own list: freed sooner (778)
-  OVER SWAP !                               ( node i block )
-  2 PICK 3 XF@ -  OVER CELLS FT-BASE + !    ( node i )
-  CELLS FT-NODE + SWAP 2 XF@ SWAP !
-  0 LAST-STATUS ! ;
+  FT SWAP                                   ( row node )
+  DUP 4 XF@ OVER 3 XF@ -                    ( row node len )
+  DUP 1 MAX ALLOCATE ABORT" shell: out of memory"         ( row node len block )
+  2 PICK 3 XF@ XSTR OVER 3 PICK MOVE NIP    ( row node block )
+  2 PICK @ ?DUP IF FN-RETIRE THEN           \ on its own list: freed sooner (778)
+  2DUP SWAP 3 XF@ -  3 PICK CELL+ !  2 PICK !     ( row node )
+  2 XF@ SWAP 2 CELLS + !  0 LAST-STATUS ! ;
 
 : TREE-RUN-FUNC ( i --- )
   FUNC-DEPTH @ MAX-POS-PARAM-DEPTH < 0= IF
     DROP S" shell: function recursion too deep" ERR-TYPE ERR-NL
     1 LAST-STATUS ! EXIT
   THEN
-  DUP CELLS FT-BLOCK + @ 0= IF DROP 0 LAST-STATUS ! EXIT THEN
   FUNC-DEPTH @ SAVE-POS-PARAMS
   SET-POS-PARAMS-FROM-ARGV
   FUNC-DEPTH @ 1+ FUNC-DEPTH !
   EXEC-BASE @ >R  LOCALS# @ >R
-  DUP CELLS FT-BASE + @ EXEC-BASE !
-  CELLS FT-NODE + @ EXEC
+  FT CELL+ DUP @ EXEC-BASE !  CELL+ @ EXEC
   R> LOCALS-RESTORE                           \ `local` variables (Iteration 271)
   R> EXEC-BASE !
   0 RETURN-PENDING? !
@@ -3768,7 +3795,6 @@ CREATE DASH-PATH  CSTR," /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin
   \ shell found no command at all; POSIX leaves an unset PATH to the
   \ implementation. An `unset PATH` later leaves it unset, as in dash.
   PATH-NM LOOKUP-VAR 0= IF PATH-NM DASH-PATH SET-SHVAR THEN
-  0 BODY-ARENA-BASE !  0 BODY-ARENA-SIZE !  0 BODY-ARENA-TOP !
   2 #ORDER !
   FORTH-WORDLIST CONTEXT !
   FORTH-WORDLIST CONTEXT CELL+ !
@@ -3965,7 +3991,7 @@ VARIABLE CE-N
     NIP S"  is an alias for " TYPE ALIAS-VALUE-SLOT DUP CSTRLEN TYPE CR -1 EXIT
   THEN DROP
   DUP FIND-FUNC -1 <> IF DROP S"  is a shell function" TYPE CR -1 EXIT THEN
-  DUP FIND-BUILTIN-CALL IF DROP S"  is a shell builtin" TYPE CR -1 EXIT THEN
+  DUP FIND-BUILTIN IF DROP S"  is a shell builtin" TYPE CR -1 EXIT THEN
   DUP DUP CSTRLEN HAS-SLASH? IF
     DUP 1 ACCESS 0= IF S"  is " TYPE DUP CSTRLEN TYPE CR -1 EXIT THEN
     DROP S" : not found" TYPE CR 0 EXIT
@@ -3979,7 +4005,7 @@ VARIABLE CE-N
     I ARGV@ TYPE-ONE 0= IF 127 LAST-STATUS ! THEN
   LOOP ;
 
-' DO-DOT S" ." BUILTIN
+' DO-DOT S" ." BUILTIN SPECIAL
 ' DO-TYPE S" type" BUILTIN
 
 \ ---- startup files (Iteration 504) ----

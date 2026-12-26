@@ -298,8 +298,8 @@ VARIABLE TRAP-XT   ' TRAP-RUN TRAP-XT !XT
   ELSE 2DROP S" cm: trap: EXIT, INT, TERM or HUP" R-FAIL THEN THEN THEN  2 SIGNAL-ACTION DROP  -1 SIG-ON ! ;
 : TRAP-OF ( args --- )
   DUP #ARGS 0= IF DROP S" cm: trap { block } EXIT INT TERM HUP" R-FAIL THEN
-  DUP 0 ARGN DUP D-KIND K-BLOCK <> IF 2DROP S" cm: trap takes a block first" R-FAIL THEN  TRAP-BLK !
-  DUP #ARGS 1 ?DO  DUP I ARGN D-TEXT R-T@ TRAP-SIG  LOOP DROP
+  DUP 0 ARGN D-KIND K-BLOCK <> IF DROP S" cm: trap takes a block first" R-FAIL THEN
+  DUP #ARGS 1 ?DO  DUP I ARGN D-TEXT R-T@ TRAP-SIG  LOOP  0 ARGN TRAP-BLK !   \ the block last (1008): a name that is no signal's had left it set
   TRAP-XT @XT R-ON-EXIT-XT !  0 STATUS ! ;
 
 \ ---- upper text, lower text (913): each character mapped by Unicode's simple case mapping - cm/case.4, made
@@ -348,7 +348,7 @@ CREATE OP-XTS  OPS# CELLS ALLOT   \ each operation's word, in OP-NAMES' order - 
 ' MERGE-OF 5 OP-XT!  ' SPLIT-OF 6 OP-XT!  ' UPPER-OF 7 OP-XT!  ' LOWER-OF 8 OP-XT!  ' MATCH-OF 9 OP-XT!  ' GET-OF 10 OP-XT!
 ' SET-OF 11 OP-XT!  ' APPEND-OF 12 OP-XT!  ' DEL-OF 13 OP-XT!  ' WITH-OF 14 OP-XT!
 : OP-RUN' ( args i --- )   CELLS OP-XTS + @XT EXECUTE ;   ' OP-RUN' IS OP-RUN
-: NO-PROG ( c-addr u --- )   2DUP R-NO-PROG' OP-HINT ;   ' NO-PROG IS R-NO-PROG
+: NO-PROG ( c-addr u --- )   2DUP R-NAME. ." : no such program" OP-HINT ;   ' NO-PROG IS R-NO-PROG
 : CALL-METHOD ( args i --- )   \ $v :op words, :op naming an operation: args[0] the value, then the words -
   OVER CELL+ @ R-ITEMS @ D-KIND  1 OVER LSHIFT  2 PICK OP-MASK AND IF  DROP 0 STATUS ! OP-RUN' EXIT THEN   \ its kind's, run
   DROP OP-DO ;   \ else the error - a block's too: it has none (979: given the operation's name, called with it)

@@ -6,6 +6,8 @@
                                               WORD that the suites' map did not
     tools/coverage.py --show WORD...        each WORD's instructions, + run and - not, from
                                               the suites' map
+    tools/coverage.py --cm [...]            the same of rill3's image, kernel64-cm.img, run by
+                                              tests/cm/run (1008)
 
 Builds a coverage engine from engine/cv8.c: every dispatch marks its instruction
 in a byte map, a file mapped MAP_SHARED so forked children mark it too. Runs
@@ -27,7 +29,10 @@ import contextlib, glob, io, os, re, subprocess, sys, textwrap
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
-WORK = os.environ.get('COVERAGE_DIR', '/tmp/relf-coverage')
+CM = sys.argv[1:2] == ['--cm']                      # rill3's image (1008): the shell's had been the only one measured
+if CM: del sys.argv[1]
+IMAGE = 'kernel64-cm.img' if CM else 'kernel64-shell.img'
+WORK = os.environ.get('COVERAGE_DIR', '/tmp/relf-coverage') + ('-cm' if CM else '')
 ENGINE, BITMAP = os.path.join(WORK, 'relf-cov'), os.path.join(WORK, 'cov.bin')
 SUITE_MAP, SHELL = os.path.join(WORK, 'cov-suites.bin'), os.path.join(WORK, 'relfsh')
 # Every source, in the order the shell image loads them (Iteration 553:
@@ -35,6 +40,8 @@ SUITE_MAP, SHELL = os.path.join(WORK, 'cov-suites.bin'), os.path.join(WORK, 'rel
 # the later file, whose definition the image's name finds.
 SOURCES = ('forth/kernel.4', 'forth/extend.4', 'forth/safety.4', 'forth/pool.4', 'forth/shadow.4',
            'forth/save-system.4', 'shell/shell.4', 'shell/edit.4', 'shell/tree.4')
+if CM: SOURCES = SOURCES[:6] + ('rill/rt.4', 'cm/edit-shim.4', 'shell/edit.4') + tuple('cm/%s.4' % f for f in
+    'values rt-cm out ctl case lib pipe ir cmc complete prompt'.split())
 
 def patch(text, old, new):
     """Replace old, which must occur exactly once. str.replace does nothing
@@ -69,9 +76,9 @@ do_call:''' % BITMAP)
     # The instrumented engine as a shell of its own (tools/embed.sh): since
     # Iteration 506 relfsh is a binary, so the suites are pointed at this
     # one through THIS_SH and RELFSH, and a command's ./relfsh is replaced.
-    subprocess.run(['sh', 'tools/embed.sh', ENGINE, 'kernel64-shell.img', SHELL], check=True)
+    subprocess.run(['sh', 'tools/embed.sh', ENGINE, IMAGE, SHELL], check=True)
     # the image the map is for: --probe and --show refuse another
-    subprocess.run(['cp', 'kernel64-shell.img', os.path.join(WORK, 'image')], check=True)
+    subprocess.run(['cp', IMAGE, os.path.join(WORK, 'image')], check=True)
 
 def decode():
     """The image's words: their instruction starts, the calls, the names by address."""
@@ -82,7 +89,7 @@ def decode():
     # __file__ for image-audit.py, which finds opcodes.tab by it since
     # Iteration 518 - exec'd without it, this failed until 527
     g = {'__file__': os.path.join(ROOT, 'tools', 'image-audit.py')}
-    argv, sys.argv = sys.argv, ['image-audit', 'kernel64-shell.img', '8']
+    argv, sys.argv = sys.argv, ['image-audit', IMAGE, '8']
     with contextlib.redirect_stdout(io.StringIO()):
         exec(audit, g)
     sys.argv = argv
@@ -90,8 +97,8 @@ def decode():
 
 def same_image():
     p = os.path.join(WORK, 'image')
-    if not os.path.exists(SUITE_MAP) or open(p, 'rb').read() != open('kernel64-shell.img', 'rb').read():
-        sys.exit('coverage: no map for this kernel64-shell.img in %s - run tools/coverage.py first' % WORK)
+    if not os.path.exists(SUITE_MAP) or open(p, 'rb').read() != open(IMAGE, 'rb').read():
+        sys.exit('coverage: no map for this %s in %s - run tools/coverage.py%s first' % (IMAGE, WORK, ' --cm' if CM else ''))
 
 def words_at():
     defline = {}
@@ -138,7 +145,7 @@ if sys.argv[1:2] == ['--probe']:
 
 build()
 open(BITMAP, 'wb').write(bytes(1 << 18))
-commands = sys.argv[1:] or [
+commands = sys.argv[1:] or ['CM_BUILDER=./relf64 CM_ENGINE={engine} sh tests/cm/run'] if CM else sys.argv[1:] or [
     'cd tests/shell && ./run-all',
     'THIS_SH=./relfsh tests/diff/run-all',
     'sh tests/posix/run.sh',

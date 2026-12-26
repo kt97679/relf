@@ -76,7 +76,8 @@ fi
 
 printf 'break\necho after-toplevel-break123\ncontinue\necho after-toplevel-continue123\n' > "$TMP_SCRIPT"
 out=$("$THIS_SH" "$TMP_SCRIPT" 2>&1)
-assert_output_contains "a top-level break (outside any loop) is diagnosed, not fatal" "not in a loop" "$out"
+assert_output_equals "a top-level break or continue (outside any loop) does nothing (1008: said on standard output)" "after-toplevel-break123
+after-toplevel-continue123" "$out"
 assert_output_contains "script execution continues normally after a top-level break" "after-toplevel-break123" "$out"
 assert_output_contains "script execution continues normally after a top-level continue" "after-toplevel-continue123" "$out"
 

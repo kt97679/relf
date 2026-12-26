@@ -89,6 +89,7 @@ help:
 	@echo ''
 	@echo '  absg           the Advanced Bash-Scripting Guide examples (ABSG=/path)'
 	@echo '  portability    the scaffolding: shebangs, locale pins, the bundle'
+	@echo '  cross          the engine cross-compiled for ARM and RISC-V, the shell'"'"'s lines run on it (qemu-user)'
 	@echo '  lint           comment lint over the Forth sources; host-sh lint over tests'
 	@echo '  dead-words     unreachable definitions'
 	@echo '  memcheck       memory each shell feature keeps: none, at N and 10 N rounds (778)'
@@ -124,15 +125,16 @@ HOSTARCH := $(shell uname -m 2>/dev/null || echo unknown)
 # The engines without a C library (Iteration 945). engine/rt-linux.c is
 # what cv8.c asks of one - system calls, an allocator, the environment,
 # /etc/passwd, the calendar, sigsetjmp - over Linux's system calls, for
-# x86-64, i386, AArch64 and RISC-V 64: started, the engine is 288 KB
-# resident where the library made it 1,904, at the same speed. The
-# default there; ENGINE_RT=libc links the library as before, and is the
-# default anywhere else. One behaviour differs: ~name reads /etc/passwd
-# alone, as the assembly engine does (QUESTIONS.md A9), where the
-# library asks NSS. On i386 the headers are taken with 64-bit file
-# offsets, whose struct stat and dirent are the kernel's.
+# x86-64, i386, AArch64, RISC-V 64 and, since Iteration 1008, 32-bit ARM
+# (EABI): started, the engine is 288 KB resident where the library made
+# it 1,904, at the same speed. The default there; ENGINE_RT=libc links
+# the library as before, and is the default anywhere else. One behaviour
+# differs: ~name reads /etc/passwd alone, as the assembly engine does
+# (QUESTIONS.md A9), where the library asks NSS. On i386 and ARM the
+# headers are taken with 64-bit file offsets and a 32-bit time_t, whose
+# struct stat and dirent are the kernel's.
 HOSTOS := $(shell uname -s 2>/dev/null || echo unknown)
-ifeq ($(HOSTOS)-$(filter x86_64 i386 i486 i586 i686 aarch64 riscv64,$(HOSTARCH)),Linux-$(HOSTARCH))
+ifeq ($(HOSTOS)-$(filter x86_64 i386 i486 i586 i686 aarch64 riscv64 armv6l armv7l armv8l,$(HOSTARCH)),Linux-$(HOSTARCH))
 ENGINE_RT ?= nolibc
 else
 ENGINE_RT ?= libc
@@ -140,7 +142,7 @@ endif
 ifeq ($(ENGINE_RT),nolibc)
 RT_CFLAGS = -static -no-pie -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
             -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wl,--gc-sections
-RT_CFLAGS32 = $(RT_CFLAGS) -D_FILE_OFFSET_BITS=64
+RT_CFLAGS32 = $(RT_CFLAGS) -D_FILE_OFFSET_BITS=64 -U_TIME_BITS
 RT_SRC  = engine/rt-linux.c
 RT_LIBS = -lgcc
 else ifneq ($(ENGINE_RT),libc)
@@ -478,6 +480,13 @@ absg: all
 # POSIX utilities alone on the PATH: run by /bin/sh, then by relfsh
 selfhost: all relfasm64 relfshasm64
 	@sh tools/selfhost-check.sh && sh tools/selfhost-check.sh ./relfshasm64
+
+# The C engine built for four other machines and the shell's line tests run
+# on each, emulated (Iteration 1008); skips those whose compiler or emulator
+# is not here. Not in `make verify`.
+.PHONY: cross
+cross: kernel64-shell.img kernel32-shell.img
+	@sh tools/cross-check.sh
 
 portability: all
 	@sh tests/portability

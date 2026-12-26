@@ -1,0 +1,9 @@
+<PS1>set -o ignoreeof
+<PS1>
+shell: use exit to leave the shell
+<PS1>echo still $-
+still smi
+<PS1>
+shell: use exit to leave the shell
+<PS1>set +o ignoreeof
+<PS1>

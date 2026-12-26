@@ -1,0 +1,22 @@
+<PS1>set -o ignoreeof
+<PS1>
+shell: use exit to leave the shell
+<PS1>
+shell: use exit to leave the shell
+<PS1>
+shell: use exit to leave the shell
+<PS1>
+shell: use exit to leave the shell
+<PS1>
+shell: use exit to leave the shell
+<PS1>
+shell: use exit to leave the shell
+<PS1>
+shell: use exit to leave the shell
+<PS1>
+shell: use exit to leave the shell
+<PS1>
+shell: use exit to leave the shell
+<PS1>
+shell: use exit to leave the shell
+<PS1>

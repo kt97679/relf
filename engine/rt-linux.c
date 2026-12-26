@@ -1,6 +1,7 @@
 /*
  *  rt-linux.c - what engine/cv8.c needs from a C library, over Linux's
- *  system calls, for x86-64, i386, AArch64 and RISC-V (Iteration 945).
+ *  system calls, for x86-64, i386, AArch64, RISC-V (Iteration 945) and
+ *  32-bit ARM (1008, after the lab's rt-linux-armv7.c).
  *
  *  RelF - Relative Forth
  *  Copyright 2001 - 2005, Kirill Timofeev, kt97679@gmail.com
@@ -15,19 +16,19 @@
  *  functions - so this file is exactly that, over raw system calls. Linked
  *
  *      -static -no-pie -nostdlib -fno-stack-protector -D_FORTIFY_SOURCE=0
- *      engine/cv8.c engine/rt-linux.c -lgcc        (-D_FILE_OFFSET_BITS=64 on i386)
+ *      engine/cv8.c engine/rt-linux.c -lgcc        (-D_FILE_OFFSET_BITS=64 -U_TIME_BITS on i386 and ARM)
  *
  *  the engine has no C library at all; libgcc gives the double-width
  *  division helpers. The Makefile does that by default on Linux on these
- *  four architectures (ENGINE_RT=nolibc); ENGINE_RT=libc links the
+ *  five architectures (ENGINE_RT=nolibc); ENGINE_RT=libc links the
  *  library as before, and is what anywhere else gets. The model was
  *  forth-vm-evolution's engine/rt-linux-x86_64.c, written for its copy
- *  of this engine; this one is relf's own, and covers the four.
+ *  of this engine; this one is relf's own, and covers the five.
  *
  *  It compiles against the C library's HEADERS, so each definition has
  *  the prototype cv8.c was compiled with, and every type and constant is
- *  the target's own; only the library is left out. On i386 the headers
- *  are taken with _FILE_OFFSET_BITS=64, whose struct stat and struct
+ *  the target's own; only the library is left out. On i386 and ARM the
+ *  headers are taken with _FILE_OFFSET_BITS=64, whose struct stat and struct
  *  dirent are the kernel's stat64 and dirent64 - the definitions here
  *  then carry the 64 names (open64, stat64 ...) through the headers' own
  *  renaming. Failures follow the library's convention - -1 or NULL, and
@@ -64,11 +65,14 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
-#if defined(__i386__) && (!defined(_FILE_OFFSET_BITS) || _FILE_OFFSET_BITS != 64)
-#error "rt-linux.c on i386 needs -D_FILE_OFFSET_BITS=64, for cv8.c as for this file"
+#if defined(__i386__) || defined(__arm__)
+#define RT_32 1             /* 64-bit offsets by the calls that take them, and a time_t of 32 bits */
+#if !defined(_FILE_OFFSET_BITS) || _FILE_OFFSET_BITS != 64 || (defined(_TIME_BITS) && _TIME_BITS != 32)
+#error "rt-linux.c on a 32-bit machine needs -D_FILE_OFFSET_BITS=64 -U_TIME_BITS, for cv8.c as for this file"
 #endif
-#if !defined(__x86_64__) && !defined(__i386__) && !defined(__aarch64__) && !(defined(__riscv) && __riscv_xlen == 64)
-#error "rt-linux.c: x86-64, i386, AArch64 and RISC-V 64 only - build with ENGINE_RT=libc"
+#endif
+#if !defined(__x86_64__) && !defined(__i386__) && !defined(__aarch64__) && !defined(__ARM_EABI__) && !(defined(__riscv) && __riscv_xlen == 64)
+#error "rt-linux.c: x86-64, i386, AArch64, ARM EABI and RISC-V 64 only - build with ENGINE_RT=libc"
 #endif
 
 /*  A function GCC or Clang must not turn into a call of itself: a copying
@@ -108,6 +112,17 @@ __asm__(".text\n.globl rt_sc\n.type rt_sc,@function\nrt_sc:\n"
         "\tmov 36(%esp),%esi\n\tmov 40(%esp),%edi\n\tmov 44(%esp),%ebp\n"
         "\tint $0x80\n"
         "\tpop %ebx\n\tpop %esi\n\tpop %edi\n\tpop %ebp\n\tret\n");
+#define sc rt_sc
+#elif defined(__arm__)
+/*  Out of line and in ARM state, whichever state the engine is in: the
+ *  number goes in r7, Thumb's frame pointer (after the lab's
+ *  rt-linux-armv7.c). The numbers are i386's, all but a few.  */
+long rt_sc(long n, long a, long b, long c, long d, long e, long f);
+__asm__(".text\n.arm\n.align 2\n.globl rt_sc\n.type rt_sc,%function\nrt_sc:\n"
+        "\tpush {r4, r5, r7, lr}\n"
+        "\tmov r7, r0\n\tmov r0, r1\n\tmov r1, r2\n\tmov r2, r3\n"
+        "\tldr r3, [sp, #16]\n\tldr r4, [sp, #20]\n\tldr r5, [sp, #24]\n"
+        "\tsvc #0\n\tpop {r4, r5, r7, pc}\n");
 #define sc rt_sc
 #elif defined(__aarch64__)
 static long sc(long n, long a, long b, long c, long d, long e, long f) {
@@ -150,7 +165,7 @@ static long ok(long r) {      /* the kernel's -errno to the library's -1 and err
 /*  The calls the older ABIs have and AArch64 and RISC-V replaced:
  *  dup2, fork, poll, and stat by path (the newer ones have only the *at
  *  forms and ppoll, which x86 has too - used everywhere they serve).  */
-#if defined(__x86_64__) || defined(__i386__)
+#if defined(__x86_64__) || defined(RT_32)
 #define RT_LEGACY 1
 #endif
 #if defined(__x86_64__) || defined(__aarch64__)
@@ -169,11 +184,13 @@ int open(const char *p, int flags, ...) {
     }
 #if defined(__i386__)
     flags |= 0100000;                    /* O_LARGEFILE, as the library's open64 */
+#elif defined(__arm__)
+    flags |= 0400000;                    /* the same: its bit is ARM's own */
 #endif
     return (int)S4(SYS_openat, AT_FDCWD, p, flags, mode);
 }
 off_t lseek(int fd, off_t o, int whence) {
-#if defined(__i386__)
+#if defined(RT_32)
     long long r;
     if (S5(SYS__llseek, fd, (long)(o >> 32), (long)(o & 0xffffffff), &r, whence) < 0) return -1;
     return r;
@@ -215,14 +232,14 @@ int unlink(const char *p)                      { return (int)S3(SYS_unlinkat, AT
 int chmod(const char *p, mode_t m)             { return (int)S3(SYS_fchmodat, AT_FDCWD, p, m); }
 int access(const char *p, int m)               { return (int)S3(SYS_faccessat, AT_FDCWD, p, m); }
 int stat(const char *restrict p, struct stat *restrict st) {
-#if defined(__i386__)
+#if defined(RT_32)
     return (int)S4(SYS_fstatat64, AT_FDCWD, p, st, 0);
 #else
     return (int)S4(SYS_newfstatat, AT_FDCWD, p, st, 0);
 #endif
 }
 int lstat(const char *restrict p, struct stat *restrict st) {
-#if defined(__i386__)
+#if defined(RT_32)
     return (int)S4(SYS_fstatat64, AT_FDCWD, p, st, AT_SYMLINK_NOFOLLOW);
 #else
     return (int)S4(SYS_newfstatat, AT_FDCWD, p, st, AT_SYMLINK_NOFOLLOW);
@@ -251,7 +268,7 @@ long sysconf(int name) {
     return -1;
 }
 void *mmap(void *a, size_t n, int prot, int flags, int fd, off_t o) {
-#if defined(__i386__)
+#if defined(RT_32)
     long r = sc(SYS_mmap2, (long)a, (long)n, prot, flags, fd, (long)(o >> 12));
 #else
     long r = sc(SYS_mmap, (long)a, (long)n, prot, flags, fd, (long)o);
@@ -335,6 +352,13 @@ __asm__(".text\n.globl rt_restorer\n.type rt_restorer,@function\nrt_restorer:\n"
         ".globl rt_restorer_old\n.type rt_restorer_old,@function\nrt_restorer_old:\n"
         "\tpop %eax\n\tmov $119, %eax\n\tint $0x80\n\thlt\n");
 void rt_restorer_old(void);
+#elif defined(__arm__)
+/*  Two, as i386: rt_sigreturn (173) and, for a handler without SA_SIGINFO, sigreturn (119).  */
+__asm__(".text\n.arm\n.align 2\n.globl rt_restorer\n.type rt_restorer,%function\nrt_restorer:\n"
+        "\tmov r7, #173\n\tsvc #0\n"
+        ".globl rt_restorer_old\n.type rt_restorer_old,%function\nrt_restorer_old:\n"
+        "\tmov r7, #119\n\tsvc #0\n");
+void rt_restorer_old(void);
 #elif defined(__aarch64__)
 __asm__(".text\n.globl rt_restorer\n.type rt_restorer,%function\nrt_restorer:\n"
         "\tmov x8, #139\n\tsvc 0\n");
@@ -362,7 +386,7 @@ int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *r
 #if !defined(__riscv)
         k.flags |= RT_SA_RESTORER;
         k.restorer = (void *)rt_restorer;
-#if defined(__i386__)
+#if defined(RT_32)
         if (!(act->sa_flags & SA_SIGINFO)) k.restorer = (void *)rt_restorer_old;
 #endif
 #endif
@@ -415,6 +439,21 @@ __asm__(".text\n.globl __sigsetjmp\n.type __sigsetjmp,@function\n__sigsetjmp:\n"
         "\tmov 4(%esp),%edx\n\tmov 8(%esp),%eax\n\ttest %eax,%eax\n\tjnz 1f\n\tinc %eax\n1:\n"
         "\tmov 0(%edx),%ebx\n\tmov 4(%edx),%esi\n\tmov 8(%edx),%edi\n\tmov 12(%edx),%ebp\n"
         "\tmov 16(%edx),%esp\n\tjmp *20(%edx)\n");
+#elif defined(__arm__)
+#if defined(__SOFTFP__)
+#define RT_VSAVE ""
+#define RT_VLOAD ""
+#else   /* d8 to d15 are the caller's */
+#define RT_VSAVE "\tvstmia r2, {d8-d15}\n"
+#define RT_VLOAD "\tvldmia r2, {d8-d15}\n"
+#endif
+__asm__(".text\n.arm\n.align 2\n.globl __sigsetjmp\n.type __sigsetjmp,%function\n__sigsetjmp:\n"
+        "\tmov r2, r0\n\tstmia r2!, {r4-r11}\n\tmov ip, sp\n\tstmia r2!, {ip, lr}\n" RT_VSAVE
+        "\tldr ip, =rt_sigjmp_save\n\tbx ip\n"
+        ".globl rt_jump\n.type rt_jump,%function\nrt_jump:\n"
+        "\tmov r2, r0\n\tmovs r0, r1\n\tmoveq r0, #1\n"
+        "\tldmia r2!, {r4-r11}\n\tldmia r2!, {ip, lr}\n\tmov sp, ip\n" RT_VLOAD
+        "\tbx lr\n\t.ltorg\n");
 #elif defined(__aarch64__)
 __asm__(".text\n.globl __sigsetjmp\n.type __sigsetjmp,%function\n__sigsetjmp:\n"
         "\tstp x19, x20, [x0, #0]\n\tstp x21, x22, [x0, #16]\n\tstp x23, x24, [x0, #32]\n"
@@ -831,6 +870,10 @@ __asm__(".text\n.globl _start\n.type _start,@function\n_start:\n"
 __asm__(".text\n.globl _start\n.type _start,@function\n_start:\n"
         "\txor %ebp,%ebp\n\tmov %esp,%eax\n\tand $-16,%esp\n\tsub $12,%esp\n\tpush %eax\n"
         "\tcall rt_start\n\thlt\n");
+#elif defined(__arm__)
+__asm__(".text\n.arm\n.align 2\n.globl _start\n.type _start,%function\n_start:\n"
+        "\tmov fp, #0\n\tmov lr, #0\n\tmov r0, sp\n\tbic sp, sp, #7\n\tldr ip, =rt_start\n\tbx ip\n\t.ltorg\n");
+int raise(int sig) { return kill(getpid(), sig); }      /* libgcc's division by zero asks for it */
 #elif defined(__aarch64__)
 __asm__(".text\n.globl _start\n.type _start,%function\n_start:\n"
         "\tmov x29, #0\n\tmov x30, #0\n\tmov x0, sp\n\tbl rt_start\n");

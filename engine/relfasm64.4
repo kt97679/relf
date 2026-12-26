@@ -1990,7 +1990,16 @@ r12d [ scratch 28 + ] dword-ptr mov,
 4 L:  r9 4 # cmp,
 5 F jne,
 r12d [ scratch 32 + ] dword-ptr mov,
-5 L:  r9 1 # cmp,
+5 L:  r9 5 # cmp,                         \ follow? 5: st_mtime, 6: its nanoseconds (1008, test -nt -ot)
+6 F jne,
+r12 [ scratch 88 + ] mov,
+6 L:  r9 6 # cmp,
+7 F jne,
+r12 [ scratch 96 + ] mov,
+7 L:  r9 7 # cmp,                         \ follow? 7: whether it holds anything, st_size (1008, test -s)
+8 F jne,
+r12 [ scratch 48 + ] mov,
+8 L:  r9 1 # cmp,
 3 F jne,
 r12 [ scratch 8 + ] mov,                 \ st_ino
 3 L:  r9 2 # cmp,

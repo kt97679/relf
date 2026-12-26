@@ -1,0 +1,329 @@
+> echo $((1 ? 2 : 3)) $((~5)) $((5 ** 2)); echo $?
+shell: $((5 ** 2)): an operand is missing
+status 2
+> echo $((0x1F + 010)); echo $((08)); echo $?
+39
+shell: $((08)): a bad number
+status 2
+> i=5; echo $((i++)) $i; echo $((++i))
+5 6
+7
+status 0
+> echo $((1,2)); echo $?
+2
+0
+status 0
+> echo $((1 + )); echo $?
+shell: $((1 + )): an operand is missing
+status 2
+> echo $((* 2)); echo $?
+shell: $((* 2)): an operand is missing
+status 2
+> echo $((5 ** 2)); echo $?
+shell: $((5 ** 2)): an operand is missing
+status 2
+> echo $((5 +* 2)); echo $?
+shell: $((5 +* 2)): an operand is missing
+status 2
+> echo $((1 2)); echo $?
+shell: $((1 2)): syntax error
+status 2
+> echo $((a b)); echo $?
+shell: $((a b)): syntax error
+status 2
+> echo $((+)); echo $?
+shell: $((+)): an operand is missing
+status 2
+> echo $(()); echo $?
+0
+0
+status 0
+> echo $((1 ? 2)); echo $?
+shell: $((1 ? 2)): a : is missing
+status 2
+> echo $((1 : 2)); echo $?
+shell: $((1 : 2)): syntax error
+status 2
+> echo $((1 ? : 2)); echo $?
+shell: $((1 ? : 2)): an operand is missing
+status 2
+> echo $(((1)); echo $?
+shell: syntax error at line 2: expected ')' to end a command substitution
+status 2
+> echo $((1)))
+shell: syntax error at line 1: unexpected token
+status 2
+> echo $((1=2)); echo $?
+shell: $((1=2)): syntax error
+status 2
+> echo $((a=)); echo $?
+shell: $((a=)): an operand is missing
+status 2
+> echo $((a+=2)) $a; echo $?
+2 2
+0
+status 0
+> echo $((5 % 0)); echo $?
+shell: $((5 % 0)): division by zero
+status 2
+> echo $((1/0)); echo $?
+shell: $((1/0)): division by zero
+status 2
+> echo $((a[1])); echo $?
+shell: $((a[1])): syntax error
+status 2
+> echo $((1.5)); echo $?
+shell: $((1.5)): syntax error
+status 2
+> echo $((09)); echo $?
+shell: $((09)): a bad number
+status 2
+> echo $((0x)); echo $?
+shell: $((0x)): a bad number
+status 2
+> echo $((0xg)); echo $?
+shell: $((0xg)): a bad number
+status 2
+> echo $((1a)); echo $?
+shell: $((1a)): a bad number
+status 2
+> echo $((--1)); echo $?
+1
+0
+status 0
+> echo $((- - 1)); echo $?
+1
+0
+status 0
+> echo $((1 - -1)); echo $?
+2
+0
+status 0
+> echo $((1--1)); echo $?
+2
+0
+status 0
+> echo $((!0)) $((!5)) $((!!5)); echo $?
+1 0 1
+0
+status 0
+> echo $((~0)) $((-~0)); echo $?
+-1 1
+0
+status 0
+> echo $((1 < 2 < 3)) $((3 > 2 > 1)); echo $?
+1 0
+0
+status 0
+> echo $((1 && 0 || 1)); echo $?
+1
+0
+status 0
+> echo $((2 | 1 ^ 3 & 1)); echo $?
+2
+0
+status 0
+> echo $((1 << 2 + 1)); echo $?
+8
+0
+status 0
+> echo $((-7 / 2)) $((-7 % 2)) $((7 / -2)) $((7 % -2)); echo $?
+-3 -1 -3 1
+0
+status 0
+> echo $((-8 >> 1)); echo $?
+-4
+0
+status 0
+> echo $((1 << 30 >> 28)) ; echo $?
+4
+0
+status 0
+> a=5; echo $((a)) $(($a)) $((a*2)) $(($a+a)); echo $?
+5 5 10 10
+0
+status 0
+> a=b; b=3; echo $((a)); echo $?
+shell: b: not a number in $((a))
+status 2
+> a='1+2'; echo $((a)) $(($a*2)); echo $?
+shell: 1+2: not a number in $((a))
+status 2
+> a=; echo $((a)) $(($a+1)); echo $?
+0 1
+0
+status 0
+> a=x; x=y; y=z; echo $((a)); echo $?
+shell: x: not a number in $((a))
+status 2
+> a='x y'; echo $((a)); echo $?
+shell: x y: not a number in $((a))
+status 2
+> a=010; echo $((a)); echo $?
+8
+0
+status 0
+> a=' 5 '; echo $((a)); echo $?
+5
+0
+status 0
+> a=+5; echo $((a)); echo $?
+5
+0
+status 0
+> a=-5; echo $((a)) $((-a)) $((- a)); echo $?
+-5 5 5
+0
+status 0
+> echo $(("1" + 2)); echo $?
+3
+0
+status 0
+> echo $(( '1' + 2 )); echo $?
+3
+0
+status 0
+> echo $(( $(echo 3) + `echo 4` )); echo $?
+7
+0
+status 0
+> echo $(( ${a:-7} + 1 )); echo $?
+8
+0
+status 0
+> echo "$((1+1))" '$((1+1))' $((1+1))x; echo $?
+2 $((1+1)) 2x
+0
+status 0
+> echo $(( 1 +¶2 )); echo $?
+3
+0
+status 0
+> echo $(( 1 ? 2 : 1/0 )); echo $?
+2
+0
+status 0
+> echo $(( 0 && 1/0 )) $(( 1 || 1/0 )); echo $?
+0 1
+0
+status 0
+> a=1; echo $(( 0 ? (a=5) : 3 )) $a; echo $?
+3 1
+0
+status 0
+> echo $((a = 3, a * 2)) $a; echo $?
+6 3
+0
+status 0
+> echo $((1 == 1)) $((1 != 1)) $((1 <= 1)) $((1 >= 2)); echo $?
+1 0 1 0
+0
+status 0
+> echo $((@)); echo $?
+shell: $((@)): an operand is missing
+status 2
+> echo $((#)); echo $?
+shell: $((#)): an operand is missing
+status 2
+> echo $((1 ; 2)); echo $?
+shell: $((1 ; 2)): syntax error
+status 2
+> echo $((\1)); echo $?
+shell: $((\1)): an operand is missing
+status 2
+> echo ${a:-$(echo x)} ${a:-`echo y`} ${a:-$((1+1))}; echo $?
+x y 2
+0
+status 0
+> echo $((010)) $((0x10)) $((10))
+8 16 10
+status 0
+> x=5; echo $((x)) $((x+1)) $(($x+1)) $((-x)) $((+x)) $((!x)) $((~x))
+5 6 6 -5 5 0 -6
+status 0
+> x=5; echo $((x=6)) $x $((x+=1)) $((x-=2)) $((x*=3)) $((x/=5)) $((x%=2)) $((x<<=3)) $((x>>=1)) $((x|=1)) $((x&=4)) $((x^=7))
+6 6 7 5 15 3 1 8 4 5 4 3
+status 0
+> echo $((1+2*3)) $(((1+2)*3)) $((10-2-3)) $((100/10/2)) $((2*3%4))
+7 9 5 5 2
+status 0
+> echo $((1<<3>>1)) $((5&3|4)) $((5^1)) $((1<2)) $((2<=2)) $((1==2)) $((1!=2))
+4 5 4 1 1 0 1
+status 0
+> echo $((0||0)) $((0&&1)) $((1?2:3)) $((0?2:3)) $((1?0?4:5:6))
+0 0 2 3 5
+status 0
+> x=; echo $((x+1)); unset x; echo $((x+1))
+1
+1
+status 0
+> x=abc; echo $((x)); echo $?
+shell: abc: not a number in $((x))
+status 2
+> x=0x1f; echo $((x)) $(($x))
+31 31
+status 0
+> x=-3; echo $((x*-1)) $((-x)) $((x-1)) $((5-x))
+3 3 -4 8
+status 0
+> x=' 7'; echo $((x+1)) $(($x+1))
+8 8
+status 0
+> x='7 '; echo $((x+1))
+8
+status 0
+> x=1.5; echo $((x)); echo $?
+shell: 1.5: not a number in $((x))
+status 2
+> x=08; echo $((x)); echo $?
+shell: 08: not a number in $((x))
+status 2
+> echo $((x_1=4)) $x_1 $((_=1))
+4 4 1
+status 0
+> echo $(( ( 1 + 1 ) * ( 2 ) ))
+4
+status 0
+> echo $((1¶+¶2))
+3
+status 0
+> echo $(($(echo 1) + 1)) $((`echo 2`+1)) $((${x:-3}+1)) $(("$(echo 4)"+1))
+2 3 4 5
+status 0
+> echo $((1+1))$((2+2)) a$((3))b "c$((4))d"
+24 a3b c4d
+status 0
+> echo $((3>2?10:20)) $((3 > 2 ? 10 : 20))
+10 10
+status 0
+> [ $((1+1)) -eq 2 ] && echo yes
+yes
+status 0
+> echo $((0)) ; echo $((0x0)) $((00))
+0
+0 0
+status 0
+> i=0; while [ $((i+=1)) -lt 3 ]; do echo $i; done
+1
+2
+status 0
+> i=1; echo $((i+++1)) $i; echo $((i---1)) $i
+2 2
+1 1
+status 0
+> i=1; echo $((++i)) $((i++)) $((--i)) $((i--)) $i
+2 2 2 2 1
+status 0
+> echo $((-1>>1)) $((-1>>63))
+-1 -1
+status 0
+> echo $(( 5 / 2 )) $(( -5 / 2 )) $(( 5 % -3 )) $(( -5 % 3 ))
+2 -2 2 -2
+status 0
+> echo $(( 1 , 2 )); echo $?
+2
+0
+status 0
+> export a=$((1+2)) b=${nosuch:-u  v}; echo "$a$b"
+3u  v
+status 0

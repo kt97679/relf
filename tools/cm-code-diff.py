@@ -12,7 +12,7 @@ import subprocess, re, glob, os
 os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OLD = sys.argv[1]; NEW = sys.argv[2] if len(sys.argv) > 2 else 'kernel64-cm.img'
 def show(img, f):
-    open('/tmp/ds.4','w').write('S" %s" CM-SHOW BYE\n' % f)
+    open('/tmp/ds.4','w').write('S" cm/show.4" INCLUDED S" %s" CM-SHOW BYE\n' % f)
     r=subprocess.run(['./relf64', img, '/tmp/ds.4'], capture_output=True, timeout=30)
     return r.stdout.decode('utf-8','replace')
 def norm_old(t):

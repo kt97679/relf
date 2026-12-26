@@ -1,0 +1,31 @@
+#!/bin/sh
+# run-lines - lines/*.txt, each line of each a script of its own, against
+# the output reviewed for it in lines/*.expected (Iteration 1008). They
+# were written to ask each builtin, expansion and construct the odd
+# questions - malformed options, operands and expressions, quoting inside
+# patterns - and compared with six other shells: where three of those
+# agree, so does the expected output, but for the few that sh is free in
+# (tools/six-shells.py FILE shows them). The fuzzers write well-formed
+# scripts, so none of this was tested before.
+# After a change that is meant: sh tests/shell/run-lines --update, and
+# read the difference.
+cd "$(dirname "$0")" || exit 1
+. ./lib.sh
+wide=$("$THIS_SH" -c 'echo $((1 << 40))')
+for f in lines/*.txt; do
+    if [ "$f" = lines/wide.txt ] && [ "$wide" != 1099511627776 ]; then continue; fi
+    out=/tmp/relf-run-lines-$$
+    sh ../each-line "$f" "$THIS_SH" > "$out" 2>&1
+    if [ "${1-}" = --update ]; then cp "$out" "${f%.txt}.expected"; fi
+    TESTS_RUN=$((TESTS_RUN + $(grep -vc '^## ' "$f")))
+    # each line that differs is a failure: its number of `> ` headings
+    if ! cmp -s "${f%.txt}.expected" "$out"; then
+        n=$(diff -U 100000 "${f%.txt}.expected" "$out" | awk '
+            /^ > / { if (bad) n++; bad = 0 } /^[-+][^-+]/ || /^[-+]$/ { bad = 1 } END { print n + bad }')
+        TESTS_FAILED=$((TESTS_FAILED + n))
+        echo "FAIL: $f: $n line(s)"
+        diff -U 3 "${f%.txt}.expected" "$out" | sed 's/^/    /' | head -60
+    fi
+    rm -f "$out"
+done
+report
