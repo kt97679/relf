@@ -1448,3 +1448,40 @@ status 0
 > trap 'echo x; exit 7' TERM; (sleep 0.2; kill $$) & sleep 0.5 & wait; echo not here
 x
 status 7
+> pwd >&-; echo $?; type cd >&-; echo $?; export -p > /dev/full; echo $?; umask > /dev/full; echo $?; set > /dev/full; echo $?; trap '' INT; trap > /dev/full; echo $?; command -v ls > /dev/full; echo $?
+shell: pwd: write error
+1
+shell: type: write error
+1
+shell: export: write error
+1
+shell: umask: write error
+1
+shell: set: write error
+1
+shell: trap: write error
+1
+shell: command: write error
+1
+status 0
+> f() { echo a; }; f > /dev/full; echo $?; eval 'echo a' > /dev/full; echo $?; echo a b > /dev/full && echo no; if printf 'a b' > /dev/full; then echo no; fi; echo $?; echo -n '' > /dev/full; echo $?
+shell: echo: write error
+1
+shell: echo: write error
+1
+shell: echo: write error
+shell: printf: write error
+0
+0
+status 0
+> x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; x=$x$x$x$x$x$x$x$x$x$x; x=$x$x$x$x$x$x$x$x$x$x; echo ${#x}; echo "b $x" "$x" c | wc -c; echo $x > /dev/full; echo $?; echo after
+7300
+14606
+shell: echo: write error
+1
+after
+status 0
+> f() { i=0; while [ $i -lt 1500 ]; do echo $1 $1 $1 $1; i=$((i+1)); done; }; f aaa >> o & f bbb >> o & wait; grep -c . o; grep -vc '^aaa aaa aaa aaa$\|^bbb bbb bbb bbb$' o
+3000
+0
+status 1

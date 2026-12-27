@@ -17,3 +17,12 @@ cm: cannot open nosuch.4
 status 2
 cm: cannot open .
 status 2
+> stdout a full disk
+cm: write error
+status 1
+cm: write error
+status 1
+cm: write error
+status 3
+cm: write error
+status 1

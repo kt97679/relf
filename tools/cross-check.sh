@@ -18,6 +18,7 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 flags='-O2 -Wall -static -no-pie -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wl,--gc-sections
+    -Wl,-z,norelro -Wl,-z,common-page-size=16 -fno-ident
     -s -Wl,-z,noseparate-code -Wl,--build-id=none'
 failed=0
 while read -r name cc emulator image own; do

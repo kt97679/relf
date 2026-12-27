@@ -388,3 +388,7 @@ trap 'echo t' USR1; (sleep 0.3; kill -USR1 $$; sleep 0.3) & wait; echo $?; wait;
 trap 'echo t' USR1; (sleep 0.2; kill -USR1 $$) & (sleep 0.6; exit 3) & wait; echo $?; wait; echo $?; wait; echo $?
 trap '' USR1; (sleep 0.2; kill -USR1 $$; sleep 0.2) & wait; echo $?; (exit 5) & wait; echo $?
 trap 'echo x; exit 7' TERM; (sleep 0.2; kill $$) & sleep 0.5 & wait; echo not here
+pwd >&-; echo $?; type cd >&-; echo $?; export -p > /dev/full; echo $?; umask > /dev/full; echo $?; set > /dev/full; echo $?; trap '' INT; trap > /dev/full; echo $?; command -v ls > /dev/full; echo $?
+f() { echo a; }; f > /dev/full; echo $?; eval 'echo a' > /dev/full; echo $?; echo a b > /dev/full && echo no; if printf 'a b' > /dev/full; then echo no; fi; echo $?; echo -n '' > /dev/full; echo $?
+x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; x=$x$x$x$x$x$x$x$x$x$x; x=$x$x$x$x$x$x$x$x$x$x; echo ${#x}; echo "b $x" "$x" c | wc -c; echo $x > /dev/full; echo $?; echo after
+f() { i=0; while [ $i -lt 1500 ]; do echo $1 $1 $1 $1; i=$((i+1)); done; }; f aaa >> o & f bbb >> o & wait; grep -c . o; grep -vc '^aaa aaa aaa aaa$\|^bbb bbb bbb bbb$' o

@@ -140,8 +140,17 @@ else
 ENGINE_RT ?= libc
 endif
 ifeq ($(ENGINE_RT),nolibc)
+# No gap in the file between code and data (Iteration 1013): the linker had
+# started the data at the end of a page, for a dynamic loader to make its
+# first part read-only - there is no loader - and padded the file up to it:
+# 1 to 4 KB on x86-64, 128 bytes more code taking 4,096 - and 34 KB on
+# AArch64, whose pages may be 64 KB. The page that holds the end of one and
+# the start of the other is mapped twice instead. And no landing pads for
+# indirect jumps on x86, whose checking a kernel would have to be asked for.
 RT_CFLAGS = -static -no-pie -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
-            -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wl,--gc-sections
+            -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -Wl,-z,norelro -Wl,-z,common-page-size=16 -fno-ident $(RT_NOCET)
+RT_NOCET := $(if $(filter x86_64 i%86,$(HOSTARCH)),$(shell echo 'int x;' | $(CC) -fcf-protection=none -S -xc -o /dev/null - 2>/dev/null && echo -fcf-protection=none))
 RT_CFLAGS32 = $(RT_CFLAGS) -D_FILE_OFFSET_BITS=64 -U_TIME_BITS
 RT_SRC  = engine/rt-linux.c
 RT_LIBS = -lgcc

@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/cm/how-run COMMAND... - a script given to rill3 each way there is, COMMAND being an engine and its image or
 # rill3-native (1012): by a name with .cm, with none, starting #!, from a pipe - longer than one read of it - and as
-# Forth, a file ending .4; then what cannot be read. Its output is tests/cm/how-run.expected.
+# Forth, a file ending .4; then what cannot be read, or written (1013). Its output is tests/cm/how-run.expected.
 d=$(mktemp -d "${TMPDIR:-/tmp}/how-run.XXXXXX") || exit 2
 try() { echo "> $1"; shift; "$@" 2>&1 < /dev/null | tr -d '\r'; }
 echo 'echo a $args' > "$d/s.cm"; cp "$d/s.cm" "$d/s"; { echo '#!/usr/bin/env cm'; cat "$d/s"; } > "$d/s.sh"
@@ -15,4 +15,5 @@ echo '> a pipe'; "$@" /dev/stdin x < /dev/null; echo "status $?"
     cat | "$@" /dev/stdin x 2>&1; echo "status $?"
 cd "$d" || exit 2
 echo '> not there, a directory'; for f in nosuch.cm nosuch.4 . ; do "$@" $f 2>&1; echo "status $?"; done
+echo '> stdout a full disk'; for f in 'echo a' 'echo a; exit 0' 'echo a; exit 3' 'put 5'; do echo "$f" > s.cm; "$@" s.cm 2>&1 > /dev/full; echo "status $?"; done
 rm -rf "$d"

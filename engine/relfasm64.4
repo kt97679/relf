@@ -38,7 +38,7 @@ LABEL L_vfplus LABEL L_vflt LABEL L_vfcfetch LABEL L_vfonep LABEL L_vfzeq LABEL 
 LABEL L_2vf LABEL L_zeqbr LABEL L_andbr LABEL L_ltbr LABEL L_ultbr LABEL L_eqibr
 LABEL L_gtbr LABEL L_eqbr LABEL L_dupbr LABEL L_loopb8
 LABEL L_cellsplus LABEL L_cellpfetch LABEL L_dupcfetch LABEL L_dup1m LABEL L_overplus LABEL L_duptor
-LABEL bad_hdr LABEL bad_magic LABEL bad_version LABEL copy40 LABEL die LABEL dispatch256
+LABEL bad_hdr LABEL bad_magic LABEL bad_version LABEL copy40 LABEL die LABEL t_flush LABEL t_out LABEL dispatch256
 LABEL do_call LABEL ehdr LABEL env_badname LABEL env_find LABEL env_init LABEL esc_tab
 LABEL file_end LABEL free_block LABEL heap_init LABEL locals_failed LABEL m_argv0 LABEL m_badesc
 LABEL m_badop LABEL m_binsh LABEL m_dashc LABEL m_hdr LABEL m_locals LABEL m_magic
@@ -179,6 +179,10 @@ pw_buf 32 + CONSTANT term_save           \ 40 bytes: a kernel termios
 pw_buf 72 + CONSTANT t_saved             \ 40 bytes: another
 pw_buf 112 + CONSTANT img_limit          \ the image's length, or -1: to EOF
 pw_buf 120 + CONSTANT trap_xt_v          \ TRAP-XT!'s word, or 0 (556)
+4096 CONSTANT TIOBUF                     \ cv8.c's: TYPE's bytes wait here (1013)
+pw_buf 128 + CONSTANT t_olen             \ how many do
+pw_buf 136 + CONSTANT t_oerr             \ -errno of a flush that failed, or 0
+pw_buf 144 + CONSTANT t_obuf
 131072 CONSTANT VM_OFF                   \ 64 KB-aligned
 TEXTORG VM_OFF + CONSTANT VM_BASE
 VM_OFF MEMSIZE + CONSTANT MEM_SIZE
@@ -255,6 +259,28 @@ HERE-A m_badop - CONSTANT m_badop_len
 m_nl L:  10 C,A
 
 \ ---- helpers, outside the machine ------------------------------------
+\ t_flush: what TYPE has waiting, written to fd 1; t_out: the rdx bytes at
+\ rsi. What cannot be written is let go and its error kept for WRITE, which
+\ gives it when asked to write nothing. Uses rax rcx rdx rsi rdi r11.
+t_flush L:  edx edx xor,
+[ t_olen ] rdx xchg,
+rsi [ t_obuf ] lea,
+t_out L:  rdx rdx test,
+3 F jz,
+1 L:  edi 1 # mov,
+eax SYS_write # mov,
+syscall,
+rax rax test,
+2 F jle,
+rsi rax add,
+rdx rax sub,
+1 B jnz,
+3 L:  ret,
+2 L:  rax 4 NEGATE # cmp,                \ EINTR: a caught signal; the rest still has to go
+1 B je,
+[ t_oerr ] rax mov,
+ret,
+
 \ die: write rsi/rdx to stderr, exit with edi
 die L:
 rdi push,
@@ -668,22 +694,28 @@ L_dplus L:  rax [ r13 ] mov,             \ ( d1 d2 --- d3 )
 r12 [ r13 CELL ] mov,
 r13 2 CELL * # add,
 NEXT,
-L_type L:  rsi [ r13 ] mov,              \ ( c-addr u --- ), unbuffered for now
-rdx r12 mov,
-1 L:  rdx rdx test,
-2 F jz,
-edi 1 # mov,
-eax SYS_write # mov,
+L_type L:  rsi [ r13 ] mov,              \ ( c-addr u --- ): into t_obuf, till a flush (cv8.c's
+rcx r12 mov,                             \ points for one: whatever reads, writes, waits, forks, execs
+rdi [ t_olen ] mov,                      \ or exits). A piece was a write(2) each until 1013: five for
+rax [ rdi rcx ] lea,                     \ `echo line $i`, and two writers' lines could mix
+rax TIOBUF # cmp,
+1 F jbe,
 rsi push,
-rdx push,
-syscall,
+rcx push,
+t_flush call,
 rdx pop,
 rsi pop,
-rax rax test,
-2 F jle,
-rsi rax add,
-rdx rax sub,
-1 B jmp,
+rcx rdx mov,
+edi edi xor,
+rax rdx mov,
+rdx TIOBUF # cmp,
+1 F jbe,
+t_out call,                              \ longer than the buffer: straight out
+2 F jmp,
+1 L:  [ t_olen ] rax mov,
+rax [ t_obuf ] lea,
+rdi rax add,
+rep, movsb,
 2 L:  r12 [ r13 CELL ] mov,
 r13 2 CELL * # add,
 NEXT,
@@ -1194,15 +1226,18 @@ edi 2 # mov,
 die jmp,
 
 \ ---- the escaped primitives, as far as Milestone 1 goes ---------------
-L_bye L:  term_restore call,             \ the terminal as it was, then out
+L_bye L:  t_flush call,
+term_restore call,                       \ the terminal as it was, then out
 edi edi xor,
 eax SYS_exit # mov,
 syscall,
-L_sysexit L:  term_restore call,
+L_sysexit L:  t_flush call,
+term_restore call,
 rdi r12 mov,
 eax SYS_exit # mov,
 syscall,
-L_read L:  rdi r12 mov,                  \ ( c-addr u fd --- n ), n < 0 is -errno
+L_read L:  t_flush call,                 \ ( c-addr u fd --- n ), n < 0 is -errno
+rdi r12 mov,
 rdx [ r13 ] mov,
 rsi [ r13 CELL ] mov,
 eax SYS_read # mov,
@@ -1210,12 +1245,18 @@ syscall,
 r12 rax mov,
 r13 2 CELL * # add,
 NEXT,
-L_write L:  rdi r12 mov,
+L_write L:  t_flush call,                \ the same; of no bytes, how TYPE's last ones went: 0 or -errno
+rdi r12 mov,
+eax eax xor,
 rdx [ r13 ] mov,
-rsi [ r13 CELL ] mov,
+rdx rdx test,
+1 F jnz,
+[ t_oerr ] rax xchg,
+2 F jmp,
+1 L:  rsi [ r13 CELL ] mov,
 eax SYS_write # mov,
 syscall,
-r12 rax mov,
+2 L:  r12 rax mov,
 r13 2 CELL * # add,
 NEXT,
 L_sysargc L:  rax [ argc_v ] mov,        \ ( --- n ): the program's arguments
@@ -1808,7 +1849,8 @@ eax eax xor,
 rax inc,
 1 B jmp,
 2 L:  ret,
-L_execve L:  env_init call,              \ ( argv-addr path-addr --- ior ): -errno
+L_execve L:  t_flush call,               \ ( argv-addr path-addr --- ior ): -errno
+env_init call,
 rdi r12 mov,
 rsi [ r13 ] mov,
 rdx [ env_ptr ] mov,
@@ -1913,7 +1955,8 @@ rax rax test,
 1 F jns,
 r12 1 NEGATE # mov,
 1 L:  NEXT,
-L_fork L:  eax SYS_fork # mov,           \ ( --- pid ): -1 if it failed
+L_fork L:  t_flush call,                 \ ( --- pid ): -1 if it failed
+eax SYS_fork # mov,
 syscall,
 rax rax test,
 1 F jns,
@@ -2608,7 +2651,8 @@ copy40 L:                                \ rsi -> rdi, 40 bytes
 ecx 5 # mov,
 rep, movsq,
 ret,
-L_rawmode L:  rdi [ r13 ] mov,           \ ( fd flag --- ior )
+L_rawmode L:  t_flush call,              \ ( fd flag --- ior )
+rdi [ r13 ] mov,
 r13 CELL # add,
 r12 r12 test,
 2 F jnz,
@@ -2689,7 +2733,8 @@ eax SYS_ioctl # mov,
 syscall,
 9 L:  r12 rax mov,
 NEXT,
-L_poll L:  rdi [ r13 CELL ] mov,         \ ( a-addr n ms --- n' ): n' < 0 is -errno
+L_poll L:  t_flush call,                 \ ( a-addr n ms --- n' ): n' < 0 is -errno
+rdi [ r13 CELL ] mov,
 rsi [ r13 ] mov,
 edx r12d mov,
 eax SYS_poll # mov,
@@ -2701,7 +2746,8 @@ NEXT,
 \ SYSTEM: /bin/sh -c, waited for; its exit status, or 200
 m_binsh L:  47 C,A 98 C,A 105 C,A 110 C,A 47 C,A 115 C,A 104 C,A 0 C,A
 m_dashc L:  45 C,A 99 C,A 0 C,A
-L_system L:  rdi [ r13 ] mov,            \ ( c-addr u --- ior )
+L_system L:  t_flush call,               \ ( c-addr u --- ior )
+rdi [ r13 ] mov,
 r8 [ rdi r12 ] lea,
 r9d [ r8 ] byte-ptr movzx,
 [ r8 ] byte-ptr 0 # mov,
@@ -2937,7 +2983,7 @@ S" engine/relfasm-ops.4" INCLUDED
 \ ---- the end of the file, and the zero-filled tail after it -----------
 file_end L:
 file_end ehdr - CONSTANT FILE_SIZE       \ under 64 KB: the Makefile checks
-: CHECK-1 256 LSAVE_MAX CELL * + 64 8 * + 256 + 72 + 8 + 120 + VM_OFF BSS_BASE TEXTORG - - > IF CR ." the variables no longer fit below the machine's memory" ABORT THEN ; CHECK-1
+: CHECK-1 256 LSAVE_MAX CELL * + 64 8 * + 256 + 72 + 8 + 136 + TIOBUF + VM_OFF BSS_BASE TEXTORG - - > IF CR ." the variables no longer fit below the machine's memory" ABORT THEN ; CHECK-1
 END-ASM
 : WRITE-ENGINE ( c-addr u --- )
   2DUP W/O CREATE-FILE THROW >R  ABUF @ THERE @ OVER - R@ WRITE-FILE THROW

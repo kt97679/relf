@@ -63,6 +63,20 @@ environment, 2.0 microseconds to 0.9, native 0.8 to 0.2 - and 0.1 ms more
 to start with so many, nothing with 40. The rows last found are
 remembered by two characters of the name.
 
+At 1013 the assembly engine and the native build gather what a builtin
+prints and write it once, as the C engine did (FINDINGS.md, "A line in
+pieces"), seconds:
+
+| | native, 1012 | native, 1013 | dash |
+|---|---|---|---|
+| `echo line $i of it`, 100,000, to a file | 0.371 | 0.178 | 0.153 |
+| the same, to a pipe | 0.810 | 0.604 | 0.698 |
+| `printf "%s %d\n" name $i`, 100,000 | 0.299 | 0.209 | 0.167 |
+| `set` with 300 variables, 200 times | 1.007 | 0.102 | 0.021 |
+
+and the C engine, linked without landing pads for indirect jumps, is 1 to
+4 % faster and 1.4 KB smaller.
+
 Both had been measured part by part for five hundred iterations, and each
 part found to be about as good as it could be. It was the arrangement that
 cost, and no profile says that: a flat one says it best.

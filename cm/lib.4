@@ -87,10 +87,10 @@ VARIABLE SPL-A  VARIABLE SPL-U  VARIABLE SPL-S  VARIABLE SPL-N
 32 CONSTANT RDK-MAX   RDK-MAX 2* CELLS BUFFER: RDK   VARIABLE RDK#
 VARIABLE RDK-CAP  RDK-MAX RDK-CAP !   ' RDK >BODY START @ - CONSTANT RDK'   \ grown when full (891)
 : RDK-PUSH ( fd saved --- )   RDK# @ RDK-CAP @ = IF  RDK' BODY-OF BUF-GROW  RDK-CAP @ 2* RDK-CAP !  THEN  RDK RDK# @ 2* CELLS + TUCK CELL+ ! !  1 RDK# +! ;
-: RDK-BACK ( n --- )   PAD 0 1 WRITE DROP  0 ?DO  -1 RDK# +!  RDK RDK# @ 2* CELLS + DUP CELL+ @ SWAP @  OVER SWAP DUP2 DROP CLOSE-FILE DROP  LOOP ;
+: RDK-BACK ( n --- )   R-FLUSH  0 ?DO  -1 RDK# +!  RDK RDK# @ 2* CELLS + DUP CELL+ @ SWAP @  OVER SWAP DUP2 DROP CLOSE-FILE DROP  LOOP ;
 : RD-FD1? ( --- f )   0 RR-N @ 0 ?DO  RR-F I CELLS + @ 1 = OR  LOOP ;
-: RD-RUN ( xt --- )   \ the command, R-RD-FILE's and R-RD-DUP's redirections round it
-  PAD 0 1 WRITE DROP  RR-N @ 0 ?DO
+: RD-ROUND ( xt --- )   \ the command, R-RD-FILE's and R-RD-DUP's redirections round it
+  RR-N @ 0 ?DO
     RR-F I CELLS + @  DUP 10 DUP-FROM  RDK-PUSH
     RR-T I CELLS + @ -1 = IF  RR-M I CELLS + @  RR-F I CELLS + @  DUP2 DROP
     ELSE  I RR-OPEN IF
@@ -100,10 +100,15 @@ VARIABLE RDK-CAP  RDK-MAX RDK-CAP !   ' RDK >BODY START @ - CONSTANT RDK'   \ gr
   RR-N @ >R  CATCH  R-OUT-BACK  R> RDK-BACK  R> CT-ON !  THROW ;   \ an error told inside: its telling undone first, then
   \ the descriptors put back (961: the other way round, the prompt's stdout stayed the file - `f > out` that failed
   \ sent every later line's output there, and a script's trap's)
+: RD-RUN ( xt --- )   \ and what it printed there all written, or its status is 1 (1013): what stdout itself has lost, told at the end
+  R-FLUSH  OUT-BAD @ >R  0 OUT-BAD !  RD-ROUND  OUT-BAD @  R> OUT-BAD !  IF OUT-LOST 1 STATUS ! THEN ;
+CREATE CALLING 2 CELLS ALLOT                      \ the def a call with @ binds, named by its code: for an error (907)
+: THE-BLOCK ( --- )   S" the block" CALLING 2! ;   \ one called by no name: $b x, a condition, a trap's (967; 1013: if $f, f a
+: BLK-ALONE ( block --- )   THE-BLOCK  0 SWAP BLK-RUN ;   \ function of one argument, faulted, or named the last one called)
 : D-COND ( item --- f )   \ a value as if's or while's condition: true or false, nothing else (876) - the
   DUP D-KIND K-BOOL = IF D-TRUE? DUP 0= 1 AND STATUS ! EXIT THEN   \ its status too, as a boolean command's (903);
   \ the shell's [ -f x ] is a list here, and was taken as true
-  DUP D-KIND K-BLOCK = IF 0 SWAP BLK-RUN STATUS @ 0= EXIT THEN   \ a block: run, its status (901) - if $cmd { }
+  DUP D-KIND K-BLOCK = IF BLK-ALONE STATUS @ 0= EXIT THEN   \ a block: run, its status (901) - if $cmd { }
   D-KIND K-LIST = IF S" cm: a list is no condition - [ ] makes a list here; test -f x tests a file" R-FAIL THEN
   S" cm: a condition is a command, true or false - $(( $n != 0 )) makes one of a number" R-FAIL ;   \ (965: it had pointed
   \ at if $(( $n )), a number too)
@@ -153,7 +158,7 @@ VARIABLE DONE  VARIABLE DONE#  VARIABLE DONE-CAP   \ jobs a plain wait reaped: [
   JB-NP R@ 1+ CELLS +  JB-NP R@ CELLS +  JB-N @ R@ - 1- CELLS MOVE
   R@ 1+ 0 JB-PID  R@ 0 JB-PID  JB-N @ R> - 1- PL-MAX * CELLS MOVE  -1 JB-N +! ;
 : WAIT-OF ( args --- )   \ wait: every job & started waited for, the status the last ended with (874); wait $job:
-  PAD 0 1 WRITE DROP                               \ that one, its status - reaped by a plain wait before, kept (905)
+  R-FLUSH                               \ that one, its status - reaped by a plain wait before, kept (905)
   DUP #ARGS 0= IF  DROP  0  JB-N @ 0 ?DO  DROP I JOB-WAIT  JB-KEY I CELLS + @ OVER DONE+  LOOP  0 JB-N !  STATUS ! EXIT  THEN
   DUP #ARGS 1 > IF DROP S" cm: wait takes one job - $job - or none" R-FAIL THEN
   0 ARGN D>N  DUP JB-FIND  DUP 0< IF DROP DONE? IF STATUS ! EXIT THEN S" cm: wait: no such job" R-FAIL THEN
@@ -176,7 +181,6 @@ VARIABLE DONE  VARIABLE DONE#  VARIABLE DONE-CAP   \ jobs a plain wait reaped: [
   FP @ >R  CTL# @ >R  CATCH  R> CTL# !  R> FP !
   0 LS@ D>N  OVER T-RETURN = OVER T-TARGET @ = AND IF 2DROP 0 ELSE DROP THEN
   ACT-POP  THROW ;
-CREATE CALLING 2 CELLS ALLOT                      \ the def a call with @ binds, named by its code: for an error (907)
 : BIND-S ( a1 .. ak k mask --- )   \ slots k..1 from the stack's top down - in an upvalue where mask's bit is set (868)
   SWAP BEGIN ?DUP WHILE  >R  DUP 1 R@ 1- LSHIFT AND IF SWAP UPV-NEW ELSE SWAP THEN  R@ LS!  R> 1-  REPEAT DROP ;
 : BIND-K ( a1 .. ak count k mask --- )   \ a block's arguments, as many as it has parameters (930)
@@ -273,7 +277,7 @@ DEFER OP-RUN ( args i --- )   \ the operation's word: below, once they all are
   DUP D-KIND K-LIST = IF LIST-ARGS LIST-CMD? RECURSE EXIT THEN
   DUP D-KIND K-BOOL = IF OVER #ARGS 0= IF NIP D-TRUE? 0= 1 AND STATUS ! EXIT THEN THEN   \ false: status 1 (869)
   NOT-CMD ;
-: CALL-VALUE ( args item --- )   S" the block" CALLING 2!  CALL-ITEM ;
+: CALL-VALUE ( args item --- )   THE-BLOCK  CALL-ITEM ;
 : CALL-VALUE-CAP ( args item --- )   \ @( )'s one command a value: a program's lines, as @(prog)'s (978, 979)
   DUP D-KIND K-LIST = IF LIST-ARGS LIST-CMD? RECURSE EXIT THEN
   DUP D-KIND K-TEXT = IF RUN-PROG-LINES EXIT THEN  CALL-VALUE ;   \ $b x: BIND-K says "the block" (967: it said
@@ -292,7 +296,7 @@ DEFER OP-RUN ( args i --- )   \ the operation's word: below, once they all are
 \ clean up. A new trap replaces the last. Rill's on EXIT's machinery: R-ON-EXIT-XT, run by R-BOOT
 : TRAP-RUN ( --- )   TRAP-BLK @ ?DUP IF  0 TRAP-BLK !  MAIN-TOP @ LS# @ MAX LS# !  0 SINK# !  0 CT-ON !  0 CT-LEN !
   0 CT-HELD !  -1 CT-ARM !  R-STATUS @ STATUS !       \ $status in it the script's ending one, as sh's $? (974: it was 0)
-  0 SWAP BLK-RUN  THEN ;   \ to stdout, as the prompt's next line goes: an error inside $( ) had left its capture on (961)
+  BLK-ALONE  THEN ;   \ to stdout, as the prompt's next line goes: an error inside $( ) had left its capture on (961)
 VARIABLE TRAP-XT   ' TRAP-RUN TRAP-XT !XT
 : TRAP-SIG ( c-addr u --- )
   2DUP S" EXIT" COMPARE 0= IF 2DROP EXIT THEN

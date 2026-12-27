@@ -3378,17 +3378,6 @@ VARIABLE EO-ESC?
     1+
   REPEAT DROP -1 ;
 
-: OUTPUT-FAILED? ( c-addr u --- f )   \ after a builtin's output: could it be written?
-  \ A zero-length write to fd 1, which flushes first, and fails with
-  \ EBADF if fd 1 is closed: `echo >&-` returned 0 here, where dash and
-  \ POSIX make it fail (Iteration 436, yash redir-p.tst:302). A flush
-  \ that fails for another reason - a full disk - is not seen: the
-  \ engine's buffer drops that error.
-  PAD 0 1 WRITE 0< IF
-    S" shell: " ERR-TYPE ERR-TYPE S" : write error" ERR-TYPE ERR-NL
-    1 LAST-STATUS !  -1
-  ELSE 2DROP 0 THEN ;
-
 : DO-ECHO ( --- )
   0 EO-NONL? !  0 EO-ESC? !  0 ESC-STOP? !  1 ESC-MODE !
   1 EO-I !
@@ -3409,7 +3398,7 @@ VARIABLE EO-ESC?
     EO-I @ ARGC @ < ESC-STOP? @ 0= AND IF 32 EMIT THEN
   REPEAT
   EO-NONL? @ ESC-STOP? @ OR 0= IF CR THEN
-  0 LAST-STATUS !  S" echo" OUTPUT-FAILED? DROP ;
+  0 LAST-STATUS ! ;
 
 \ ---- printf ----
 VARIABLE PF-ARG        \ the next argument
@@ -3599,7 +3588,7 @@ VARIABLE PN-OVER?                         \ the digits went past the cell
     \ again while arguments remain and the last pass used some
     ESC-STOP? @ 0=  PF-ARG @ ARGC @ < AND  PF-ARG @ R> > AND 0=
   UNTIL
-  PF-STATUS @ LAST-STATUS !  S" printf" OUTPUT-FAILED? DROP ;
+  PF-STATUS @ LAST-STATUS ! ;
 
 ' DO-TRUE         S" true"     BUILTIN
 ' DO-FALSE        S" false"    BUILTIN
@@ -4107,6 +4096,13 @@ VARIABLE CAUGHT-CODE   \ and CATCH's code, likewise
   CAUGHT-CODE @ -28 = IF -1 INT-SEEN? !  INTERRUPTED  130 LAST-STATUS ! EXIT THEN
   CAUGHT-CODE @ ?DUP IF BUILTIN-FAILED THEN ;
 
+: CHECK-OUTPUT ( --- )   \ after a builtin: what it printed goes out, and could it be written?
+  \ `echo >&-` had returned 0 (Iteration 436, yash redir-p.tst:302) and, until 1013, so did every builtin but echo and
+  \ printf, and both of those on a disk that was full. A WRITE of no bytes flushes, and gives the flush's error.
+  PAD 0 1 WRITE 0< IF
+    S" shell: " ERR-TYPE  0 ARGV@ DUP CSTRLEN ERR-TYPE  S" : write error" ERR-TYPE ERR-NL  1 LAST-STATUS !
+  THEN ;
+
 : RUN-A-BUILTIN ( xt --- )
   \ VIA-COMMAND? is put back however the builtin ends (Iteration 603):
   \ read and getopts set it for their own assignments, below.
@@ -4125,7 +4121,7 @@ VARIABLE CAUGHT-CODE   \ and CATCH's code, likewise
     ELSE
       1 LAST-STATUS !
     THEN
-  ELSE RUN-CAUGHT THEN
+  ELSE RUN-CAUGHT CHECK-OUTPUT THEN
   END-REDIRECT
   R> VIA-COMMAND? ! ;
 

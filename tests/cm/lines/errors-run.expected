@@ -571,3 +571,31 @@ status 0
 > var f {|a b c d e f g h i j k l m n o p q r s t u v w x y z a1 b1 c1 d1 e1 f1| var zz { set a z; set f1 y }; $zz; echo $a $b $f1 }¶f 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
 z 1 y
 status 0
+> echo hi > /dev/full; echo next
+cm: write error (line 1)
+cm: status 1 - the script stops (line 1)
+status 1
+> echo hi > /dev/full || echo "said $status"; echo next
+cm: write error (line 1)
+said 1
+next
+status 0
+> var f { echo x; put 3 }; f > /dev/full
+cm: write error (line 1)
+cm: status 1 - the script stops (line 1)
+status 1
+> { echo a; echo b } > /dev/full || echo no; { echo c } > /dev/null && echo yes
+cm: write error (line 1)
+no
+yes
+status 0
+> var f {|v| put $v }; if $f { echo a }
+cm: the block wants 1, given 0 (line 1)
+status 2
+> var g { }; var f {|v| put $v }; g; while $f { echo a }
+cm: the block wants 1, given 0 (line 1)
+status 2
+> var g {|a| }; var f {|v| put $v }; g 1; trap $f; echo end
+end
+cm: the block wants 1, given 0
+status 0

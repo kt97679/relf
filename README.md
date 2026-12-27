@@ -7,7 +7,7 @@ self-hosting (docs/GOALS.md). What it is today:
 - **Two engines** that run the same byte-coded Forth image: `cv8.c`, a
   small virtual machine in portable C (33 KB on x86-64, static, with no
   C library: `engine/rt-linux.c`, for x86, ARM and RISC-V), and
-  `relfasm64`, 18,552 bytes of x86-64 on raw system calls, no libc -
+  `relfasm64`, 18,720 bytes of x86-64 on raw system calls, no libc -
   **assembled by relf itself**, from `engine/relfasm64.4`, with an
   assembler written in Forth (`forth/asm64.4`). It reproduces itself,
   and from it alone - no compiler, assembler or linker, POSIX utilities
@@ -23,7 +23,7 @@ self-hosting (docs/GOALS.md). What it is today:
   `read -d`, `trap -p`, `cd -e` and `test`'s `<` `>` `-nt` `-ot` `-ef`.
   On yash's and busybox's test suites it passes more cases than dash
   does, and all of yash's that dash passes (docs/DASH.md). The whole
-  shell is one static file of 116,499 bytes on the assembly engine, and
+  shell is one static file of 116,659 bytes on the assembly engine, and
   `forth` drops from it into the live system it is written in: every
   word, compiler included, is there to extend it.
 - **A native back end** (docs/NATIVE.md): the same Forth compiled to
@@ -32,7 +32,7 @@ self-hosting (docs/GOALS.md). What it is today:
   which does the shell's own work five to ten times as fast as on the
   bytecode engines: an ordinary script in dash's time (docs/DASH.md).
 - **A shell language of its own, rill3** (the command model; docs/TUTORIAL.md, then docs/REFERENCE.md) - `./rill3 script.cm`,
-  or its prompt - one file, 122,727 bytes, the engine and its image (`bin/cm` runs it from the tree with its
+  or its prompt - one file, 121,429 bytes, the engine and its image (`bin/cm` runs it from the tree with its
   library on the path; `make rill3-native` builds it as x86-64 code): commands whose arguments and pipes carry values (texts,
   numbers, lists, maps, blocks) as well as bytes, words read as Forth reads
   them. docs/REFERENCE.md is the language; `sh tests/cm/run` its suite.

@@ -186,3 +186,12 @@ echo $(( 3000000000 ))
 var n 3000000000¶echo $n $(kind $n) $(( $n == "3000000000" ))
 var big 2147483647¶var l [$big]¶$l :append $(( $big - 1 ))¶echo $l $(( $l[0] == 2147483647 )) $($l :count)
 var f {|a b c d e f g h i j k l m n o p q r s t u v w x y z a1 b1 c1 d1 e1 f1| var zz { set a z; set f1 y }; $zz; echo $a $b $f1 }¶f 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+## what cannot be written (1013: it was lost, status 0)
+echo hi > /dev/full; echo next
+echo hi > /dev/full || echo "said $status"; echo next
+var f { echo x; put 3 }; f > /dev/full
+{ echo a; echo b } > /dev/full || echo no; { echo c } > /dev/null && echo yes
+## a block with parameters where nothing is given: the condition, the trap (1013: a fault, or the last function's name)
+var f {|v| put $v }; if $f { echo a }
+var g { }; var f {|v| put $v }; g; while $f { echo a }
+var g {|a| }; var f {|v| put $v }; g 1; trap $f; echo end

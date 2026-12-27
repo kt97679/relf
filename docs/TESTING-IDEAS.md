@@ -128,7 +128,10 @@ build first - cheap, and likely to find something.
 10. **Built, 563: tools/chaos.py and run-signal-storm.** Signal storms
     (USR1 CHLD WINCH ALRM INT, one every 2 ms) over pipes and command
     substitutions: every trap run, every sum exact, both engines. The
-    limits half was done by strange-env.py (560). First written:
+    limits half was done by strange-env.py (560), the full disk at 1013,
+    with /dev/full: every builtin but echo and printf had said nothing,
+    those two nothing on a disk that is full, and rill3 not at all.
+    First written:
     **Chaos**: signals at random instants in pipelines and loops (SIGINT,
     SIGCHLD, SIGWINCH, SIGTSTP storms); input that arrives a byte at a
     time; tight limits (`ulimit -n 8`, `-v`, `-s`), a full disk (a tiny

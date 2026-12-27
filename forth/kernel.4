@@ -152,7 +152,9 @@ PRIMITIVE SETFSIZE  ( n --- ior )
 \ which errors to retry is in one place, visible (Iteration 245). Both
 \ flush the engine's terminal output buffer first, which keeps a
 \ prompt ahead of the input it asks for and TYPE's output in order
-\ with every other write.
+\ with every other write. A WRITE of no bytes makes no call of its own:
+\ it flushes, and gives how TYPE's bytes have gone since the last such
+\ WRITE - 0, or the -errno of one that failed (Iteration 1013).
 PRIMITIVE READ      ( c-addr u fd --- n )
 PRIMITIVE WRITE     ( c-addr u fd --- n )
 \ poll(2), once: n structs pollfd at a-addr, waiting ms milliseconds
@@ -225,7 +227,9 @@ PRIMITIVE D+ ( d1 d2 --- d3)
 \ Add the double numbers d1 and d2.
 
 PRIMITIVE TYPE ( c-addr u --- )
-\ Output u characters starting at c-addr to the terminal.
+\ Output u characters starting at c-addr to the terminal: into the
+\ engine's buffer, 4 KB, till something reads, writes, waits, forks,
+\ runs a program or exits - or it is full.
 
 PRIMITIVE SP!      ( a-addr ---)
 \ Set the stack pointer to a-addr.

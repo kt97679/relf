@@ -86,6 +86,14 @@ for (name, keys, want), out in zip(checks, outs):
     ok = want in out
     bad += not ok
     print('%s %s' % ('ok  ' if ok else 'FAIL', name))
+# a script's line at a terminal is seen when it is made, not when the script ends (1013): this one goes on for ever
+with open(d + '/slow.cm', 'w') as f: f.write('echo first; var n 0; while true { set n $(( $n + 1 )) }\n')
+pid, fd = pty.fork()
+if pid == 0: os.execv(os.environ.get('CM_ENGINE', './relf64'), ['cm', img, d + '/slow.cm'])
+seen = select.select([fd], [], [], 10)[0] and b'first' in os.read(fd, 100)
+os.kill(pid, 9); os.waitpid(pid, 0)
+bad += not seen
+print('%s a line of a script that goes on' % ('ok  ' if seen else 'FAIL'))
 shutil.rmtree(d)
-print('cm-tab-check: %d of %d failed' % (bad, len(checks)))
+print('cm-tab-check: %d of %d failed' % (bad, len(checks) + 1))
 sys.exit(1 if bad else 0)

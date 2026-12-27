@@ -14,6 +14,7 @@ VARIABLE CT-ON   VARIABLE CT-BUF   VARIABLE CT-LEN   VARIABLE CT-CAP   VARIABLE 
 \ A $( ) in (( )) (964, cm/pipe.4's CAPTURE-NUM) holds its first put, a number before any byte, unprinted:
 \ CT-HELD, while CT-ARM is where its text starts. A byte made after it prints it first (CT-FLUSH, cm/out.4), as
 \ does another capture's start; none, and the capture's value is the number - no text made and read back.
+VARIABLE OUT-BAD   VARIABLE OUT-TTY   \ a write to stdout failed - a full disk - and nothing has said so yet; stdout is a terminal (1013)
 VARIABLE CT-HELD   VARIABLE CT-ARM  -1 CT-ARM !   DEFER CT-FLUSH ( --- )
 : CT+ ( c-addr u --- )   CT-HELD @ IF CT-FLUSH THEN
   DUP CT-LEN @ +  DUP CT-CAP @ > IF  2* 4096 MAX DUP CT-CAP !  CT-BUF @ ?DUP IF SWAP RESIZE ELSE ALLOCATE THEN THROW CT-BUF !
@@ -58,7 +59,8 @@ VARIABLE RC-N   VARIABLE RC-T   VARIABLE RC-P
   RC-T @ ;
 : R-TCMP ( t1 t2 --- n )   >R R-T@ R> R-T@ COMPARE ;   \ texts in order, by their bytes: Python's order for UTF-8 (786)
 : R-TYPE ( t --- )   R-T@ OUT-TYPE ;
-: R-NL ( --- )   10 OUT-EMIT ;
+: R-FLUSH ( --- )   PAD 0 1 WRITE 0< IF -1 OUT-BAD ! THEN ;   \ a WRITE of no bytes: TYPE's go out, and could they?
+: R-NL ( --- )   10 OUT-EMIT  OUT-TTY @ IF R-FLUSH THEN ;   \ a line for a terminal is seen as it is made (1013)
 
 \ ---- Lists and records (stage 2, Iteration 739) -------------------------
 \ An item of a list or a field of a record is a box: two cells, its kind
@@ -95,14 +97,15 @@ VARIABLE MK-A  VARIABLE MK-N  VARIABLE MK-CAP
 VARIABLE R-OUT-KEPT                       \ the real stdout while an error is told; 0, none
 : R-ERR> ( --- )
   R-OUT-KEPT @ IF EXIT THEN  CT-ON @ CT-WAS !  0 CT-ON !          \ an error is not $( )'s text (896)
-  PAD 0 1 WRITE DROP  1 10 DUP-FROM DUP 0< IF DROP EXIT THEN  R-OUT-KEPT !  2 1 DUP2 DROP ;
+  R-FLUSH  1 10 DUP-FROM DUP 0< IF DROP EXIT THEN  R-OUT-KEPT !  2 1 DUP2 DROP ;
 : R-OUT-BACK ( --- )
-  R-OUT-KEPT @ ?DUP 0= IF EXIT THEN  PAD 0 1 WRITE DROP  1 DUP2 DROP  R-OUT-KEPT @ CLOSE-FILE DROP  0 R-OUT-KEPT !
+  R-OUT-KEPT @ ?DUP 0= IF EXIT THEN  R-FLUSH  1 DUP2 DROP  R-OUT-KEPT @ CLOSE-FILE DROP  0 R-OUT-KEPT !
   CT-WAS @ CT-ON ! ;
 DEFER R-LINE. ( n --- )   \ "line n" - the command model's says the file, for a sourced one's (890)
 : R-WHERE ( --- )   \ " (line n)", the innermost of the script's statements running
   R0 @ RP@ ?DO  I @ MK-LINE ?DUP IF ."  (" R-LINE. ." )" UNLOOP EXIT THEN  1 CELLS +LOOP ;
 : R-ERR-NL ( --- )   R-WHERE R-NL ;
+: OUT-LOST ( --- )   R-ERR> ." cm: write error" R-ERR-NL R-OUT-BACK ;   \ a full disk (1013: it had gone on, status 0)
 : R-FAIL ( c-addr u --- )   R-ERR> TYPE R-ERR-NL -4004 THROW ;   \ a Rill error: its message, its line, status 2 - not ABORT", which
 \ A stack in a BUFFER: grows when full (891): its space moved to the heap, twice as big, what it held
 \ copied, and the BUFFER:'s descriptor pointed at it, so every use of its name finds the new space. Each had
@@ -498,20 +501,21 @@ VARIABLE R-TRAP-XT   ' R-TRAP R-TRAP-XT !XT
   1 = IF R-ERR> ." cm: recursion too deep for the stacks" R-ERR-NL -4004 THROW THEN
   R-ERR> ." cm: an engine fault - the locals' save stack underflowed" R-ERR-NL -4004 THROW ;
 ' R-LOCALS-FAILED START @ -   START @ 8 + !
+: R-LEAVE ( --- )   R-FLUSH  OUT-BAD @ IF OUT-LOST  R-STATUS @ 0= IF 1 R-STATUS ! THEN THEN  R-STATUS @ SYS-EXIT ;
 : R-BOOT ( --- )
   ALLOC-BUFFERS  R-INIT  R-ARENA-INIT
   S" RELF_ARGV0" R-TEXT R-CSTR UNSETENV DROP       \ the native start's, for a shell's $0: not the script's to see, nor its programs' (1008)
   S" RILL_GC_STRESS" R-TEXT R-ENV @ IF -1 G-STRESS !  0 R-GC-AT ! THEN     \ a collection at every safe point: the tests' (776)
-  0 R-ON-EXIT-XT !
+  0 R-ON-EXIT-XT !  0 OUT-BAD !  1 ISATTY OUT-TTY !
   0 JB-N !  0 R-OUT-KEPT !  R-TRAP-XT @XT TRAP-XT!
   R-RUN-XT @XT CATCH ?DUP IF
     DUP -4000 <> IF 2 R-STATUS ! THEN                  \ the status it ends with, R-STATUS, for a trap's $status (974)
     R-OUT-BACK  R-RUN-EXIT  R-JOBS-STOP               \ on EXIT runs however the script ends - to stdout (821); then its jobs stop (813)
-    DUP -4000 = IF  DROP R-STATUS @ SYS-EXIT  THEN    \ a command failed, fail, exit: its status
+    DUP -4000 = IF  DROP R-LEAVE  THEN    \ a command failed, fail, exit: its status
     DUP -4100 -4000 WITHIN IF  DROP 2 SYS-EXIT  THEN    \ Rill's own errors: their message said already, with the line (781)
     R-ERR> ." cm: error " . R-NL  2 SYS-EXIT
   THEN  0 R-STATUS !  R-SIGNAL ?DUP IF 128 + R-STATUS ! THEN     \ a trapped signal in its last command: 128 + it (786; 974:
-  R-OUT-BACK  R-RUN-EXIT  R-JOBS-STOP  R-STATUS @ SYS-EXIT ;     \ asked after R-RUN-EXIT had cleared the trap, it was lost)
+  R-OUT-BACK  R-RUN-EXIT  R-JOBS-STOP  R-LEAVE ;     \ asked after R-RUN-EXIT had cleared the trap, it was lost)
 
 \ ---- The library for the Python-born scripts (Iteration 754) ----------------
 \ Texts, files, records sorted and sliced, and decimals: fixed point, six

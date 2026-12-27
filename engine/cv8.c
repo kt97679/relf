@@ -377,6 +377,7 @@ static long full_write(int fd, const void *buf, long count) {
     const UNS8 *p = (const UNS8*)buf;
     while (total < count) {
         n = write(fd, p + total, count - total);
+        if (n < 0 && errno == EINTR) continue;    /* a caught signal: the rest still has to go (1013) */
         if (n < 0) return n;
         if (n == 0) return -1; /* no progress, avoid spinning forever */
         total += n;
@@ -816,10 +817,14 @@ static void sig_int_throw(int sig) {
  *  before any other write to fd 1, so interleaving is preserved; and
  *  before exit, fork and exec, so nothing is lost or duplicated into a
  *  child.
+ *
+ *  What a flush could not write - a full disk, a closed descriptor - is
+ *  kept in t_oerr until a WRITE of no bytes asks: `echo x > f` on a full
+ *  disk had been a success (Iteration 1013).
  */
 #define TIOBUF 4096
 static UNS8 t_obuf[TIOBUF];
-static int  t_olen = 0;
+static int  t_olen = 0, t_oerr = 0;
 
 
 #define NOINLINE_IO __attribute__((noinline))
@@ -878,7 +883,7 @@ NOINLINE_IO static long t_write(int fd, UNS64 a, UNS64 u) {
 }
 
 NOINLINE_IO static void t_flush(void) {
-    if (t_olen) { full_write(1, t_obuf, (size_t)t_olen); t_olen = 0; }
+    if (t_olen) { if (full_write(1, t_obuf, t_olen) < 0) t_oerr = errno; t_olen = 0; }
 }
 
 NOINLINE_IO static void t_put(UNS8 c) {
@@ -1662,7 +1667,8 @@ L_termrestore: SPILL(); { /* fd --- ior : back to the settings TERM-RAW saw */
 }
 L_write: SPILL(); { /* c-addr u fd --- n : n < 0 is -errno */
     t_flush();
-    DS2 = (UNS64)(INT64)t_write((int)DS0, DS2, DS1);
+    if (DS1) DS2 = (UNS64)(INT64)t_write((int)DS0, DS2, DS1);
+    else { DS2 = (UNS64)(INT64)-t_oerr; t_oerr = 0; }        /* no bytes: no call, but how TYPE's went */
     dsp += 2 * CELL_BYTES;
     FILLNEXT();
 }

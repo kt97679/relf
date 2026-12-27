@@ -243,6 +243,24 @@ descriptors, which ALLOC-BUFFERS fills, and the shell's variables, lie
 among the code throughout the dictionary. Only an image whose writable
 data is kept apart from its code would gain; OPTIMIZATIONS.md M2.
 
+## A line in pieces (Iteration 1013)
+
+The C engine has gathered TYPE's bytes in a buffer since it was measured
+making 5,373 one-byte writes; the assembly engine's TYPE said "unbuffered
+for now" from its first day, and the native build took it over with the
+rest. `echo line $i` was five writes there: a word, a blank, a word, a
+newline. Two shells appending to one file mixed the pieces - 727 lines of
+3,000 garbled, where every other shell writes a line whole - and a loop
+that prints spent half its time in the kernel. The suite had compared
+what was printed, by one shell at a time; nothing counted the calls. Now
+one buffer and one set of flush points in both engines; the native shell
+prints 200,000 lines in 0.36 s, dash's 0.33, where it took 0.74.
+
+What a flush could not write was dropped, too: `echo x > f` on a full disk
+was a success. /dev/full had hidden it: it fails a write of no bytes, which
+was the check, and a real disk does not. The engine keeps a flush's error
+now, and a WRITE of no bytes gives it.
+
 ## Undefined arithmetic, each engine (tools/twin-fuzz.py, Iteration 555)
 
 On x86-64 both engines agree on everything Forth leaves undefined that
