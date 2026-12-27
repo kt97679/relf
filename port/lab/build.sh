@@ -17,7 +17,7 @@ rill3)
     awk '/^\\ ---- completion: TAB ----/ {skip = 1} /^\\ ---- reverse incremental history search/ {skip = 0} !skip {print}' shell/edit.4 > "$tmp.edit.4"
     sources="port/rill.4 $tmp.widths.4 cm/edit-shim.4 $tmp.edit.4 cm/values.4 cm/rt-cm.4 cm/out.4 cm/ctl.4 cm/case.4 cm/lib.4 cm/pipe.4 cm/ir.4 cm/cmc.4 cm/complete.4 cm/prompt.4"
     boot=R-BOOT
-    hooks=": CM-SUFFIX ( --- c-addr u )   S\" .cm\" ;  ' CM-COMPILE IS R-COMPILE  ' CM-SUFFIX IS R-SUFFIX  ' CM-REPL IS R-REPL-D" ;;
+    hooks="' CM-COMPILE IS R-COMPILE  ' CM-REPL IS R-REPL-D" ;;
 *) echo "port/lab/build.sh: PROGRAM is relfsh or rill3" >&2; exit 2 ;;
 esac
 first=port/lab/nojit.4 jit=0 jitwords=

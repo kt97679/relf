@@ -1049,5 +1049,5 @@ Forth file loaded by who wants it, and the engine gets only the crossing (952: 2
 relfasm64's time, the shell 0.10, rill3 0.11 once translated. The owner: "this sounds promising so please add this as another forth
 implementation we will use to run relfsh and rill3." Built as A58's rule has it: the engine holds the crossing and two
 primitives, the translator is Forth, a saved image is bytecode. Three programs beside the others, none replaced (NATIVE.md 19);
-`relfsh` and `rill3` stay the C engine's, which run everywhere. Whether relfsh-jit becomes what `relfsh` means on x86-64 is
-not asked yet.
+`relfsh` and `rill3` stay the C engine's, which run everywhere. Asked whether relfsh-jit and rill3-jit should be what `relfsh`
+and `rill3` mean on x86-64: "let's not switch to the jit version yet" (1019). Beside the lab's own JITs: NATIVE.md 19.6.

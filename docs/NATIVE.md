@@ -1833,3 +1833,27 @@ the translator's tables with engine/opcodes.tab. By hand: tools/cm-fuzz.py has r
 x86-64 alone: elsewhere the same images run as bytecode. The stacks' overflow is caught as on relfasm64, by the guard
 pages; an underflow inside a word is not, as there. An opcode added or changed must be taught to forth/jit.4: the check
 above fails until it is.
+
+### 19.6 Beside the lab's JITs (Iteration 1019)
+
+forth-vm-evolution searched for Forth virtual machines, and four of its ten winning designs translate at run time too. Here
+they are as of its 779, each its own engine in C and its image; relfsh and rill3 on them through port/. CPU time, relfasm64 =
+1, all in one session; the engines' bytes stripped.
+
+| | relf-jit | native build | best-all-round | fastest-x86-64 | fastest-x86-32 | small-jit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Forth programs (the eleven all run) | **0.151** | 0.210 | 0.283 | 0.282 | 0.277 | 0.348 |
+| of them the six the lab did not select on | **0.136** | 0.201 | 0.298 | 0.295 | 0.277 | 0.366 |
+| Forth source read and compiled, CORE | 0.458 | 0.350 | **0.098** | 0.110 | 0.105 | 0.259 |
+| the shell, scripts of 0.1 s | 0.223 | **0.087** | 0.237 | 0.245 | 0.243 | 1.395 |
+| the shell, of a second | 0.119 | **0.086** | 0.233 | 0.235 | 0.234 | 1.398 |
+| rill3 | **0.180** | 0.232 | 1.180 | 1.327 | 1.386 | 1.503 |
+| Forth, bytes | 46,457 | 59,584 | 45,180 | 41,745 | 35,655 | **27,793** |
+| the shell, bytes | **131,462** | 336,824 | 208,360 | 204,928 | 198,856 | 177,064 |
+| the shell in use, KB resident | 516 | 484 | 828 | 824 | 680 | **456** |
+
+(The Forth programs' rows keep each system's start in, as 1003's did: relf-jit's is 4 ms longer.) The idea is the same: bytecode in the image,
+machine code in memory. The lab's translator is C, in the engine, and copies a piece the C compiler made for each operation, with
+variants for up to three stack items in registers; it translates a word at its first call, all or nothing. relf's is Forth, beside the engine, and makes each instruction for what it knows of the stack
+there: six items and a loop's counters in registers, numbers and conditions carried on, short words in line; and it takes a whole
+image, running words included. The lab's reads source four times as fast, by primitives relf has chosen not to have (A58).
