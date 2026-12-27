@@ -599,3 +599,14 @@ status 2
 end
 cm: the block wants 1, given 0
 status 0
+> forth '1 0 /'
+relf: division by zero
+cm: forth: error -10 (line 1)
+cm: status 1 - the script stops (line 1)
+status 1
+> forth '1 0 /' || echo "said $status"; echo $(forth '/' 7 2)
+relf: division by zero
+cm: forth: error -10 (line 1)
+said 1
+3
+status 0

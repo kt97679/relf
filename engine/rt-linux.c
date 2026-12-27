@@ -65,6 +65,13 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
+/*  C23's memchr and strchr give back a const pointer for a const one:
+ *  macros around the functions, since glibc 2.43, wherever the compiler's
+ *  default is C23 (GCC 15 on) - and a macro here where a function is being
+ *  defined (Iteration 1014, on the owner's board).  */
+#undef memchr
+#undef strchr
+
 #if defined(__i386__) || defined(__arm__)
 #define RT_32 1             /* 64-bit offsets by the calls that take them, and a time_t of 32 bits */
 #if !defined(_FILE_OFFSET_BITS) || _FILE_OFFSET_BITS != 64 || (defined(_TIME_BITS) && _TIME_BITS != 32)

@@ -20,8 +20,9 @@ while IFS= read -r line; do
     printf '%s\n' "$line" | sed 's/¶/\
 /g' > "$d/s.cm"
     printf '> %s\n' "$line"
-    if [ $stdin = 1 ]; then (cd "$d/w" && HOME=$d timeout 60 "$@" -s p1 "p 2" 2>&1 < ../s.cm)
-    else (cd "$d/w" && HOME=$d timeout 60 "$@" ../s.cm p1 "p 2" 2>&1 < /dev/null); fi
+    # 2> /dev/null: what the shell running this says of a signal that ended one - dash and bash differ in it (1014)
+    { if [ $stdin = 1 ]; then (cd "$d/w" && HOME=$d timeout 60 "$@" -s p1 "p 2" 2>&1 < ../s.cm)
+      else (cd "$d/w" && HOME=$d timeout 60 "$@" ../s.cm p1 "p 2" 2>&1 < /dev/null); fi; } 2> /dev/null
     echo "status $?"
     rm -rf "$d/w"
 done < "$f"

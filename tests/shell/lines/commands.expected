@@ -283,7 +283,7 @@ a
 e#f
 # # #
 status 0
-> cat <&- 2>/dev/null; echo $?
+> read x <&- 2>/dev/null; echo $?
 1
 status 0
 > set -o pipefail; false | true; echo $?; true | false | true; echo $?; (exit 3) | (exit 4) | true; echo $?; ! false | true; echo $?; set +o pipefail; false | true; echo $?

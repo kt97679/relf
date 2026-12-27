@@ -105,7 +105,7 @@ selfhost:relfsh 10_of_10
 selfhost:sh 10_of_10
 shell:4byte 1
 shell:8byte 1
-shell:assertions 2431
+shell:assertions 2432
 shell:dead-words 0
 shell:files 96
 shell:host-sh-tests 0

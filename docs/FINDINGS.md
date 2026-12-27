@@ -267,8 +267,9 @@ On x86-64 both engines agree on everything Forth leaves undefined that
 was tried: `MIN -1 /` gives MIN and `MIN -1 MOD` 0, without a trap;
 `1 64 LSHIFT` gives 1 and `-1 64 RSHIFT` gives -1 - the count taken mod
 64, which is x86's rule; `1 1 1 UM/MOD`, whose quotient overflows,
-gives 1 0. A zero divisor ends the process with SIGFPE (Q21). The C
-engine's shifts were C's `<<` and `>>`, undefined in C at 64 and more:
+gives 1 0. A zero divisor is a trap there, -10 (Q21) - and since 1014 on
+ARM, AArch64 and RISC-V too, whose processors have none for it: the engine
+asks. The C engine's shifts were C's `<<` and `>>`, undefined in C at 64 and more:
 x86 masks the count, 32-bit ARM does not (a shift by 32 gave 0 there), so
 the C engine on ARM answered differently - and rill3's compiler, which had
 `1 61 LSHIFT` in it, was right on i386 by luck and wrong on ARM. Since

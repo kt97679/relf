@@ -240,7 +240,6 @@ ulimit: cannot set limit
 1
 status 0
 > ulimit -f 1; ulimit -f; echo $?
-File size limit exceeded
 status 153
 > ulimit -c 0; ulimit -c
 0
@@ -1485,3 +1484,15 @@ status 0
 3000
 0
 status 1
+> forth '1 0 /'; echo $?; forth '5 0 MOD'; echo $?; forth '1 1 0 UM/MOD'; echo $?; forth ': D 1 0 / ; '\'' D CATCH . CR'; echo $?; echo on
+relf: division by zero
+1
+relf: division by zero
+1
+relf: division by zero
+1
+relf: division by zero
+-10 
+0
+on
+status 0

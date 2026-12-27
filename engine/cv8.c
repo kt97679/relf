@@ -429,6 +429,22 @@ static void trap_restart(INT64 code) {
     g_trap_code = code;
     siglongjmp(g_trap_env, 1);
 }
+/*  A zero divisor where the processor does not trap one (Iteration 1014):
+ *  AArch64 and RISC-V give a number, and 32-bit ARM's libgcc sends the
+ *  process SIGFPE - a sent signal, which ends it, below: `forth '1 0 /'`
+ *  ended the shell on ARM and printed 0 on the others. x86 traps.  */
+#if defined(__x86_64__) || defined(__i386__)
+#define CHECK_DIVISOR(d) ((void)0)
+#else
+static void write_str(int fd, const char *s);
+static __attribute__((noinline, cold)) void zero_divisor(void) {
+    if (g_trap_xt) trap_restart(-10);
+    write_str(2, "relf: division by zero\n");
+    term_restore();
+    _exit(70);
+}
+#define CHECK_DIVISOR(d) do { if ((d) == 0) zero_divisor(); } while (0)
+#endif
 /*  A SIGFPE, SIGSEGV or SIGBUS that was sent - kill(2), sigqueue: a
  *  si_code of 0 or less - is not a fault (Iteration 958): its default
  *  action back and the signal again, which waits, blocked, until the
@@ -550,6 +566,7 @@ static void udiv(UNS64 *a, UNS64 *b, UNS64 *c) {
     unsigned __int128 dividend =
         ((unsigned __int128)(*b) << 64) | (unsigned __int128)(*c);
     UNS64 divisor = *a;
+    CHECK_DIVISOR(divisor);
     *b = (UNS64)(dividend / divisor);
     *c = (UNS64)(dividend % divisor);
 }
@@ -563,6 +580,7 @@ static void udiv(UNS64 *a, UNS64 *b, UNS64 *c) {
     unsigned long long dividend =
         ((unsigned long long)(*b) << 32) | (unsigned long long)(*c);
     UNS64 divisor = *a;
+    CHECK_DIVISOR(divisor);
     *b = (UNS64)(dividend / divisor);
     *c = (UNS64)(dividend % divisor);
 }

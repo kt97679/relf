@@ -81,7 +81,7 @@ checks = [
     ("the word after a ; a command", ['echo a; ech\tb\r'], '\r\na\r\nb\r\n'),
 ] + [('a %r in a name' % c, ['echo %s/sp/%02d\t\r' % (d, i)], '/sp/%02d%sz\r\n' % (i, c)) for i, c in enumerate(SPECIAL) if c != "'"]
 bad = 0
-with multiprocessing.Pool(6) as pool: outs = pool.map(run, [keys for _, keys, _ in checks])   # they wait, mostly
+with multiprocessing.get_context('fork').Pool(6) as pool: outs = pool.map(run, [keys for _, keys, _ in checks])   # they wait, mostly; fork, not Python 3.14's fork server, which runs this file again (1014)
 for (name, keys, want), out in zip(checks, outs):
     ok = want in out
     bad += not ok

@@ -283,6 +283,49 @@ if [ -x "./$e" ] && [ -f "$k" ]; then
 fi
 
 # ------------------------------------------------------------------
+# 4c. The engines compile where the C library's searches are macros.
+#
+# C23's memchr, strchr and the rest give a const pointer for a const
+# one: glibc 2.43 makes them macros around the functions where the
+# compiler's default is C23, as it is from GCC 15 on. rt-linux.c defines
+# two of them, and the build stopped there on the owner's board - on any
+# machine as new - while the older headers here said nothing (1014).
+# The macros, as glibc has them, put in front of each source.
+# ------------------------------------------------------------------
+if printf '_Static_assert(1);' | ${CC:-cc} -std=gnu2x -fsyntax-only -xc - 2>/dev/null; then
+    c23=$(mktemp -d)
+    cat > "$c23/c23.h" <<'EOF'
+#define _GNU_SOURCE
+#include <stdlib.h>
+#include <string.h>
+#undef memchr
+#undef strchr
+#undef strrchr
+#undef strpbrk
+#undef strstr
+#undef bsearch
+#define C23(PTR, CTYPE, CALL) _Generic(0 ? (PTR) : (void *)1, const void *: (CTYPE)(CALL), default: CALL)
+#define memchr(S, C, N) C23(S, const void *, memchr(S, C, N))
+#define strchr(S, C) C23(S, const char *, strchr(S, C))
+#define strrchr(S, C) C23(S, const char *, strrchr(S, C))
+#define strpbrk(S, A) C23(S, const char *, strpbrk(S, A))
+#define strstr(H, N) C23(H, const char *, strstr(H, N))
+#define bsearch(K, B, N, S, C) C23(B, const void *, bsearch(K, B, N, S, C))
+EOF
+    for f in engine/cv8.c engine/rt-linux.c; do
+        for w in '' '-m32 -D_FILE_OFFSET_BITS=64 -U_TIME_BITS'; do
+            # shellcheck disable=SC2086
+            echo 'int main(void) { return 0; }' | ${CC:-cc} $w -fsyntax-only -include stdio.h -xc - 2>/dev/null || continue
+            # shellcheck disable=SC2086
+            if msg=$(${CC:-cc} $w -std=gnu2x -fsyntax-only -Wall -Werror=discarded-qualifiers -include "$c23/c23.h" "$f" 2>&1); then
+                ok "$f compiles with C23's string.h${w:+ (-m32)}"
+            else bad "$f with C23's string.h" "$(echo "$msg" | grep -m1 error)"; fi
+        done
+    done
+    rm -rf "$c23"
+fi
+
+# ------------------------------------------------------------------
 # 5. The bundle this project hands over can be pulled.
 # ------------------------------------------------------------------
 if command -v git >/dev/null 2>&1 && [ -d .git ]; then

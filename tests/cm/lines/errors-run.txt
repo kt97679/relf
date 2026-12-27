@@ -195,3 +195,6 @@ var f { echo x; put 3 }; f > /dev/full
 var f {|v| put $v }; if $f { echo a }
 var g { }; var f {|v| put $v }; g; while $f { echo a }
 var g {|a| }; var f {|v| put $v }; g 1; trap $f; echo end
+## a processor may not trap a zero divisor: the engine asks there (1014)
+forth '1 0 /'
+forth '1 0 /' || echo "said $status"; echo $(forth '/' 7 2)

@@ -118,7 +118,17 @@ for c in a Z 5 ' ' '	' '!' '~' "$(printf '\001')" "$(printf '\177')"; do
 done
 case a in [[:bogus:]]) echo y ;; *) echo n ;; esac
 EOF
-assert_output_equals "every character class, as dash has them" "$(dash "$t/cc.sh" 2>&1)" "$("$THIS_SH" "$t/cc.sh" 2>&1)"
+# dash's own output, kept here: a machine may have no dash (1014)
+assert_output_equals "every character class, as dash has them" "110001110001
+110001010010
+100011010001
+001000010100
+001100000100
+000001011000
+000001011000
+000100000000
+000100000000
+n" "$("$THIS_SH" "$t/cc.sh" 2>&1)"
 
 # ---- the locals' save stack: both of the engine's messages ----
 out=$("$THIS_SH" -c "forth '1 LOCALS-FAILED'; forth '2 LOCALS-FAILED'" 2>&1)

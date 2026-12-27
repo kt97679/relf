@@ -68,7 +68,7 @@ echo a > "f g"; ls; cat "f g"
 set -C; echo a > f; echo b > f; echo $?; echo c >| f; cat f; echo d >> f; cat f; echo e > /dev/null; echo $?
 f()¶{¶echo nl¶}¶f
 echo a # b; echo c¶# c; echo d¶echo e#f; echo '#' \# "#"; #
-cat <&- 2>/dev/null; echo $?
+read x <&- 2>/dev/null; echo $?
 set -o pipefail; false | true; echo $?; true | false | true; echo $?; (exit 3) | (exit 4) | true; echo $?; ! false | true; echo $?; set +o pipefail; false | true; echo $?
 set -eo pipefail; false | true; echo no
 echo $LINENO; echo $LINENO¶echo $LINENO
