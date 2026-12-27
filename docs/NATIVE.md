@@ -1725,3 +1725,111 @@ and ^C across native frames handled, and the model checked against the
 hybrid's own A/B - the shell first, the words 18.3 chooses. The shared
 `call` is a lever if the A/B finds it: a per-word entry would give each
 native word its own prediction.
+
+## 19. Machine code made from bytecode as it runs: relfjit64 (Iteration 1018)
+
+Decided by the owner (A59) on 1017's prototype. A third way beside the engines and the native build: a program is
+an image of CV8 bytecode, as everywhere, on an engine that can also call machine code, and a translator in Forth
+that makes x86-64 code from a word's finished bytecode. `make jit` builds three programs:
+
+| | what it is | what is translated, and when |
+| --- | --- | --- |
+| `relf-jit` | the Forth system | all of it at the start, then each word as its `;` ends it |
+| `relfsh-jit` | the shell | all of it, once 500 simple commands have run |
+| `rill3-jit` | rill3 | all of it, the script's own words too, once its loops have turned 1,024 times |
+
+`RELF_JIT` in the environment says otherwise: 0, never; 1, at the start (the tests); for relf-jit 2, new words
+alone; for the other two any other n, after n commands or turns (rill3: 1,024 at most). The programs wait
+because translating everything takes 7 ms, five times what starting one takes: a short script never pays it.
+
+### 19.1 The parts
+
+- **The engine**: `relfjit64` is engine/relfasm64.4 assembled with JIT-BUILD defined; the lines from `JIT{` to `}JIT`
+  are read for it alone, so relfasm64 is to the byte what it was. 464 bytes more. What was added is 952's
+  crossing (18.9), mended: `NATIVE` (0x7A) and a distance over a word's first five bytes, `NRET` (0x7C) where
+  bytecode returns to machine code, and two escaped primitives - `CODE-MAP ( u --- a-addr ior )`, address space
+  for code, `CODE-PUT ( src dst u --- ior )`, code copied into it. No image file holds any of the four.
+- **The translator**: forth/jit.4, 13,342 bytes of dictionary, which nothing else needs: a Forth without it is as it
+  was. Public words: `JIT`, `TRANSLATE-ALL`, `TRANSLATE ( xt --- )`, `;`, `JIT-ENV`, `>BYTECODE`. Loaded on another
+  engine it lies idle: `JIT` does nothing there (the engine is known by where its data stack starts, a cell lower).
+- **What starts it**: forth/jit-boot.4, shell/jit-main.4, rill/jit-main.4 with rill/jit-hooks.4, a few lines each. forth/jit-save.4
+  has `SAVE-SYSTEM` put the five bytes back first: **a saved image is bytecode, and runs on every engine**.
+
+### 19.2 The code
+
+The machine's return stack is the engine's: `rsp` is its return stack pointer while machine code runs, the
+dispatch loop's own kept in a variable. So the guard page under it, THROW, `RP@` and rill3's search for a line
+number by return addresses hold as they were, and nothing is translated at a crossing. (952's ran on the C stack,
+and a THROW or endless recursion was not handled.) The signal handlers have a stack of their own for it.
+
+- Between calls and jumps the top six items are kept in registers, as numbers or as conditions still in the flags;
+  at a call and where a jump lands the top is in r12 and the rest from r13, the bytecode's own convention.
+- A DO loop's limit and index are in rbp and r14. Short straight words are laid in line; a jump is two bytes where that
+  reaches. shadow.4's locals are saved and restored in runs, one check for each.
+- A word that takes its caller's return address (`R>` before any `>R`), or moves a stack, stays bytecode, and so do
+  the words that call it; the shell has seven such. An opcode with no case in the translator is run by the engine,
+  the word round it still machine code.
+- A word that is running as it is translated is changed too: each call it waits for is made to return into the
+  code, through a stub that moves what it has on the return stack into the registers. Without that a script's
+  own loop would stay bytecode for as long as it runs.
+- Where rill3 needs a line number, each call's return address is kept beside the bytecode's (`>BYTECODE`).
+- The order: this file's own words first, forty at a time, each lot used to make the next; then the rest. Everything
+  in the shell is 944 words of machine code, 225,600 bytes, in 7.5 ms; 460 more words are short enough to be laid in
+  line where they are called, or stay bytecode.
+- W^X as 523 has it: the code's memory is writable while CODE-PUT copies, executable otherwise, never both.
+  Where the system refuses such memory, or there is none left, the programs run on as bytecode.
+
+### 19.3 What it gives
+
+bench/reports/jit-1018.txt; CPU time, medians of twelve interleaved rounds, the start taken off, relfasm64 = 1:
+
+| | C engine | relfasm64 | native build | jit |
+| --- | ---: | ---: | ---: | ---: |
+| twelve Forth programs | 0.958 | 1 | 0.196 | **0.131** |
+| Forth source read and compiled, and CORE | 0.973 | 1 | 0.350 | 0.461 |
+| the shell, five scripts of 0.1 s | 1.008 | 1 | 0.085 | **0.225** |
+| the same ten times as long | 1.014 | 1 | 0.086 | **0.115** |
+| the shell, translated at the start | | 1 | | 0.102 |
+| rill3, three scripts of 0.1 to 0.2 s | 1.047 | 1 | 0.233 | **0.183** |
+| rill3, translated at the start | | 1 | | 0.125 |
+
+dash is 0.069 on the shell's rows, bash 0.238.
+
+| bytes | C engine | relfasm64 | native build | jit |
+| --- | ---: | ---: | ---: | ---: |
+| the engine alone | 32,200 | 18,720 | none | 19,184 |
+| Forth, engine and image | 43,249 | 29,769 | 59,584 | 46,457 |
+| the shell | 130,435 | 116,955 | 336,824 | 131,462 |
+| rill3 | 121,725 | 108,245 | 302,800 | 123,175 |
+
+(relf-jit's image has extend.4, pool.4 and save-system.4 besides the kernel and the translator; the others' is the kernel.)
+
+| KB resident, at the start / in use | C engine | relfasm64 | native build | jit |
+| --- | ---: | ---: | ---: | ---: |
+| Forth | 132 / 148 | 80 / 96 | 112 / 152 | 168 / 220 |
+| the shell | 308 / 320 | 256 / 264 | 464 / 476 | 272 / 516 |
+| rill3 | 264 / 444 | 208 / 388 | 400 / 584 | 228 / 628 |
+
+- **It beats the native build on Forth programs and rill3 and not on the shell.** The native build keeps one item in a
+  register, this one six, and loops in registers; but the native shell's kernel is written for it (its own MOVE,
+  SCAN and the like), and it has the shell's words chosen for in-lining over many iterations.
+- rill3 gains most against its native build because there a script's own words, made as it runs, are translated too.
+- Reading Forth source is slower than native: short words that end at once, and a translation for each `;`.
+
+### 19.4 How it is checked
+
+`make verify`, the jit: rows: the shell's suite translated at the start and again after three commands (a running shell
+changed under itself), the differential cases, the pty transcripts, mrsh, POSIX, both fuzzers of the shell; rill3's suite at the start
+and after two turns; the terminal's; tests/jit/run - CORE and what CORE does not ask, in the three modes against
+the C engine, an image saved with machine code running, run on the three engines, no memory writable and executable;
+and tools/jit-fuzz.py - programs of random words (stack, loops, jumps, calls, CATCH, locals, strings), the same
+output wanted from the C engine and from relf-jit's modes. `sh tools/gen-opcodes.sh --check` compares
+the translator's tables with engine/opcodes.tab. By hand: tools/cm-fuzz.py has rill3-jit among the engines it compares, and
+`RELF_JIT=2 python3 tools/shfuzz.py N SEED ./relfsh-jit` sets the shell against dash and bash (6,700 and 2,900 programs at
+1018, nothing found).
+
+### 19.5 What it is not
+
+x86-64 alone: elsewhere the same images run as bytecode. The stacks' overflow is caught as on relfasm64, by the guard
+pages; an underflow inside a word is not, as there. An opcode added or changed must be taught to forth/jit.4: the check
+above fails until it is.

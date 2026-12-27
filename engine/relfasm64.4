@@ -5,6 +5,11 @@
 \ engine; the result rebuilds itself identically (make verify's
 \ asm:fixpoint). The tables are relfasm-ops.4, from opcodes.tab.
 S" forth/extend.4" INCLUDED  S" forth/asm64.4" INCLUDED
+\ (Iteration 1018) relfjit64 is this file too, with JIT-BUILD defined before it by the Makefile: the lines from
+\ JIT{ to }JIT are read for it alone - machine code called from bytecode, and back (docs/NATIVE.md 19).
+: JIT? ( --- f )   S" JIT-BUILD" FORTH-WORDLIST SEARCH-WORDLIST DUP IF SWAP DROP THEN ;
+: JIT{ ( --- )   JIT? IF EXIT THEN  BEGIN REFILL 0= ABORT" JIT{ with no }JIT"  BL WORD COUNT S" }JIT" COMPARE 0= UNTIL ;
+: }JIT ( --- ) ;
 ALSO ASSEMBLER
 LABEL L_0branch LABEL L_0branch8 LABEL L_2drop LABEL L_2dup LABEL L_access LABEL L_addi
 LABEL wild_jump LABEL L_allocate LABEL L_and LABEL L_atxt LABEL L_badesc LABEL L_badop LABEL L_branch
@@ -46,6 +51,9 @@ LABEL m_nl LABEL m_open LABEL m_passwd LABEL m_selfexe LABEL m_unimpl LABEL m_us
 LABEL m_version LABEL open_modes LABEL parse_ipv4 LABEL phdr LABEL read_all LABEL ru_ms
 LABEL ru_ms_sys LABEL sa_fill LABEL set_argv0 LABEL sig_catch LABEL int_throw LABEL trap_code LABEL sig_restorer LABEL strlen_rdi LABEL trap_handler LABEL L_trapxt
 LABEL term_restore LABEL ud_ior LABEL unimpl
+JIT{
+LABEL L_native LABEL L_nret LABEL cv8_call LABEL nret_stub LABEL L_codemap LABEL L_codeput LABEL jit_info LABEL jit_lfail
+}JIT
 4194304 65536 ASM-BUFFER                  \ 0x400000: where the Makefile links it
 \ relfasm64.S - the CV8 engine in x86-64 assembly, on raw Linux system
 \  calls, with no libc (ASM-ENGINE.md; GOALS.md "What comes next", item
@@ -183,8 +191,11 @@ pw_buf 120 + CONSTANT trap_xt_v          \ TRAP-XT!'s word, or 0 (556)
 pw_buf 128 + CONSTANT t_olen             \ how many do
 pw_buf 136 + CONSTANT t_oerr             \ -errno of a flush that failed, or 0
 pw_buf 144 + CONSTANT t_obuf
+t_obuf TIOBUF + CONSTANT m_sp            \ relfjit64: the machine's stack, as the dispatch loop has it
 131072 CONSTANT VM_OFF                   \ 64 KB-aligned
 TEXTORG VM_OFF + CONSTANT VM_BASE
+16384 CONSTANT ALT_BYTES                 \ relfjit64: the signal handlers' stack, under the machine's memory
+JIT? 134217728 AND CONSTANT SA_ALT       \ SA_ONSTACK, for it
 VM_OFF MEMSIZE + CONSTANT MEM_SIZE
 
 \ ---- the ELF header and the one program header ------------------------
@@ -226,6 +237,10 @@ BSS_BASE Q,A                             \ p_paddr
 0 Q,A                                    \ p_filesz
 MEM_SIZE BSS_BASE TEXTORG - - Q,A        \ p_memsz: all zero-filled
 4096 Q,A                                 \ p_align
+JIT{
+\ what jit.4 must know, at an address it knows: 4194304 and the 176 bytes of the headers above
+jit_info L:  cv8_call 0 Q,+  jit_lfail 0 Q,+  lsave_sp Q,A  lsave_stack Q,A  LSAVE_MAX Q,A
+}JIT
 
 m_usage L: 85 C,A 115 C,A 97 C,A 103 C,A 101 C,A 58 C,A 32 C,A 114 C,A 101 C,A 108 C,A 102 C,A 97 C,A 115 C,A 109 C,A 54 C,A 52 C,A 32 C,A 73 C,A 77 C,A 65 C,A 71 C,A 69 C,A 32 C,A 91 C,A 65 C,A 82
 C,A 71 C,A 85 C,A 77 C,A 69 C,A 78 C,A 84 C,A 46 C,A 46 C,A 46 C,A 93 C,A 10 C,A
@@ -512,7 +527,7 @@ syscall,
 rsi [ scratch ] lea,
 rax [ trap_handler ] lea,
 [ rsi ] rax mov,
-[ rsi 8 ] qword-ptr 67108868 # mov,      \ SA_SIGINFO | SA_RESTORER
+[ rsi 8 ] qword-ptr 67108868 SA_ALT + # mov, \ SA_SIGINFO | SA_RESTORER
 rax [ sig_restorer ] lea,
 [ rsi 16 ] rax mov,
 [ rsi 24 ] qword-ptr 0 # mov,
@@ -537,6 +552,20 @@ r13 [ rbx MEMSIZE RSTACK_BYTES - PAGE - 2 CELL * - ] lea,
 [ r13 ] rbx mov,
 r12 [ r13 ] mov,
 r13 CELL # add,
+JIT{
+\ Native code runs on the return stack, so rsp is r15 while it does: a signal then gets a stack of its own. And
+\ the data stack starts a cell lower than on any other engine, which is how jit.4 knows this one.
+[ m_sp ] rsp mov,
+rsi [ scratch ] lea,                     \ a stack_t: ss_sp, ss_flags, ss_size
+[ rsi ] qword-ptr VM_BASE ALT_BYTES - # mov,
+[ rsi 8 ] qword-ptr 0 # mov,
+[ rsi 16 ] qword-ptr ALT_BYTES # mov,
+rdi rsi mov,
+esi esi xor,
+eax 131 # mov,                           \ sigaltstack
+syscall,
+r13 CELL # sub,
+}JIT
 NEXT,
 
 bad_magic L:
@@ -1354,6 +1383,70 @@ r12 rcx mov,
 NEXT,
 L_pick L:  r12 [ r13 r12 *8 ] mov,       \ PICK ( xu .. x0 u --- xu .. x0 xu ), since 936
 NEXT,
+JIT{
+\ ---- native code (docs/NATIVE.md 19; Iterations 952 and 1018) -----------
+\ A word with native code has [NATIVE][disp32] over the first five bytes of its bytecode, in memory: the code at the
+\ operand's end plus disp32. It is called with the stacks as this engine holds them - the top in r12, the rest from
+\ r13, the image's base in rbx - and with rsp on the return stack, where its own calls and >Rs go: one return
+\ stack, one guard page under it, and RP@, THROW and a search for a return address see all of it. It keeps rbx alone.
+\ Then EXIT's work, the word's caller being on top of the return stack: a caller cannot tell which kind it called.
+L_native L:  rax [ r14 ] dword-ptr movsxd,
+rax [ rax r14 4 ] lea,
+r14d r14d xor,                           \ a loop saves it: an ip there would pass for a return address
+rsp r15 mov,
+rax call,
+r15 rsp mov,
+rsp [ m_sp ] mov,
+EXITNEXT,
+\ Native code runs bytecode by calling cv8_call, its address in rax. Its EXIT returns into nret_stub, whose NRET
+\ gives the native caller back rbp and r14, a loop's limit and index, and returns to it.
+cv8_call L:  rbp push,
+r14 push,
+rcx [ nret_stub ] lea,
+rcx push,
+r14 rax mov,
+r15 rsp mov,
+rsp [ m_sp ] mov,
+NEXT,
+L_nret L:  rsp r15 mov,
+r14 pop,
+rbp pop,
+ret,
+nret_stub L:  124 C,A                    \ NRET
+\ the locals' save stack full, or empty - rcx how many it holds: told as L_lsave and L_lrest tell it
+jit_lfail L:  r15 rsp mov,
+rsp [ m_sp ] mov,
+eax eax xor,
+rcx LSAVE_MAX 2 / # cmp,
+al seta,
+eax 1 # xor,
+eax inc,                                 \ 1 full, 2 empty
+rax PUSHT,
+locals_failed jmp,
+\ CODE-MAP ( u --- a-addr ior ): u bytes to hold native code, readable and executable, asked for at 256 MB so that a
+\ rel32 reaches this engine and the image from them. (CODE-PUT is among the allocator's, below.)
+L_codemap L:  rsi r12 mov,
+edi 268435456 # mov,
+edx 5 # mov,                             \ PROT_READ | PROT_EXEC
+r10d 34 # mov,                           \ MAP_PRIVATE | MAP_ANONYMOUS
+r8 1 NEGATE # mov,
+r9d r9d xor,
+eax SYS_mmap # mov,
+syscall,
+rcx [ rax rsi ] lea,                     \ its end, which a rel32 must reach; -errno is above it too
+rcx 2147483647 # cmp,
+1 F jbe,
+rdi rax mov,                             \ placed out of reach: given back, or refused altogether
+eax SYS_munmap # mov,
+syscall,
+rax 12 NEGATE # mov,                     \ ENOMEM
+rax PUSHT,
+NEXT,
+1 L:  r12 rax mov,
+eax eax xor,
+rax PUSHT,
+NEXT,
+}JIT
 L_ctablefind L:                          \ ( c-addr table count width --- i | -1 ) (676)
 rsi [ r13 2 CELL * ] mov,                \ the name
 rdi [ r13 CELL ] mov,                    \ the table's first entry
@@ -1617,6 +1710,33 @@ rsi [ rdx 8 ] mov,
 eax SYS_munmap # mov,
 syscall,
 ret,
+JIT{
+\ CODE-PUT ( src dst u --- ior ): u bytes put in CODE-MAP's memory, its pages writable while they are copied and not
+\ executable then: never both. Here because no ^C is thrown from here (int_throw): it would leave them so.
+L_codeput L:  rdi [ r13 ] mov,
+rsi [ rdi r12 ] lea,
+rdi 4096 NEGATE # and,
+rsi rdi sub,
+edx 3 # mov,                             \ PROT_READ | PROT_WRITE
+eax SYS_mprotect # mov,
+syscall,
+rax rax test,
+1 F jnz,
+r8 rdi mov,
+r9 rsi mov,
+rdi [ r13 ] mov,
+rsi [ r13 CELL ] mov,
+rcx r12 mov,
+rep, movsb,
+rdi r8 mov,
+rsi r9 mov,
+edx 5 # mov,
+eax SYS_mprotect # mov,
+syscall,
+1 L:  r13 2 CELL * # add,
+r12 rax mov,
+NEXT,
+}JIT
 L_allocate L:  rdi r12 mov,              \ ( u --- a-addr ior )
 alloc_block call,
 r13 CELL # sub,
@@ -2118,6 +2238,10 @@ rax PAGE # cmp,
 1 F jae,                                 \ nor the return stack's: -9
 r9 -5 # mov,
 1 L:  trap_code L:                     \ r8 the base, r9 the code (571: int_throw's too)
+JIT{
+rax [ m_sp ] mov,                        \ in native code rsp was the return stack
+[ rdx 160 ] rax mov,
+}JIT
 rax [ trap_xt_v ] mov,
 rax rax test,
 2 F je,
@@ -2189,13 +2313,13 @@ r12 4 # cmp,
 2 F jne,
 rax [ int_throw ] lea,                   \ 4: catch and THROW -28 (571)
 2 L:  [ rsi ] rax mov,
-eax 335544320 # mov,                     \ SA_RESTART | SA_RESTORER
+eax 335544320 SA_ALT + # mov,            \ SA_RESTART | SA_RESTORER
 r12 3 # cmp,
 3 F jne,
-eax 67108864 # mov,                      \ SA_RESTORER only
+eax 67108864 SA_ALT + # mov,             \ SA_RESTORER only
 3 L:  r12 4 # cmp,
 4 F jne,
-eax 67108868 # mov,                      \ SA_SIGINFO | SA_RESTORER: int_throw
+eax 67108868 SA_ALT + # mov,             \ SA_SIGINFO | SA_RESTORER: int_throw
 4 L:  [ rsi 8 ] rax mov,
 rax [ sig_restorer ] lea,
 [ rsi 16 ] rax mov,
@@ -2978,15 +3102,17 @@ rax inc,
 [ rcx rax *8 ] qword-ptr 0 # mov,
 9 L:  ret,
 
-S" engine/relfasm-ops.4" INCLUDED
+: OPS-FILE ( --- c-addr u )   JIT? IF S" engine/relfjit-ops.4" ELSE S" engine/relfasm-ops.4" THEN ;
+OPS-FILE INCLUDED
 
 \ ---- the end of the file, and the zero-filled tail after it -----------
 file_end L:
 file_end ehdr - CONSTANT FILE_SIZE       \ under 64 KB: the Makefile checks
-: CHECK-1 256 LSAVE_MAX CELL * + 64 8 * + 256 + 72 + 8 + 136 + TIOBUF + VM_OFF BSS_BASE TEXTORG - - > IF CR ." the variables no longer fit below the machine's memory" ABORT THEN ; CHECK-1
+: CHECK-1 256 LSAVE_MAX CELL * + 64 8 * + 256 + 72 + 8 + 136 + TIOBUF + JIT? IF 8 + ALT_BYTES + THEN VM_OFF BSS_BASE TEXTORG - - > IF CR ." the variables no longer fit below the machine's memory" ABORT THEN ; CHECK-1
 END-ASM
 : WRITE-ENGINE ( c-addr u --- )
   2DUP W/O CREATE-FILE THROW >R  ABUF @ THERE @ OVER - R@ WRITE-FILE THROW
   R> CLOSE-FILE THROW  493 CHMOD THROW ;
-S" relfasm64.forth" WRITE-ENGINE
+: ENGINE-FILE ( --- c-addr u )   JIT? IF S" relfjit64.forth" ELSE S" relfasm64.forth" THEN ;
+ENGINE-FILE WRITE-ENGINE
 BYE

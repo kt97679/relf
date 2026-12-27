@@ -31,8 +31,15 @@ self-hosting (docs/GOALS.md). What it is today:
   shell that way, one static file of 336,824 bytes compiled to x86-64,
   which does the shell's own work five to ten times as fast as on the
   bytecode engines: an ordinary script in dash's time (docs/DASH.md).
+- **Machine code made as it runs** (docs/NATIVE.md 19): `make jit` builds
+  `relf-jit`, `relfsh-jit` and `rill3-jit`, the same bytecode images on an
+  engine of 19,184 bytes, with a translator in Forth (`forth/jit.4`) that turns
+  bytecode into x86-64 code in memory once a script has run a while. The
+  shell is one file of 131,462 bytes and does a script of a second in a ninth
+  of the bytecode engines' time; Forth programs take an eighth, less than
+  compiled ahead. `RELF_JIT=0` keeps it off, `RELF_JIT=1` starts it at once.
 - **A shell language of its own, rill3** (the command model; docs/TUTORIAL.md, then docs/REFERENCE.md) - `./rill3 script.cm`,
-  or its prompt - one file, 121,693 bytes, the engine and its image (`bin/cm` runs it from the tree with its
+  or its prompt - one file, 121,725 bytes, the engine and its image (`bin/cm` runs it from the tree with its
   library on the path; `make rill3-native` builds it as x86-64 code): commands whose arguments and pipes carry values (texts,
   numbers, lists, maps, blocks) as well as bytes, words read as Forth reads
   them. docs/REFERENCE.md is the language; `sh tests/cm/run` its suite.

@@ -345,6 +345,8 @@ native:interactive:failed native:mrsh:failed native:posix:failed
 native:forthfuzz:failures native:intrfuzz:failures size:asm-engine
 size:asm-shell native:str native:locals native:cmpbr native:memop native:slit native:peep native:data native:ctab native:inl native:short native:data-bytes native:self-built native:fold native:inline
 native:rill3 native:rill3-bytes selfhost:sh selfhost:relfsh
+jit:forth jit:io jit:fuzz:failures jit:shell jit:shell-running jit:diff:failed jit:interactive:failed jit:mrsh:failed jit:posix:failed
+jit:forthfuzz:failures jit:intrfuzz:failures jit:rill3 jit:rill3-running jit:bytes
 verify:skip-rows"
 SKIP_FROM=$(wc -l < "$OUT")
 # The native kernel's comparison rows (Iteration 656, prompts/24): a
@@ -572,6 +574,35 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
          emit native:os "not built"; emit native:os-ported "not built"; emit native:signals "not built"; emit native:str "not built"; emit native:locals "not built"; emit native:cmpbr "not built"; emit native:memop "not built"; emit native:slit "not built"; emit native:peep "not built"; emit native:data "not built"; emit native:ctab "not built"; emit native:inl "not built"; emit native:short "not built"; emit native:self-built "not built"; emit native:fold "not built"; emit native:inline "not built"; emit native:shell-run "not built"
          emit native:shell-diff:failed "not built"; emit native:shell-forth-errors:failed "not built"; emit native:shell-bytes "not built"; emit native:shell "not built"
             for k in native:interactive:failed native:mrsh:failed native:posix:failed native:forthfuzz:failures native:intrfuzz:failures; do emit "$k" "not built"; done; fi
+    # (Iteration 1018) relf-jit, relfsh-jit and rill3-jit: the images' bytecode made machine code in memory, on relfjit64
+    # (docs/NATIVE.md 19). RELF_JIT=1: all of it at the start; 3 or 2: after so many commands or turns, while a script runs
+    rm -f relf-jit relfsh-jit rill3-jit
+    if make -s jit >/dev/null 2>&1; then
+        sh tests/jit/run > /tmp/verify-jit.log 2>&1; emit jit:forth "$(tail -1 /tmp/verify-jit.log | sed 's/ (.*//')"
+        why /tmp/verify-jit.log jit
+        emit jit:io "$(bash tests/io/run relf-jit forth/kernel64.img 2>&1 | tail -1 | tr -d '=' | sed 's/^ *//; s/ *$//')"   # (its own image; the name is not read)
+        emit jit:fuzz:failures "$(timeout 280 python3 tools/jit-fuzz.py 60 1018 2>&1 | tee /tmp/verify-jit.log | sed -n 's/.*programs, \([0-9]*\) failures.*/\1/p')"
+        why /tmp/verify-jit.log jit-fuzz
+        jsh=$PWD/relfsh-jit
+        for m in "1 jit:shell" "3 jit:shell-running"; do
+            if ( cd tests/shell && RELF_JIT=${m%% *} THIS_SH="$jsh" timeout 600 ./run-all ) > /tmp/verify-jit.log 2>&1
+            then emit "${m#* }" 1
+            else emit "${m#* }" 0; why /tmp/verify-jit.log "${m#* }"; fi
+        done
+        emit jit:diff:failed "$(RELF_JIT=1 THIS_SH="$jsh" timeout 300 tests/diff/run-all 2>&1 | sed -n 's/.*, \([0-9]*\) failed.*/\1/p' | tail -1)"
+        emit jit:interactive:failed "$(RELF_JIT=1 THIS_SH="$jsh" timeout 300 sh tests/interactive/run 2>&1 | sed -n 's/.*passed, \([0-9]*\) failed.*/\1/p' | tail -1)"
+        emit jit:mrsh:failed "$(RELF_JIT=1 RELFSH="$jsh" timeout 300 bash tests/mrsh-suite/run.sh 2>&1 | sed -n 's/^[0-9]* passed, \([0-9]*\) failed.*/\1/p')"
+        emit jit:posix:failed "$(RELF_JIT=1 RELFSH="$jsh" timeout 300 sh tests/posix/run.sh 2>&1 | sed -n 's/^[0-9]* passed, \([0-9]*\) failed.*/\1/p')"
+        emit jit:forthfuzz:failures "$(RELF_JIT=1 timeout 280 python3 tools/forthfuzz.py 100 595 ./relfsh-jit 2>&1 | tail -1 | sed -n 's/.*cases, \([0-9]*\) failures.*/\1/p')"
+        emit jit:intrfuzz:failures "$(RELF_JIT=1 timeout 280 python3 tools/intrfuzz.py 20 598 ./relfsh-jit 2>&1 | tail -1 | sed -n 's/.*cases, \([0-9]*\) failures.*/\1/p')"
+        for m in "1 jit:rill3" "2 jit:rill3-running"; do
+            RELF_JIT=${m%% *} timeout 900 sh tests/cm/run-native ./rill3-jit > /tmp/verify-jit.log 2>&1
+            emit "${m#* }" "$(tail -1 /tmp/verify-jit.log | awk '{print $1 "/" $1 + $3}')"
+            why /tmp/verify-jit.log "${m#* }"
+        done
+        emit jit:bytes "$(for f in relfjit64 relf-jit relfsh-jit rill3-jit; do wc -c < $f; done | tr -d ' ' | paste -sd' ')"
+        rm -f /tmp/verify-jit.log
+    else for k in jit:forth jit:io jit:fuzz:failures jit:shell jit:shell-running jit:diff:failed jit:interactive:failed jit:mrsh:failed jit:posix:failed jit:forthfuzz:failures jit:intrfuzz:failures jit:rill3 jit:rill3-running jit:bytes; do emit "$k" "not built"; done; fi
     emit size:asm-engine "$(wc -c < relfasm64 | tr -d ' ')"
     emit size:asm-shell "$(wc -c < relfshasm64 | tr -d ' ')"
     # The sizes the README and both articles quote, against the files

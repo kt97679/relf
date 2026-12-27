@@ -100,6 +100,7 @@ block and seeking back to where the line ended (1010).
     relfshasm64, the assembly engine  116,955
     relfsh64, the C engine            130,435
     relfsh-native                     336,824
+    relfsh-jit (NATIVE.md 19)         131,462, its machine code made in memory
 
     startup, -c :     dash 0.87 ms   relfsh64 0.25   relfsh-native 0.20   bash 1.23
     dirty memory, waiting in `read`:   120 KB         200                  88          260

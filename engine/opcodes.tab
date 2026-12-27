@@ -153,6 +153,14 @@ tiny      0x77    COUNT       L_count         -
 pair      0x78    DUP>R       L_duptor        -
 spec      0x79    ADDI        L_addi          i8
 spec      0x7B    EQI         L_eqi           i8
+# relfjit64's own (Iteration 1018, docs/NATIVE.md 19), read by gen-opcodes.sh --forth-ops-jit alone: no image file
+# holds them, and every other engine refuses them as unknown. NATIVE is written over a
+# word's first bytes in memory, its operand the distance of the machine code from the operand's end; bytecode called by
+# machine code ends in NRET. Two escaped primitives make room for the code and put it there; forth/jit.4 names them.
+#jit      0x7A    NATIVE      L_native        i32
+#jit      0x7C    NRET        L_nret          -
+#jitesc   0x50    CODE-MAP    L_codemap       -
+#jitesc   0x51    CODE-PUT    L_codeput       -
 lit64     0x7D    LIT64       L_lit64         u64
 esc       0x7E    ESC         L_esc           sel
 escaped   0       BYE         L_bye           -

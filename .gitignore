@@ -79,6 +79,14 @@ relfasm64.log
 bench/langs/bench-c
 bench/langs/bench-go
 relfasm64.forth
+# relfjit64 and the three programs on it (Iteration 1018), and what their builds leave
+relfjit64
+relf-jit
+relfsh-jit
+rill3-jit
+relfjit-ops.4
+relfjit64.forth
+relfjit64.log
 # generated before Iteration 549, when the engine's source was assembly;
 # a checkout built then still has them (the user's machines did: 550)
 relfasm-ops.S

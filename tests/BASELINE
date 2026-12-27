@@ -42,6 +42,20 @@ interactive:passed 61
 intrfuzz:failures 0
 io:4byte 1
 io:8byte 1
+jit:bytes 19184 46457 131462 123175
+jit:diff:failed 0
+jit:forth 11 passed, 0 failed
+jit:forthfuzz:failures 0
+jit:fuzz:failures 0
+jit:interactive:failed 0
+jit:intrfuzz:failures 0
+jit:io 68 passed, 0 failed
+jit:mrsh:failed 0
+jit:posix:failed 0
+jit:rill3 259/259
+jit:rill3-running 259/259
+jit:shell 1
+jit:shell-running 1
 matrix:failed 0
 matrix:inconclusive 1
 matrix:known-failing 0
@@ -116,7 +130,7 @@ size:engine-code-i386 31713
 size:engine-code-x86_64 29458
 size:i386 123695
 size:image-i386 91467
-size:image-rill3 89477
+size:image-rill3 89509
 size:image-x86_64 98219
 size:x86_64 130419
 toolchain:cc cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0

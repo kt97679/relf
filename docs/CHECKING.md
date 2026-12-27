@@ -103,6 +103,10 @@ the targets that run each alone.
    and prompt sessions on the three engines and wants the same output,
    no crash and no hang; `tools/mutate.py --cm` breaks the image a byte
    at a time and lists what no test notices.
+11. **Machine code made as it runs** (`make jit`; NATIVE.md 19) - `sh tests/jit/run`, `python3 tools/jit-fuzz.py ROUNDS
+   SEED`, and the suites above on `relfsh-jit` and `rill3-jit`: `RELF_JIT=1 THIS_SH=$PWD/relfsh-jit` for the shell's,
+   `RELF_JIT=1 sh tests/cm/run-native ./rill3-jit`. `RELF_JIT=3`, say, changes a program while it runs; with it unset the
+   suites' short scripts would stay bytecode and test nothing new.
 
 `tools/coverage.py` measures layers 1-7 against every source of the shell
 image: which words never run, and why (called, reached by an execution

@@ -1,0 +1,12 @@
+\ shell/jit-main.4 - relfsh-jit: the shell on relfjit64 (Iteration 1018), loaded last. It starts as bytecode, as relfsh does,
+\ and when a script has run JIT-AFTER simple commands everything is translated, once: some 5 ms, which a short script
+\ never pays. RELF_JIT=0: never; 1: at the start, for the tests; n: after n commands.
+ALSO JITTER                                      \ XT': an xt compiled as an offset
+500 CONSTANT JIT-AFTER
+VARIABLE JIT-LEFT                                \ commands still to run before that
+: JIT-NOW ( --- )   XT' RUN-SIMPLE START @ + T-SIMPLE RUNS  JIT TRANSLATE-ALL ;
+: COUNT-SIMPLE ( node --- )   RUN-SIMPLE  -1 JIT-LEFT +!  JIT-LEFT @ 0= IF JIT-NOW THEN ;
+: MAIN ( --- )
+  JIT-ENV DUP 0< IF DROP JIT-AFTER THEN  DUP 1 = IF DROP JIT-NOW ELSE
+  ?DUP IF JIT-LEFT ! XT' COUNT-SIMPLE START @ + T-SIMPLE RUNS THEN THEN  MAIN ;
+PREVIOUS

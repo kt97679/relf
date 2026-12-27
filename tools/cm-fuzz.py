@@ -5,8 +5,8 @@ The shell has eight fuzzers and Forth two; rill3 had none. This cuts up the scri
 sessions - words, brackets, whole lines - recombines them and puts in awkward values: most are refused as they are read,
 so they try the reader. The other half are sessions made from a grammar - values of every kind, every operation, blocks
 that capture, pipes, loops, captures - given to the prompt, where an error ends its line and not the run: those try the
-runtime. Each runs on the C engine, on the assembly engine and as native code (./rill3-native, where it is built). What it
-reports:
+runtime. Each runs on the C engine, on the assembly engine and as native code (./rill3-native, ./rill3-jit, where they are
+built). What it reports:
 
   FAULT    a fault of the system's, not an error of the language's: a signal, status 70, or a message that is the
            engine's or Forth's ("segmentation fault", "Stack error", "Undefined word", "error -9") - rill3's own
@@ -29,7 +29,8 @@ N = int(args[0]) if args else 2000
 SEED = int(args[1]) if len(args) > 1 else 1
 rnd = random.Random(SEED)
 IMG = os.environ.get('CM_IMAGE', ROOT + '/kernel64-cm.img')
-ENGINES = [('relf64', [ROOT + '/relf64', IMG]), ('relfasm64', [ROOT + '/relfasm64', IMG]), ('native', [ROOT + '/rill3-native'])]
+ENGINES = [('relf64', [ROOT + '/relf64', IMG]), ('relfasm64', [ROOT + '/relfasm64', IMG]), ('native', [ROOT + '/rill3-native']),
+           ('jit', [ROOT + '/rill3-jit'])]
 ENGINES = [(n, c) for n, c in ENGINES if all(os.path.exists(p) for p in c)]
 SAFE = 'cat printf echo tr grep sed head tail sort uniq wc test [ seq yes expr true false ls env cut paste basename dirname tee sleep'.split()
 
@@ -206,7 +207,8 @@ BIN = BASE + '/bin'; os.mkdir(BIN)
 for p in SAFE:
     f = shutil.which(p)
     if f: os.symlink(f, BIN + '/' + p)
-ENV = {'PATH': BIN, 'HOME': '/', 'LC_ALL': 'C', 'RILL3_PATH': ROOT + '/lib', 'RILL_GC_STRESS': ''}   # there in every run: $env shows it
+ENV = {'PATH': BIN, 'HOME': '/', 'LC_ALL': 'C', 'RILL3_PATH': ROOT + '/lib', 'RILL_GC_STRESS': '',
+       'RELF_JIT': '1'}   # there in every run: $env shows it
 SCRIPT = BASE + '/s.cm'
 
 

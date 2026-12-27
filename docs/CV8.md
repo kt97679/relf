@@ -85,7 +85,7 @@ both cell widths since Iteration 244, so offsets are plain bytes.
 | `0x5F`–`0x60` | free |
 | `0x61`–`0x69` | **specialised** opcodes (§6): `push0 push1 push-1 VAR@ VAR! LSAVE LRESTORE L! LZERO` |
 | `0x6A`–`0x77` | tiny words: `0= - <> 0< > 2DUP 2DROP 1+ CELL+ CELLS 1- COUNT`, and at `0x71` and `0x76` the pairs `DUP1-` and `OVER+` (946) |
-| `0x79`, `0x7B` | `ADDI`, `EQI`: a 1-byte signed operand (`0x78` the pair `DUP>R`, 946; `0x7A`, `0x7C` free) |
+| `0x79`, `0x7B` | `ADDI`, `EQI`: a 1-byte signed operand (`0x78` the pair `DUP>R`, 946; `0x7A`, `0x7C` in no image: `relfjit64`'s `NATIVE` and `NRET`, in memory, NATIVE.md 19, with ESC's selectors `0x50`, `0x51`) |
 | `0x7D` | `LIT64`: a full cell, little-endian |
 | `0x7E` | `ESC` and a selector byte: the 80 **escaped** primitives |
 | `0x7F` | free |

@@ -1,0 +1,12 @@
+\ rill/jit-hooks.4 - rill3-jit (Iteration 1018): what rill/rt.4 and cm/ir.4 call IF-THERE, loaded before them. The rest,
+\ which needs them, is rill/jit-main.4.
+ALSO JITTER
+VARIABLE JIT-DUE                                 \ what to do at the next tick, an xt kept by !XT; 0, nothing
+: JIT-TICK ( --- )   JIT-DUE @ ?DUP IF START @ + EXECUTE THEN ;       \ once in 1,024 turns of a script's loops
+VARIABLE MADE-A  VARIABLE MADE#  VARIABLE MADE-CAP     \ the script's words, which have no names, till they are translated
+: MADE ( xt --- xt )   \ a word of the script laid down
+  CODE-END @ IF DUP TRANSLATE EXIT THEN
+  MADE# @ MADE-CAP @ = IF
+    MADE-CAP @ 2* 64 MAX DUP MADE-CAP !  CELLS MADE-A @ ?DUP IF SWAP RESIZE ELSE ALLOCATE THEN THROW MADE-A !  THEN
+  DUP MADE# @ CELLS MADE-A @ + !  1 MADE# +! ;
+PREVIOUS

@@ -3,6 +3,8 @@
 
 **Since Iteration 549 the engine's source is relfasm64.4, in Forth** (asm64.4's syntax),
 assembled by relf; relfasm64.S, below, is its history (SELF-HOSTING.md M5).
+**Since 1018 the file makes two engines**: with JIT-BUILD defined before it, the lines from `JIT{` to `}JIT` are read too
+and it is `relfjit64`, which can call machine code (NATIVE.md 19); without, `relfasm64`, to the byte as before.
 
 GOALS.md "What comes next", item 5: an assembly engine with no libc,
 the project's first end state, deferred since phase 5 traded it for

@@ -1,0 +1,16 @@
+\ forth/jit-save.4 - SAVE-SYSTEM on a system with machine code (Iteration 1018): loaded after jit.4 and save-system.4.
+\ An image holds bytecode alone. So every word that machine code was made for gets back the five bytes NATIVE was
+\ written over - they are kept before its code - the system is saved, with JIT not started, and they run as before.
+BASE @ DECIMAL  ALSO JITTER DEFINITIONS
+VARIABLE SAVE-XT   ' SAVE-SYSTEM SAVE-XT !XT
+: BYTECODE-BACK ( --- )
+  122 ALL-WORDS  WL# @ 0 ?DO
+    I WL[] DUP CODE-OF DUP I WE[] !                              ( xt code )
+    8 - @ -1 40 LSHIFT INVERT AND  OVER @ -1 40 LSHIFT AND OR  SWAP !  LOOP ;
+: CODE-AGAIN ( --- )   WL# @ 0 ?DO  I WL[] I WE[] @ PATCH  LOOP ;
+ALSO FORTH DEFINITIONS
+: SAVE-SYSTEM ( c-addr u --- )
+  CODE-END @ 0= IF SAVE-SYSTEM EXIT THEN
+  BYTECODE-BACK  WL# @ >R CODE-END @ >R  0 WL# ! 0 CODE-END !
+  SAVE-XT @XT CATCH  R> CODE-END !  R> WL# !  CODE-AGAIN NO-WL  THROW ;
+PREVIOUS PREVIOUS DEFINITIONS  BASE !

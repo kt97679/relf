@@ -1,0 +1,32 @@
+#!/bin/sh
+# tests/jit/run - machine code made from bytecode (Iteration 1018, docs/NATIVE.md 19), what the suites of the shell and of rill3,
+# run on relfsh-jit and rill3-jit, do not ask: Forth programs the same on relf-jit in its three modes as on the C engine; a
+# saved image without machine code in it, that every engine runs; no memory writable and executable at once.
+cd "$(dirname "$0")/../.." || exit 2
+LC_ALL=C; export LC_ALL
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+pass=0 fail=0
+check() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; printf '%s\n' "$2" > "$T/a"; printf '%s\n' "$3" > "$T/b"; diff "$T/a" "$T/b" | head -8 | cut -c1-200; fi; }
+lines() { tr -d '\r' | grep -v '^OK$\|^$\|^Redefining\|^Welcome'; }
+libs='S" forth/extend.4" INCLUDED S" forth/pool.4" INCLUDED'
+{ cat tests/tester.fr tests/*.fth; echo BYE; } > "$T/core.4"
+cp tests/jit/edges.4 "$T/edges.4"; echo BYE >> "$T/edges.4"
+for p in core edges; do
+    { echo "$libs"; cat "$T/$p.4"; } | timeout 60 ./relf64 forth/kernel64.img 2>&1 | lines > "$T/want"
+    for j in 0 1 2; do
+        got=$(RELF_JIT=$j timeout 60 ./relf-jit < "$T/$p.4" 2>&1 | lines)
+        check "$p, RELF_JIT=$j" "$(cat "$T/want")" "$got"
+    done
+done
+# saved while machine code runs: the image holds bytecode alone, so every engine runs it - the kernel's own words, the
+# compiler among them, on CORE - and the system it was saved from goes on
+printf '%s\n' ': TWICE ( n --- n ) 0 SWAP 0 ?DO 2 + LOOP ;' '5 TWICE . CR' "S\" $T/s.img\" SAVE-SYSTEM" '4 TWICE . CR' BYE |
+    RELF_JIT=1 ./relf-jit 2>&1 | lines | grep '^[0-9]' | tr -d '\n' > "$T/out"
+check "saving goes on" "10 8 " "$(cat "$T/out")"
+{ echo '21 TWICE . CR'; cat "$T/core.4"; } > "$T/sc.4"
+{ echo '42 '; { echo "$libs"; cat "$T/core.4"; } | timeout 60 ./relf64 forth/kernel64.img 2>&1 | lines; } > "$T/want"
+for e in relf64 relfasm64 relfjit64; do check "the saved image on $e" "$(cat "$T/want")" "$(timeout 60 "./$e" "$T/s.img" < "$T/sc.4" 2>&1 | lines)"; done
+got=$(RELF_JIT=1 ./relfsh-jit -c 'while read -r a p r; do case $p in *w*x*) echo "$a $p";; esac; case $a:$p in 1*000-*:r-xp) echo code;; esac; done < /proc/self/maps' | sort -u)
+check "no memory writable and executable" "code" "$got"
+echo "$pass passed, $fail failed (tests/jit)"
+[ "$fail" = 0 ]

@@ -88,7 +88,7 @@ VARIABLE XT-SQ   ' (S") XT-SQ !XT
       TK-Q OF IN-3 GEN@ STATE @ IF LIT, THEN ENDOF
       TK-T OF IN-XT STATE @ IF LIT, THEN ENDOF
       TK-D OF IN-3 IN-DEF !  HERE ] ENDOF
-      TK-F OF EXIT, 0 STATE !  IN-DEF @ GEN-SET ENDOF   \ ;'s work but REVEAL: no name made, LAST may be the saved image's
+      TK-F OF EXIT, 0 STATE !  IF-THERE MADE IN-DEF @ GEN-SET ENDOF   \ ;'s work but REVEAL: no name made, LAST may be the saved image's
       TRUE ABORT" cm: a token unknown"
     ENDCASE
   REPEAT ;

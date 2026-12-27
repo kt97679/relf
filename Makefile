@@ -53,7 +53,7 @@ PYTHON  ?= python3
 SHELL_SOURCES = forth/extend.4 forth/safety.4 forth/pool.4 forth/shadow.4 forth/save-system.4 shell/shell.4 shell/edit.4 shell/tree.4
 KERNEL_SOURCES = forth/kernel.4 forth/cross.4 forth/cross-core.4 forth/extend.4
 
-.PHONY: all help selfhost engines shell-images shells images check-images \
+.PHONY: all help jit selfhost engines shell-images shells images check-images \
         test verify verify-update diff matrix posix mrsh shell interactive \
         busybox yash absg portability lint dead-words sizes profile bench bundle cm-image \
         clean distclean
@@ -75,6 +75,7 @@ help:
 	@echo '  relfshasm64    the shell on it, one file'
 	@echo '  relfsh-native  the shell compiled to x86-64 code (docs/NATIVE.md)'
 	@echo '  rill3-native   rill3 compiled to x86-64 code'
+	@echo '  jit            relf-jit, relfsh-jit and rill3-jit: bytecode as ever, made x86-64 code in memory as it runs'
 	@echo '  selfhost       relf builds itself with no compiler, assembler or linker,'
 	@echo '                 run by /bin/sh and by relfshasm64 (tools/selfhost-check.sh)'
 	@echo ''
@@ -326,6 +327,40 @@ relfasm64: $(ASM_SOURCES) forth/kernel64.img relf64
 	@mv -f relfasm64.forth $@ && rm -f relfasm64.log
 	@[ $$(wc -c < $@) -lt 65536 ] || { echo "relfasm64 outgrew 64 KB: move BSS_BASE and VM_OFF up in engine/relfasm64.4" >&2; rm -f $@; exit 1; }
 
+# relfjit64 (Iteration 1018, docs/NATIVE.md 19): relfasm64.4 again with JIT-BUILD
+# defined, which takes its JIT{ lines too: the engine that can also run machine code,
+# made from bytecode by forth/jit.4. Three programs on it, each one file: relf-jit the
+# Forth system, relfsh-jit the shell, rill3-jit rill3. Their images are bytecode.
+engine/relfjit-ops.4: engine/opcodes.tab tools/gen-opcodes.sh
+	@sh tools/gen-opcodes.sh --forth-ops-jit > $@.tmp && mv -f $@.tmp $@
+
+relfjit64: $(ASM_SOURCES) engine/relfjit-ops.4 forth/kernel64.img relf64
+	@rm -f relfjit64.forth
+	@{ echo '-1 CONSTANT JIT-BUILD'; cat engine/relfasm64.4; } | ./relf64 forth/kernel64.img > relfjit64.log 2>&1 || true
+	@if grep -q 'Undefined word\|asm64:\|dictionary full' relfjit64.log || [ ! -x relfjit64.forth ]; then \
+	    echo "relfjit64: relf did not assemble it:" >&2; grep -v '^OK' relfjit64.log | head -5 >&2; rm -f relfjit64.forth; exit 1; fi
+	@mv -f relfjit64.forth $@ && rm -f relfjit64.log
+	@[ $$(wc -c < $@) -lt 65536 ] || { echo "relfjit64 outgrew 64 KB, as relfasm64 above" >&2; rm -f $@; exit 1; }
+
+jit: relf-jit relfsh-jit rill3-jit
+
+relf-jit: relfjit64 forth/kernel64.img forth/extend.4 forth/jit.4 forth/jit-save.4 forth/jit-boot.4 forth/pool.4 forth/save-system.4 tools/embed.sh
+	@printf 'S" forth/%s.4" INCLUDED\n' extend jit pool save-system jit-save jit-boot > relf-jit.4
+	@printf 'S" relf-jit.img" SAVE-SYSTEM\nBYE\n' >> relf-jit.4
+	@rm -f relf-jit.img && ./relf64 forth/kernel64.img < relf-jit.4 > relf-jit.log 2>&1 || true
+	@if [ ! -s relf-jit.img ] || grep -q 'Undefined word\|jit:' relf-jit.log; then \
+	    echo "relf-jit: not built:" >&2; grep -v '^OK' relf-jit.log | head -5 >&2; rm -f relf-jit.img; exit 1; fi
+	@sh tools/embed.sh ./relfjit64 relf-jit.img $@ && rm -f relf-jit.4 relf-jit.log relf-jit.img
+
+JIT_SHELL_SOURCES = forth/extend.4 forth/jit.4 $(filter-out forth/extend.4,$(subst forth/save-system.4,forth/save-system.4 forth/jit-save.4,$(SHELL_SOURCES))) shell/jit-main.4
+relfsh-jit: relfjit64 $(JIT_SHELL_SOURCES) tools/build-shell-image.sh tools/embed.sh
+	@sh tools/build-shell-image.sh ./relf64 forth/kernel64.img kernel64-shell-jit.img $(JIT_SHELL_SOURCES)
+	@sh tools/embed.sh ./relfjit64 kernel64-shell-jit.img $@ && rm -f kernel64-shell-jit.img
+
+rill3-jit: relfjit64 forth/jit.4 forth/jit-save.4 rill/jit-hooks.4 rill/jit-main.4 $(CM_SOURCES) tools/embed.sh
+	@JIT=1 sh tools/build-cm-image.sh ./relf64 forth/kernel64.img kernel64-cm-jit.img > /dev/null
+	@sh tools/embed.sh ./relfjit64 kernel64-cm-jit.img $@ && rm -f kernel64-cm-jit.img
+
 # The native back end's first proof (docs/NATIVE.md, N1a, Iteration 610):
 # a small program compiled by forth/native.4 into x86-64 code; it prints 169.
 native-n1a: forth/native-n1a.4 forth/native.4 forth/asm64.4 forth/extend.4 forth/kernel64.img relf64
@@ -545,6 +580,7 @@ clean:
 # engine relf assembles, its tables from opcodes.tab, and the files an
 # assembly leaves; the names from before 549, when it was GNU as's.
 	@rm -f relfasm64 relfshasm64 engine/relfasm-ops.4 engine/relfasm-consts.4 relfasm64.forth relfasm64.log
+	@rm -f relfjit64 relf-jit relfsh-jit rill3-jit engine/relfjit-ops.4 relfjit64.forth relfjit64.log
 	@rm -f relfasm-ops.S relfasm-consts.S relfasm64.o
 	@rm -f kernel64-shell.img kernel32-shell.img engine/cv8-ops.h.tmp
 	@rm -f rill3-native

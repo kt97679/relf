@@ -1,0 +1,31 @@
+\ tests/jit/edges.4 - what machine code must do as bytecode does (Iteration 1018): errors thrown through it, traps in it, both
+\ stacks run out, a word that takes its caller's return address, strings, locals, DOES>, words nested in loops.
+S" forth/safety.4" INCLUDED  S" forth/shadow.4" INCLUDED
+: T1 ( n --- ) DUP 5 = IF -77 THROW THEN DROP ;
+: T2 10 0 DO I T1 LOOP ;
+: T3 3 0 DO I ['] T2 CATCH . . LOOP ;
+T3 CR
+: T4 100000 0 DO ['] T2 CATCH DROP LOOP ; T4 DEPTH . CR
+: T5 ( --- ) 7 0 / . ; : T6 ['] T5 CATCH . DEPTH . ; T6 CR
+: T7 ( --- ) 1 0 @ . ; : T8 5 0 DO I ['] T7 CATCH . . LOOP ; T8 CR
+: DEEP ( n --- n ) DUP IF 1+ RECURSE 1+ THEN ; : T9 1 ['] DEEP CATCH . DROP ; T9 CR
+: DEEPD ( n --- n ) BEGIN DUP 1+ DUP 0= UNTIL ; : T10 1 ['] DEEPD CATCH . ; T10 DROP DEPTH . CR
+: LEAVES ( f --- ) IF R> DROP THEN ;   : T11 1 . 0 LEAVES 2 . 1 LEAVES 3 . ; T11 CR
+: MSG ( n --- c-addr u ) DUP 1 = IF DROP S" one" EXIT THEN 2 = IF S" two" EXIT THEN S" many" ;
+: T12 4 1 DO I MSG TYPE SPACE LOOP ." ok" ; T12 CR
+: T13 ( f --- ) 5 0 DO DUP I 3 = AND ABORT" at three" I . LOOP DROP ; : T13A 0 T13 -1 ['] T13 CATCH . DROP ; T13A CR
+: ARR CREATE CELLS ALLOT DOES> SWAP CELLS + ;   10 ARR A1   : T14 10 0 DO I I * I A1 ! LOOP 0 10 0 DO I A1 @ + LOOP . ; T14 CR
+: T15 0 4 0 DO 4 0 DO I J * + LOOP LOOP . 10 0 DO I . 3 +LOOP 0 10 DO I . -3 +LOOP ; T15 CR
+VARIABLE LA VARIABLE LB VARIABLE LC
+: T16 ( a b --- n ) SHADOW{ LA LB | LC } LA @ LB @ + LC ! LC @ LA @ * ;   9 LA ! 3 4 T16 . LA @ . CR
+: FACT ( n --- n! ) SHADOW{ LA } LA @ 2 < IF 1 EXIT THEN  LA @ 1- RECURSE LA @ * ;   10 FACT . LA @ . CR
+: T16B ( n --- ) SHADOW{ LA } LA @ 1+ RECURSE LB @ DROP ;   : T16C 1 ['] T16B CATCH . DROP ; T16C DEPTH . CR
+: T17 0 10 0 DO I 5 = IF LEAVE THEN I + LOOP . 3 0 ?DO I . LOOP 3 3 ?DO I . LOOP ; T17 CR
+: T18 1 2 3 4 5 2 PICK . 4 PICK . ROT . 2 0 DO . LOOP . . ; T18 DEPTH . CR
+: T19 -1 1 RSHIFT . 1 62 LSHIFT . -7 2/ . 100 7 MOD . -100 7 / . 3 4 2 */ . -1 -1 UM* U. U. ; T19 CR
+DEFER D1 : D2 ." d2 " ; : D3 ." d3 " ; ' D2 IS D1 : T20 D1 ; T20 ' D3 IS D1 T20 CR
+: T21 0 >R 5 >R R@ R> + R> + . 1 IF 2 >R R> . THEN ; T21 CR
+VARIABLE V1  : T22 5 V1 ! 3 V1 +! V1 @ . V1 @ 1+ V1 ! V1 @ V1 @ * . V1 C@ . 300 V1 C! V1 @ . ; T22 CR
+: T23 ( n --- ) CASE 1 OF ." one" ENDOF 2 OF ." two" ENDOF ." other" ENDCASE SPACE ; 1 T23 2 T23 3 T23 CR
+: T24 S" 6 7 * ." EVALUATE ; T24 CR
+: T25 ( f --- ) IF 5 25 ELSE 8 1 UM* THEN DROP . ; 1 T25 0 T25 CR          \ a jump that lands on the DROP a UM* would take

@@ -58,16 +58,21 @@ generate() {
 # (Iteration 549, SELF-HOSTING.md M5): opcodes.tab stays their one source.
 # The repeated entries are counted loops inside colon words - relf does not
 # run DO ... LOOP at the top level.
+# --forth-ops-jit: relfjit64's, with the table's #jit rows (1018).
 generate_forth_ops() {
-    awk '
+    awk -v jit="${1:-}" '
     function hex(s,   v, i) { v = 0; s = tolower(s); sub(/^0x/, "", s)
         for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
         return v }
+    jit != "" && $1 == "#jit" { op[hex($2)] = $4 }
+    jit != "" && $1 == "#jitesc" { own[hex($2)] = $4 }
     /^#/ || NF == 0 { next }
     { if ($1 == "escaped") esc[nesc++] = $4; else op[hex($2)] = $4 }
     END {
-        print "\\ engine/relfasm-ops.4 - GENERATED from engine/opcodes.tab by tools/gen-opcodes.sh"
-        print "\\ --forth-ops; do not edit. The engine'"'"'s two dispatch tables."
+        for (i in own) { if (i + 0 < nesc) { print "gen-opcodes: a #jitesc row takes a used selector" > "/dev/stderr"; exit 1 } }
+        while (nesc in own) { esc[nesc] = own[nesc]; nesc++ }
+        print "\\ engine/relf" (jit != "" ? "jit" : "asm") "-ops.4 - GENERATED from engine/opcodes.tab by tools/gen-opcodes.sh"
+        print "\\ --forth-ops" jit "; do not edit. The engine'"'"'s two dispatch tables."
         print "8 ALIGN,"
         print "dispatch256 L:"
         line = ""
@@ -98,6 +103,7 @@ generate_forth_consts() {
 
 case "${1:-}" in
     --forth-ops) generate_forth_ops; exit 0 ;;
+    --forth-ops-jit) generate_forth_ops -jit; exit 0 ;;
     --forth-consts) generate_forth_consts; exit 0 ;;
     --check) ;;
     *)       generate; exit 0 ;;
@@ -169,6 +175,29 @@ family() {
 family fold ';EXIT$' FOLD-OPS-T FOLD-BASE '#FOLD'
 family super '^VAR@' VARX-OPS-T VARX-BASE '#VARX'
 family super '[?]BRANCH$' BRX-OPS-T BRX-BASE '#BRX'
+
+# forth/jit.4 (Iteration 1018) reads bytecode, and holds what this table says in tables of its own: each opcode's operand
+# (KINDS, by number; 64 more, a condition taken), and what the fused opcodes are made of
+jl() { awk -v t="$1" '$1 == "CREATE" && $2 == t { f = 1; for (i = 3; i <= NF; i++) if ($(i + 1) ~ /^C,/) printf "%s ", $i; if ($0 !~ /,$/ && t != "KINDS" && $0 ~ /C,  /) exit; next }
+    f && /C,/ { for (i = 1; i <= NF; i++) if ($(i + 1) ~ /^C,/) printf "%s ", $i; next } f { exit }' "$dir/forth/jit.4"; }
+cl() { awk -v t="$1" '$1 == "CREATE" && $2 == t { f = 1; next } f && /C,/ { for (i = 1; i <= NF; i++) if ($(i + 1) == "C,") printf "%s ", $i; next } f { exit }' "$dir/forth/cross.4"; }
+awk -v have="$(jl KINDS)" '
+function num(s,   v, i) {
+    if (s !~ /^0[xX]/) return s + 0
+    v = 0; s = tolower(substr(s, 3))
+    for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
+    return v
+}
+BEGIN { n = split("- u8 u16 slot 2slot b16 b8 i8b16 i32 u64 sel data", k, " "); split("0 1 2 3 4 5 6 7 8 9 10 15", v, " ")
+    for (i = 1; i <= n; i++) kind[k[i]] = v[i]; kind["i8"] = 1; for (i = 0; i < 128; i++) want[i] = 15 }
+/^#/ || NF == 0 || $1 == "escaped" { next }
+{ want[num($2)] = kind[$5] }
+END { n = split(have, h, " "); if (n != 128) { printf "gen-opcodes: forth/jit.4: KINDS has %d entries\n", n; exit 1 }
+    for (i = 0; i < 128; i++) if (h[i + 1] % 64 != want[i]) { printf "gen-opcodes: forth/jit.4: KINDS says %d of opcode %d, engine/opcodes.tab %d\n", h[i + 1] % 64, i, want[i]; bad = 1 }
+    exit bad }' "$tab" >&2 || problems=$((problems + 1))
+[ "$(jl RET-T)" = "$(cl FOLD-OPS-T)" ] || bad "forth/jit.4's RET-T ($(jl RET-T)) is not forth/cross.4's FOLD-OPS-T ($(cl FOLD-OPS-T))"
+[ "$(jl VAR-T | sed 's/100 \([0-9]* \)/\1/g')" = "$(cl VARX-OPS-T)100 " ] || bad "forth/jit.4's VAR-T ($(jl VAR-T)) is not VAR@ and forth/cross.4's VARX-OPS-T ($(cl VARX-OPS-T)), then 2VAR@"
+[ "$(jl BR-T | sed 's/ 0 / 14 /')" = "$(cl BRX-OPS-T)" ] || bad "forth/jit.4's BR-T ($(jl BR-T)) is not forth/cross.4's BRX-OPS-T ($(cl BRX-OPS-T))"
 
 # the pairs (Iteration 946): cross.4's PAIR-OPS-T is FIRST SECOND FUSED by
 # number, #PAIR of them; each FUSED is a pair row, whose name is FIRST's and
@@ -263,4 +292,4 @@ if [ "$problems" -gt 0 ]; then
     echo "gen-opcodes: $problems problem(s)" >&2
     exit 1
 fi
-echo "gen-opcodes: engine/opcodes.tab, forth/kernel.4, forth/cross.4, forth/shadow.4 and engine/cv8-ops.h agree"
+echo "gen-opcodes: engine/opcodes.tab, forth/kernel.4, forth/cross.4, forth/shadow.4, forth/jit.4 and engine/cv8-ops.h agree"

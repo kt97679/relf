@@ -1,0 +1,608 @@
+\ forth/jit.4 - machine code for a word, made from its bytecode, on relfjit64 (Iteration 1018; docs/NATIVE.md 19).
+\
+\ A translator, in Forth: it reads a finished word's CV8 bytecode twice - where its jumps land, then the code - and lays
+\ x86-64 code that does the same. The bytecode stays; its first five bytes are written over, in memory, with NATIVE and
+\ the distance to the code, and SAVE-SYSTEM puts them back first: an image holds bytecode alone and runs on every
+\ engine. On another engine JIT does nothing and all of this lies idle.
+\
+\ Within straight code the top of the stack is in registers; a number is a number until something needs it, and adding
+\ one is an offset. Where a jump lands and at a call the stack is the engine's: the top in r12, the rest from r13. A DO
+\ loop's limit and index are in rbp and r14. The return stack is the engine's too, in rsp while machine code runs.
+\ A word that cannot be done - one that takes its caller's return address, or moves a stack - stays bytecode.
+\
+\   JIT ( --- )             room for code made; from now on `;` translates what it ends
+\   TRANSLATE-ALL ( --- )   everything loaded translated, the kernel and this file included
+\   TRANSLATE ( xt --- )    one word
+\   RELF_JIT in the environment, for the programs that start with it: 0 never, 1 at the start, n after n commands or turns
+BASE @ DECIMAL
+VOCABULARY JITTER   ALSO JITTER DEFINITIONS
+HERE START @ -
+
+\ relfjit64's own two primitives (engine/opcodes.tab, #jitesc): memory for code, and code put there
+: CODE-MAP ( u --- a-addr ior )   [ 126 C, 80 C, ] ;
+: CODE-PUT ( src dst u --- ior )   [ 126 C, 81 C, ] ;
+
+VARIABLE NP   VARIABLE DELTA                     \ the next byte of code, in the buffer; what makes its address the final one
+VARIABLE CP   VARIABLE CODE-END                  \ the code's memory: the first free byte, the end
+VARIABLE BUF  65536 CONSTANT BUF-SIZE
+: N, ( x n --- )   SWAP NP @ !  NP +! ;          \ x's low n bytes
+: XT' ( "name" --- )   ' START @ - POSTPONE LITERAL ; IMMEDIATE    \ its xt as an offset: an image is loaded anywhere
+: BAIL ( --- )   -4000 THROW ;                   \ this word stays bytecode
+
+\ ---- instructions ----
+: REX ( reg rm --- )   3 RSHIFT SWAP 1 RSHIFT 4 AND OR 72 OR 1 N, ;
+: OPC ( op --- )   DUP 255 > IF 15 1 N, THEN 1 N, ;                 \ above 255: after 0F
+: RR, ( reg rm op --- )   >R 2DUP REX R> OPC  7 AND SWAP 7 AND 3 LSHIFT OR 192 OR 1 N, ;
+: GRP, ( r digit op --- )   >R SWAP R> RR, ;
+: S8? ( n --- f )   128 + 256 U< ;
+: S32? ( n --- f )   2147483648 + 4294967296 U< ;
+: RM, ( reg base off op --- )   \ op reg,[base+off]; base -1: [off], a byte shorter from rbx, the image's base
+  >R OVER 0< IF START @ - NIP 3 SWAP THEN
+  ROT ROT 2DUP REX R> OPC   7 AND SWAP 7 AND 3 LSHIFT OR          ( off m )
+  OVER IF OVER S8? IF 64 ELSE 128 THEN ELSE DUP 7 AND 5 = IF 64 ELSE 0 THEN THEN   ( off m mod )
+  DUP >R OVER OR 1 N,  7 AND 4 = IF 36 1 N, THEN
+  R> ?DUP IF 64 = IF 1 ELSE 4 THEN N, ELSE DROP THEN ;
+: LDI, ( n r --- )   \ r = n, the flags kept
+  >R DUP 4294967296 U< IF  R@ 8 AND IF 65 1 N, THEN R> 7 AND 184 OR 1 N, 4 N, EXIT THEN
+  DUP S32? IF  R> 0 199 GRP, 4 N, EXIT THEN
+  0 R@ REX R> 7 AND 184 OR 1 N, 8 N, ;
+: ALUI, ( n r k --- )   \ k: 0 add 1 or 4 and 5 sub 6 xor 7 cmp
+  2 PICK S8? DUP >R IF 131 ELSE 129 THEN GRP,  R> IF 1 ELSE 4 THEN N, ;
+: LEA2, ( d a b --- )   \ lea d,[a+b]
+  >R 2DUP REX  R@ 8 AND IF NP @ 1- DUP C@ 2 OR SWAP C! THEN  141 1 N,
+  SWAP 7 AND 3 LSHIFT 4 OR 1 N,  7 AND R> 7 AND 3 LSHIFT OR 1 N, ;
+: MOV, ( d s --- )   2DUP = IF 2DROP ELSE 139 RR, THEN ;
+: PUSH, ( r op --- )   \ op 80 push, 88 pop
+  OVER 8 AND IF 65 1 N, THEN  SWAP 7 AND OR 1 N, ;
+: REL32, ( addr --- )   NP @ 4 + DELTA @ + - 4 N, ;                 \ the distance of a final address
+
+\ ---- the stack as it is known: item 0 the deepest, at most six ----
+\ base: a register, the value it plus the offset; -1 a number; -2 a cell of memory, counted from r13 as the block
+\ began; -3 a condition, still in the flags. NM: cells of memory taken in. Item i's own cell is NM-1-i.
+CREATE VB 8 CELLS ALLOT  CREATE VO 8 CELLS ALLOT  CREATE VC 8 CELLS ALLOT  VARIABLE VN  VARIABLE NM
+: BASE' ( i --- a )   CELLS VB + ;   : OFF' ( i --- a )   CELLS VO + ;
+: CELL' ( i --- a )   CELLS VC + ;                                  \ the cell that holds the item too, plus 64; or 0
+: TOP ( --- i )   VN @ 1- ;      : SEC ( --- i )   VN @ 2 - ;
+: USES ( r --- n )   0 VN @ 0 ?DO OVER I BASE' @ = IF 1+ THEN LOOP NIP ;
+CREATE POOL 12 C, 6 C, 7 C, 8 C, 9 C, 10 C, 11 C, 15 C, 0 C,        \ rax, rcx and rdx are between instructions
+: FREE-REG ( --- r )   POOL BEGIN DUP C@ ?DUP 0= IF BAIL THEN  DUP USES WHILE DROP 1+ REPEAT NIP ;
+: OWNED? ( r --- f )   DUP 0< OVER 14 = OR IF DROP 0 EXIT THEN  USES 2 < ;
+: MCELL ( k --- base off )   3 LSHIFT 13 SWAP ;
+: LDTO ( i r --- )   \ item i's value into r, the flags kept
+  SWAP >R  R@ BASE' @ -1 = IF  R> OFF' @ SWAP LDI, EXIT THEN
+  R@ BASE' @ -2 = IF  R> OFF' @ MCELL 139 RM, EXIT THEN
+  R@ BASE' @ R> OFF' @ ?DUP IF 141 RM, ELSE MOV, THEN ;
+: RV ( i --- r )   \ its value in a register
+  DUP BASE' @ 0< 0= IF  DUP OFF' @ 0= IF BASE' @ EXIT THEN  THEN
+  DUP BASE' @ -2 = IF DUP OFF' @ 64 + ELSE 0 THEN OVER CELL' !
+  DUP BASE' @ OWNED? IF DUP BASE' @ ELSE FREE-REG THEN          ( i r )
+  2DUP LDTO  0 2 PICK OFF' !  TUCK SWAP BASE' ! ;
+: RVS ( i --- )   RV DROP ;
+: OWN ( i --- r )   \ and in no other item, to be changed
+  DUP RV  0 2 PICK CELL' !  DUP OWNED? IF NIP EXIT THEN
+  FREE-REG DUP ROT MOV,  TUCK SWAP BASE' ! ;
+VARIABLE SI   VARIABLE SS
+: IN-CELL? ( i --- f )   \ is it in cell SS already?
+  DUP BASE' @ -2 = IF OFF' @ SS @ = EXIT THEN  DUP BASE' @ 0< OVER OFF' @ OR IF DROP 0 EXIT THEN  CELL' @ SS @ 64 + = ;
+: ST ( i cell --- )   \ item i stored in a cell; what still waits in that cell read first
+  SS ! SI !
+  VN @ 0 ?DO  I BASE' @ -2 = I OFF' @ SS @ = AND I SI @ <> AND IF I RVS THEN  LOOP
+  SI @ IN-CELL? IF EXIT THEN
+  VN @ 0 ?DO  I CELL' @ SS @ 64 + = IF 0 I CELL' ! THEN  LOOP
+  SI @ BASE' @ -1 = SI @ OFF' @ S32? AND IF  0 SS @ MCELL 199 RM,  SI @ OFF' @ 4 N, EXIT THEN
+  SI @ BASE' @ 0< 0= SI @ OFF' @ 0= AND IF SI @ BASE' @ ELSE SI @ 0 LDTO 0 THEN  SS @ MCELL 137 RM, ;
+: UP1 ( a --- )   DUP CELL+ VN @ CELLS MOVE ;     : DOWN1 ( a --- )   DUP CELL+ SWAP VN @ CELLS MOVE ;
+: KNOW ( n --- )   \ at least n items known
+  BEGIN VN @ OVER < WHILE  VB UP1 VO UP1 VC UP1  -2 VB !  NM @ VO !  0 VC !  1 NM +!  1 VN +!  REPEAT DROP ;
+: DROPV ( --- )   1 KNOW -1 VN +! ;
+: 2DROPV ( --- )   DROPV DROPV ;
+: PUSHV ( off base --- )
+  VN @ 5 > IF  0 NM @ 1- ST  -1 NM +!  -1 VN +!  VB DOWN1 VO DOWN1 VC DOWN1  THEN      \ the deepest to its cell
+  VN @ BASE' !  VN @ OFF' !  0 VN @ CELL' !  1 VN +! ;
+: REGV ( r --- )   0 SWAP PUSHV ;     : LIT-V ( n --- )   -1 PUSHV ;     : CC-V ( cc --- )   -3 PUSHV ;
+: CANON ( --- )   1 VN !  12 VB !  0 VO !  0 VC !  0 NM ! ;
+: FLUSH ( --- )   \ the stack as the engine has it, the flags kept
+  1 KNOW  TOP 0 ?DO  I NM @ 1- I - ST  LOOP  TOP 12 LDTO
+  NM @ TOP - ?DUP IF 13 13 ROT 3 LSHIFT 141 RM, THEN  CANON ;
+: SWAP2 ( a --- )   DUP TOP CELLS + DUP @ >R SWAP SEC CELLS + DUP @ ROT ! R> SWAP ! ;
+: SWAPV ( --- )   2 KNOW VB SWAP2 VO SWAP2 VC SWAP2 ;
+: COPYV ( i --- )   DUP BASE' @ -2 = IF DUP RVS THEN  DUP OFF' @ SWAP BASE' @ PUSHV ;
+: UNCC ( --- )   \ a condition made a flag
+  VN @ 0= IF EXIT THEN  TOP BASE' @ -3 = 0= IF EXIT THEN
+  15 1 N, TOP OFF' @ 144 + 1 N, 192 1 N,  -1 VN +!  FREE-REG  DUP 0 438 RR,  DUP 3 247 GRP,  REGV ;
+
+\ ---- operations ----
+: NUM? ( i --- f )   DUP BASE' @ -1 = SWAP OFF' @ S32? AND ;
+: OWN-FIRST ( --- )   SEC BASE' @ OWNED? 0= TOP BASE' @ OWNED? AND IF SWAPV THEN ;
+: ALUV ( k --- )
+  >R 2 KNOW  R@ 5 <> SEC NUM? AND IF SWAPV THEN
+  TOP NUM? IF  SEC OWN TOP OFF' @ SWAP R> ALUI, DROPV EXIT THEN
+  TOP BASE' @ -2 = IF  SEC OWN TOP OFF' @ MCELL R> 3 LSHIFT 3 + RM, DROPV EXIT THEN
+  R@ 5 <> IF OWN-FIRST THEN  TOP RVS  SEC OWN TOP BASE' @ R> 3 LSHIFT 3 + RR, DROPV ;
+: ADDOFF ( n --- )
+  1 KNOW  TOP BASE' @ -2 = IF TOP RVS THEN
+  TOP OFF' @ OVER +  DUP S32? TOP BASE' @ -1 = OR IF TOP OFF' ! DROP EXIT THEN  DROP LIT-V 0 ALUV ;
+: PLUS ( --- )
+  2 KNOW  SEC NUM? IF SWAPV THEN  TOP NUM? IF TOP OFF' @ DROPV ADDOFF EXIT THEN
+  TOP BASE' @ 0< SEC BASE' @ 0< OR IF 0 ALUV EXIT THEN
+  TOP OFF' @ SEC OFF' @ +  0 TOP OFF' !  0 SEC OFF' !
+  TOP BASE' @ OWNED? SEC BASE' @ OWNED? OR IF 0 ALUV ELSE
+    SEC BASE' @ TOP BASE' @  2DROPV  FREE-REG DUP >R ROT ROT LEA2,  R> REGV THEN  ADDOFF ;
+: MINUS ( --- )   2 KNOW  TOP NUM? IF TOP OFF' @ NEGATE DROPV ADDOFF ELSE 5 ALUV THEN ;
+: MUL ( --- )
+  2 KNOW  SEC NUM? IF SWAPV THEN
+  TOP NUM? IF  SEC RV  TOP OFF' @ 2DROPV  SWAP FREE-REG DUP >R SWAP 105 RR, 4 N,  R> REGV EXIT THEN
+  OWN-FIRST TOP RVS  SEC OWN TOP BASE' @ 431 RR, DROPV ;
+: CMPV ( cc --- )
+  2 KNOW  SEC RV  TOP NUM? IF  TOP OFF' @ ?DUP IF SWAP 7 ALUI, ELSE DUP 133 RR, THEN
+  ELSE TOP BASE' @ -2 = IF TOP OFF' @ MCELL 59 RM, ELSE DROP TOP RVS SEC BASE' @ TOP BASE' @ 59 RR, THEN THEN
+  2DROPV CC-V ;
+: TESTV ( --- )   \ AND, for its flags
+  2 KNOW  SEC NUM? IF SWAPV THEN
+  SEC RV TOP NUM? IF 0 247 GRP, TOP OFF' @ 4 N, ELSE DROP TOP RVS SEC BASE' @ TOP BASE' @ 133 RR, THEN  2DROPV 5 CC-V ;
+: ZCMP ( cc --- )   1 KNOW TOP RV DUP 133 RR,  DROPV CC-V ;
+: ZEQ ( --- )   1 KNOW  TOP BASE' @ -3 = IF TOP OFF' @ 1 XOR TOP OFF' ! ELSE 4 ZCMP THEN ;
+: ADDRV ( i --- base off )   \ an item as an address
+  DUP BASE' @ -1 = OVER OFF' @ 2147483648 U< AND IF OFF' @ -1 SWAP EXIT THEN
+  DUP BASE' @ 0< IF DUP RVS THEN  DUP BASE' @ SWAP OFF' @ ;
+: FETCH ( op --- )   >R 1 KNOW TOP ADDRV  -1 VN +!  FREE-REG DUP R> SWAP >R >R ROT ROT R> RM,  R> REGV ;
+: STORE ( op immop n --- )   \ n: a number's bytes in immop's form
+  >R >R >R  2 KNOW TOP ADDRV 2DROP
+  SEC NUM? IF  R> DROP 0 TOP ADDRV R> RM,  SEC OFF' @ R> N,  ELSE  SEC RVS SEC BASE' @ TOP ADDRV R> RM, R> R> 2DROP  THEN
+  2DROPV ;
+: CELLSV ( --- )
+  1 KNOW  TOP BASE' @ -1 = IF TOP OFF' @ 3 LSHIFT TOP OFF' ! EXIT THEN
+  TOP BASE' @ 0< IF 0 ELSE TOP OFF' @ 0 TOP OFF' ! THEN  TOP OWN 4 193 GRP, 3 1 N,  3 LSHIFT ADDOFF ;
+: SHIFTV ( digit --- )
+  2 KNOW  TOP BASE' @ -1 = IF  >R SEC OWN R> 193 GRP, TOP OFF' @ 63 AND 1 N,
+  ELSE  TOP 1 LDTO  >R SEC OWN R> 211 GRP,  THEN DROPV ;
+: RESULT ( r --- )   FREE-REG DUP ROT MOV, REGV ;                   \ from rax or rdx
+: UMSTARV ( --- )   2 KNOW  TOP RV  SEC 0 LDTO  4 247 GRP,  2DROPV  0 RESULT 2 RESULT ;
+: UMDIVV ( --- )    \ as the engine: a quotient too wide is cut
+  3 KNOW  TOP RV  SEC 2 LDTO  VN @ 3 - 0 LDTO                 ( r )
+  2 OVER 59 RR,  114 1 N, 10 1 N,                               \ cmp rdx,r  jb over 10 bytes
+  80 1 N, 0 2 139 RR, 53809 2 N, DUP 6 247 GRP, 88 1 N,         \ push rax  mov rax,rdx  xor edx,edx  div r  pop rax
+  6 247 GRP,  DROPV 2DROPV  2 RESULT 0 RESULT ;
+: DPLUSV ( --- )
+  4 KNOW  TOP RVS SEC RVS  VN @ 3 - OWN DROP  VN @ 4 - OWN  SEC BASE' @ 3 RR,  VN @ 3 - BASE' @ TOP BASE' @ 19 RR,  2DROPV ;
+
+\ ---- the return stack ----
+VARIABLE RD  VARIABLE LD  CREATE RDL 9 CELLS ALLOT        \ cells on it; loops open; RD inside each
+: LRD ( --- n )   LD @ ?DUP IF CELLS RDL + @ ELSE 0 THEN ;
+: TORV ( --- )
+  1 KNOW  TOP NUM? IF 104 1 N, TOP OFF' @ 4 N, ELSE
+  TOP BASE' @ -2 = IF 6 TOP OFF' @ MCELL 255 RM, ELSE TOP RV 80 PUSH, THEN THEN
+  DROPV 1 RD +! ;
+: TAKES ( --- )   -4002 THROW ;                            \ this word takes its caller's return address: they stay bytecode
+: OWN-CELL ( --- )   RD @ 0= IF TAKES THEN  RD @ LRD > 0= IF BAIL THEN ;       \ the top of it is this word's, and no loop's
+: FROMRV ( --- )   OWN-CELL  FREE-REG DUP 88 PUSH, REGV  -1 RD +! ;
+: RCELL ( n --- )   >R FREE-REG DUP 4 R> 3 LSHIFT 139 RM, REGV ;
+: RFETCHV ( --- )   OWN-CELL 0 RCELL ;
+: SETTLE ( --- )   VN @ 0 ?DO  I BASE' @ 14 = IF I OWN DROP THEN  LOOP ;      \ r14 is about to change
+: LOOP-IN, ( --- )   SETTLE 5652821 3 N,  5 1 MOV, 14 2 MOV,       \ push rbp  push r14  mov rbp,rcx  mov r14,rdx
+  2 RD +!  1 LD +!  LD @ 8 > IF BAIL THEN  RD @ LD @ CELLS RDL + ! ;
+: LOOP-OUT, ( --- )   SETTLE LD @ 0= RD @ LRD <> OR IF BAIL THEN  6118977 3 N,  -2 RD +! -1 LD +! ;   \ pop r14  pop rbp
+: LIMITS, ( --- )   2 KNOW TOP 2 LDTO SEC 1 LDTO 2DROPV ;
+: IV ( --- )   LD @ IF 14 REGV ELSE RFETCHV THEN ;
+: JV ( --- )   LD @ 2 < IF BAIL THEN  RD @ LRD - RCELL ;
+
+\ ---- jumps ----
+32768 CONSTANT MAXBODY                           \ bytes of bytecode in a word
+VARIABLE TM                                      \ a cell for each: does a jump land here - 2, from below - and then where its
+4 CONSTANT MARKED                                \ code is in BUF; in the high half RD and LD there
+VARIABLE FX  VARIABLE FN  1024 CONSTANT MAXFX    \ forward jumps: the field, and the target; a short one's field odd, doubled
+VARIABLE NEAR#                                   \ bytes of bytecode a short jump is tried over; 0 when that failed
+VARIABLE XT0  VARIABLE ENTRY  VARIABLE P  VARIABLE PEND  VARIABLE DEAD
+: TM[] ( off --- a )   CELLS TM @ + ;
+: LOW ( x --- n )   4294967295 AND ;
+: STATE# ( --- n )   RD @ LD @ 256 * + 1+ ;
+: NOTE ( off --- )   \ the return stack's state there: the same from everywhere
+  TM[] DUP @ 32 RSHIFT ?DUP IF STATE# <> IF BAIL THEN DROP ELSE STATE# 32 LSHIFT OVER @ OR SWAP ! THEN ;
+: FIX+ ( off short? --- )   \ a field to be filled when off's code is known
+  FN @ MAXFX < 0= IF BAIL THEN  FN @ 2* CELLS FX @ + >R  NP @ 2* + R@ !  R> CELL+ !  1 FN +! ;
+: JUMP, ( off cc --- )   \ cc -1: always
+  OVER NOTE  OVER TM[] @ LOW DUP MARKED > IF  BUF @ +                  ( off cc a )
+    NP @ 2 + - DUP S8? IF  SWAP DUP 0< IF DROP 235 ELSE 112 + THEN 1 N, 1 N, DROP EXIT THEN
+    SWAP DUP 0< IF DROP 233 1 N, 3 - ELSE 15 1 N, 128 + 1 N, 4 - THEN 4 N, DROP EXIT THEN  DROP
+  OVER P @ XT0 @ - - NEAR# @ < IF  DUP 0< IF DROP 235 ELSE 112 + THEN 1 N,  1 FIX+  0 1 N, EXIT THEN
+  DUP 0< IF DROP 233 1 N, ELSE 15 1 N, 128 + 1 N, THEN  0 FIX+  0 4 N, ;
+: LABEL ( off --- )
+  DEAD @ IF  DUP TM[] @ 32 RSHIFT ?DUP 0= IF BAIL THEN  1- DUP 255 AND RD ! 8 RSHIFT LD !  0 DEAD !  CANON
+  ELSE FLUSH THEN  DUP NOTE
+  TM[] DUP @ LOW 2 = IF BEGIN NP @ 15 AND WHILE 144 1 N, REPEAT THEN  DUP @ LOW NEGATE NP @ + BUF @ - SWAP +! ;
+: LAY4 ( n a --- )   4 0 DO 2DUP C! 1+ SWAP 8 RSHIFT SWAP LOOP 2DROP ;
+: PATCH-JUMPS ( --- )
+  FN @ 0 ?DO  I 2* CELLS FX @ + DUP CELL+ @ TM[] @ LOW BUF @ + SWAP @        ( a field )
+    DUP 1 AND IF 2/ TUCK 1+ - DUP S8? 0= IF -4001 THROW THEN SWAP C! ELSE 2/ TUCK 4 + - SWAP LAY4 THEN  LOOP ;
+
+\ ---- reading bytecode ----
+\ each opcode's operand, from engine/opcodes.tab (gen-opcodes.sh --check compares): 0 none 1 a byte 2 two 3 a slot 4 two
+\ slots 5 b16 6 b8 7 i8 and b16 8 four 9 eight 10 ESC's selector 15 none that a word's code has; and 64: it takes a condition
+\ as it is, in the flags
+CREATE KINDS
+  0 C, 64 C, 2 C, 5 C, 69 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 8 C, 15 C, 15 C, 1 C, 15 C, 15 C,
+  15 C, 15 C, 15 C, 15 C, 15 C, 15 C, 15 C, 15 C, 15 C, 15 C, 15 C, 15 C, 3 C, 3 C, 3 C, 3 C, 3 C, 3 C, 4 C, 69 C, 5 C, 5 C, 5 C, 7 C, 5 C, 5 C, 5 C, 6 C, 0 C, 0 C, 0 C, 6 C,
+  70 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 3 C, 64 C, 0 C, 0 C, 0 C, 0 C, 15 C,
+  15 C, 0 C, 0 C, 0 C, 3 C, 3 C, 3 C, 3 C, 3 C, 3 C, 64 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 0 C, 1 C, 15 C, 1 C, 15 C, 9 C, 10 C, 15 C,
+: KIND ( op --- k )   KINDS + C@ 15 AND ;
+: OPERAND ( a k --- a' )   \ past an operand of kind k
+  DUP 0= IF DROP EXIT THEN  DUP 3 < IF + EXIT THEN
+  DUP 3 = IF DROP DUP SLOT-LEN + EXIT THEN  DUP 4 = IF DROP DUP SLOT-LEN + DUP SLOT-LEN + EXIT THEN
+  DUP 5 = IF DROP 2 + EXIT THEN  DUP 6 = IF DROP 1+ EXIT THEN  DUP 7 = IF DROP 3 + EXIT THEN
+  DUP 8 = IF DROP 4 + EXIT THEN  DUP 9 = IF DROP 8 + EXIT THEN  10 = IF 1+ EXIT THEN  BAIL ;
+: S8@ ( a --- n )   C@ DUP 127 > IF 256 - THEN ;
+: B8 ( a --- a' )   DUP S8@ + ;
+: B16 ( a --- a' )   DUP 1+ S8@ 8 LSHIFT OVER C@ OR + ;
+: CALLEE ( a --- a' xt )
+  DUP C@ DUP 64 AND IF  63 AND 16 LSHIFT OVER 1+ C@ 8 LSHIFT OR OVER 2 + C@ OR SWAP 3 +
+  ELSE  63 AND 8 LSHIFT OVER 1+ C@ OR SWAP 2 +  THEN  SWAP START @ + ;
+: DIRTY? ( xt --- f )   C@ DUP 17 = OVER 19 = OR SWAP 80 = OR ;     \ takes its caller's return address: R> or R@ first
+: TEXT? ( xt --- f )   START @ - DUP XT' (S") = OVER XT' (.") = OR SWAP XT' (ABORT") = OR ;   \ a counted text after the call
+: PAST ( a xt --- a' )   DUP TEXT? IF DROP COUNT + EXIT THEN  START @ - XT' (POSTPONE) = IF 3 + THEN ;    \ what follows a call to xt
+: KNOWN? ( xt --- f )   \ others that take a return address, and are laid in line
+  START @ - DUP XT' (DO) = OVER XT' J = OR OVER XT' UNLOOP = OR SWAP XT' (POSTPONE) = OR ;
+: STACKED? ( sel --- f )   71 - 3 U< ;                                \ SP! RP@ RP!
+: ENDS? ( op --- f )   DUP 1 = OVER 3 = OR OVER 63 = OR SWAP 72 - 23 U< OR ;     \ EXIT, BRANCH, BRANCH8, a folded return
+VARIABLE FAR
+: LANDS ( a from --- )   \ a jump at from lands at a
+  OVER XT0 @ - DUP MAXBODY U< 0= IF BAIL THEN  TM[]       ( a from t )
+  ROT ROT OVER FAR @ > IF OVER FAR ! THEN  < IF 2 ELSE 1 THEN  OVER @ MAX SWAP ! ;
+VARIABLE LOOPED      \ the branch now read is a LOOP's: the word goes on after it
+: SCAN-BODY ( xt --- )   \ where its jumps land, and its end; a word that cannot be done bails
+  DUP FAR !  0 LOOPED !  BEGIN                                        ( a )
+    DUP XT0 @ - MAXBODY 16 - > IF BAIL THEN
+    DUP C@ DUP 127 > IF DROP CALLEE
+      DUP TEXT? IF OVER XT0 @ - 8 < IF BAIL THEN THEN                  \ it or the call in the first five bytes: they may be in use
+      DUP TEXT? OVER KNOWN? OR 0= IF DUP DIRTY? IF BAIL THEN THEN
+      PAST 0
+    ELSE                                                              ( a op )
+      SWAP 1+ SWAP  DUP 126 = IF OVER C@ STACKED? IF BAIL THEN THEN
+      DUP KIND  DUP 5 = IF 2 PICK DUP B16 SWAP LANDS THEN
+      DUP 6 = IF 2 PICK DUP B8 SWAP LANDS THEN
+      DUP 7 = IF 2 PICK 1+ DUP B16 SWAP LANDS THEN                    ( a op k )
+      OVER 68 =  2 PICK 126 = 4 PICK C@ 78 = AND  OR >R               \ (LOOP), or ESC and (+LOOP)
+      ROT SWAP OPERAND SWAP ENDS?  LOOPED @ 0= AND  R> LOOPED !
+    THEN                                                              ( a f )
+  OVER FAR @ > AND UNTIL  PEND ! ;
+: NOT-SHORT ( x1 x2 --- 0 )   2DROP 0 ;
+: SHORT? ( xt --- f )   \ short straight code that leaves the return stack as it was: laid in line, no code of its own
+  DUP DIRTY? IF DROP 0 EXIT THEN  0 SWAP 8 0 DO                      ( depth a )
+    DUP C@ DUP 127 > IF DROP CALLEE DUP DIRTY? SWAP START @ - XT' J = OR IF NOT-SHORT UNLOOP EXIT THEN
+    ELSE                                                              ( depth a op )
+      DUP 1 = OVER 72 - 23 U< OR IF  DUP 81 = IF DROP NOT-SHORT UNLOOP EXIT THEN  NIP 80 = + 0= UNLOOP EXIT THEN
+      DUP 67 - 3 U< OVER 27 - 2 U< OR IF DROP NOT-SHORT UNLOOP EXIT THEN          \ I, a LOOP, DOVAR, DODOES
+      DUP 18 = OVER 120 = OR IF ROT 1+ ROT ROT THEN
+      DUP 17 = IF ROT 1- ROT ROT THEN
+      2 PICK 0<  OVER 19 = 4 PICK 0= AND OR IF DROP NOT-SHORT UNLOOP EXIT THEN
+      DUP 126 = IF OVER 1+ C@ DUP STACKED? SWAP 78 = OR IF DROP NOT-SHORT UNLOOP EXIT THEN THEN
+      KIND DUP 5 8 WITHIN OVER 10 > OR IF DROP NOT-SHORT UNLOOP EXIT THEN
+      SWAP 1+ SWAP OPERAND
+    THEN
+  LOOP NOT-SHORT ;
+
+\ ---- calls ----
+VARIABLE INL                                     \ how deep in words laid in line
+\ The words found to take their caller's return address, partway through (one that begins so is DIRTY?): called from
+\ machine code they would find the engine's. Their callers stay bytecode too.
+VARIABLE TK  VARIABLE TK#  VARIABLE TK-CAP
+: TAKER+ ( xt --- )
+  TK# @ TK-CAP @ = IF  TK-CAP @ 2* 32 MAX DUP TK-CAP !  CELLS TK @ ?DUP IF SWAP RESIZE ELSE ALLOCATE THEN THROW TK !  THEN
+  TK# @ CELLS TK @ + !  1 TK# +! ;
+: TAKER? ( xt --- f )   TK# @ 0 ?DO  I CELLS TK @ + @ OVER = IF DROP -1 UNLOOP EXIT THEN  LOOP DROP 0 ;
+4194480 CONSTANT INFO                            \ the engine's jit_info: cv8_call, no room for a local, the save stack's count, it, its size
+: INFO@ ( n --- x )   CELLS INFO + @ ;
+VARIABLE EXEC-N                                  \ code that runs the xt in rax, either kind
+\ Where each call returns, and the bytecode after that call: kept for words above MARK-FROM, for who must find a line
+\ of a script by a return address (rill3)
+VARIABLE MARK-FROM                               \ such a word lies above this; 0: none is wanted
+VARIABLE MARKING  VARIABLE RM'  VARIABLE RM-N  VARIABLE RM-CAP  VARIABLE PM
+: MARK-CALL ( --- )
+  MARKING @ 0= IF EXIT THEN
+  RM-N @ RM-CAP @ = IF  RM-CAP @ 2* 256 MAX DUP RM-CAP !  2* CELLS RM' @ ?DUP IF SWAP RESIZE ELSE ALLOCATE THEN THROW RM' !  THEN
+  PM @  NP @ DELTA @ +  RM-N @ 2* CELLS RM' @ + 2!  1 RM-N +! ;
+\ A word that is running, in bytecode, as it is translated: the call it waits for returns into the machine code (SWITCH,
+\ below). Kept for each such call: the bytecode's return address, the code's, and the return stack's state - RD, LD, RDL.
+VARIABLE ACTIVE                                  \ the word now made is running
+VARIABLE OS  VARIABLE OS#  VARIABLE OS0  64 CONSTANT OS-MAX
+: OS[] ( i --- a )   7 LSHIFT OS @ + ;           \ sixteen cells each: address, code or its stub, RD, LD, RDL
+: ON-R? ( a --- f )   R0 @ RP@ DO  I @ OVER = IF DROP -1 UNLOOP EXIT THEN  8 +LOOP DROP 0 ;
+: NOTE-CALL ( --- )
+  ACTIVE @ 0= INL @ OR IF EXIT THEN  PM @ ON-R? OS# @ OS-MAX < AND 0= IF EXIT THEN
+  OS# @ OS[]  1 OS# +!  PM @ OVER !  CELL+ NP @ DELTA @ + OVER !  CELL+ RD @ OVER !  CELL+ LD @ OVER !  CELL+ RDL SWAP 9 CELLS MOVE ;
+: CALLN, ( addr --- )   232 1 N, REL32, MARK-CALL NOTE-CALL ;
+: BYTECODE, ( a --- )   FLUSH  0 LDI,  0 INFO@ CALLN, ;            \ run it from a up to its EXIT
+VARIABLE STUBS                                   \ for each escaped primitive three bytes: ESC, its selector, EXIT
+: ESC-CALL, ( a --- )   1+ C@ 3 * STUBS @ + BYTECODE, ;      \ the one at a
+: COPIED ( a n --- )   \ n bytes of bytecode copied among the code, an EXIT after them, and run there
+  FLUSH  235 1 N, DUP 1+ 1 N,  NP @ DELTA @ + >R  0 ?DO DUP I + C@ 1 N, LOOP DROP  1 1 N,  R> BYTECODE, ;
+
+\ ---- translating ----
+VARIABLE DONE  VARIABLE OP
+: P+ ( n --- )   P +! ;
+: P-OFF ( a --- off )   XT0 @ - ;
+: EXITV ( --- )   INL @ IF -1 DONE ! ELSE  UNCC RD @ IF BAIL THEN FLUSH 195 1 N, -1 DEAD ! THEN ;
+: ?BR ( off --- )
+  1 KNOW  TOP BASE' @ -3 = IF TOP OFF' @ 1 XOR -1 VN +! ELSE TOP RV DUP 133 RR, DROPV 4 THEN
+  >R FLUSH R> JUMP, ;
+: ?BR16 ( --- )   P @ B16 P-OFF 2 P+ ?BR ;
+: ?BR8 ( --- )   P @ B8 P-OFF 1 P+ ?BR ;
+: BRV ( a --- )   P-OFF FLUSH -1 JUMP, -1 DEAD ! ;
+: NEXT-BR ( --- off )   \ the BRANCH or BRANCH8 that follows a loop's opcode, and its target
+  P @ C@ 63 = IF 1 P+ P @ B8 1 ELSE 1 P+ P @ B16 2 THEN P+  P-OFF ;
+: LOOP-TO, ( cc --- )   NEXT-BR SWAP JUMP, LOOP-OUT, ;
+: TURN, ( --- )   FLUSH 13041481 3 N, 14 5 59 RR, ;            \ inc r14  cmp r14,rbp
+: PLOOPV ( --- )
+  1 KNOW  TOP NUM? IF  TOP OFF' @ DROPV FLUSH  2 14 MOV, 2 5 43 RR,
+    DUP 14 0 ALUI,  DUP 0< IF NEGATE 2 5 ELSE 2 0 THEN ALUI,  3 LOOP-TO,       \ no carry: round again
+  ELSE  TOP 1 LDTO DROPV FLUSH  2 14 MOV, 2 5 43 RR,  14 1 3 RR,                     \ rdx index-limit
+    0 2 MOV, 0 1 3 RR, 0 2 51 RR, 2 1 51 RR, 0 2 133 RR,  9 LOOP-TO,  THEN ;
+: QDOV ( --- )   LIMITS, FLUSH  1 2 59 RR,  NEXT-BR 4 JUMP, LOOP-IN, ;
+: OVER-JZ, ( --- a )   12 12 133 RR,  116 1 N, NP @ 0 1 N, ;     : HERE-JZ ( a --- )   NP @ OVER 1+ - SWAP C! ;
+: QDUPV ( --- )   FLUSH OVER-JZ,  13 13 -8 141 RM, 12 13 0 137 RM,  HERE-JZ ;
+: SPV ( --- )   FLUSH 0 13 -8 141 RM,  12 13 -8 137 RM,  13 13 -8 141 RM,  12 0 MOV, ;
+: PICKV ( --- )   1 KNOW  TOP BASE' @ -1 = TOP OFF' @ 4 U< AND IF TOP OFF' @ DROPV DUP 1+ KNOW TOP SWAP - COPYV EXIT THEN
+  FLUSH  3848571727 5 N, ;                       \ mov r12,[r13+r12*8]
+: ESCV ( --- )
+  P @ C@ 1 P+  CASE
+    65 OF 1 KNOW TOP OWN 3 247 GRP, ENDOF
+    66 OF 4 SHIFTV ENDOF  67 OF 5 SHIFTV ENDOF  68 OF UMDIVV ENDOF  69 OF DPLUSV ENDOF
+    78 OF PLOOPV ENDOF  79 OF PICKV ENDOF
+    P @ 2 - ESC-CALL,
+  ENDCASE ;
+: EXECV ( --- )   INL @ 0= IF P @ PM ! THEN  1 KNOW TOP 1 LDTO DROPV FLUSH  0 1 MOV,  EXEC-N @ CALLN, ;
+: SLOTV ( --- )   P @ SLOT@  P @ SLOT-LEN P+  LIT-V ;
+: VARV ( --- )   SLOTV 139 FETCH ;
+: !V ( --- )   137 199 4 STORE ;
+\ shadow.4's locals: LSAVEs and LRESTOREs come in runs, laid as one: the count read once, one check, the slots, the
+\ count changed once
+: RUN# ( op --- n )   \ how many of op from here, this one's opcode read already
+  P @ 1- 0 BEGIN  OVER C@ 3 PICK = WHILE  1+ SWAP 1+ DUP SLOT-LEN + SWAP REPEAT NIP NIP ;
+: STK-RM, ( off op --- )   72 1 N, 1 N, 4 1 N, 205 1 N, 3 INFO@ + 4 N, ;      \ op rax,[rcx*8+the save stack+off]
+: FAILS, ( cc --- )   15 1 N, 128 + 1 N, 1 INFO@ REL32, ;
+: SLOT-RM, ( op --- )   >R 0 -1 P @ SLOT@ R> RM,  P @ SLOT-LEN P+ ;
+: LSAVES ( --- )
+  102 RUN# 1 -1 2 INFO@ 139 RM,  4 INFO@ OVER - 1 7 ALUI,  7 FAILS,
+  DUP 0 DO  I IF 1 P+ THEN  139 SLOT-RM,  I CELLS 137 STK-RM,  LOOP  0 -1 2 INFO@ 129 RM, 4 N, ;
+: LRESTORES ( --- )
+  103 RUN# 1 -1 2 INFO@ 139 RM,  DUP 1 7 ALUI,  2 FAILS,
+  DUP 0 DO  I IF 1 P+ THEN  I 1+ CELLS NEGATE 139 STK-RM,  137 SLOT-RM,  LOOP  5 -1 2 INFO@ 129 RM, 4 N, ;
+
+\ ---- the table: what each opcode is made with ----
+VARIABLE CALLV-XT   : CALLV ( --- )   CALLV-XT @XT EXECUTE ;       \ CALLV', below
+CREATE JT 256 ALLOT  JT 256 0 FILL               \ words, as offsets, two bytes each
+: DO-OP ( op --- )
+  DUP OP ! 2* JT + DUP C@ SWAP 1+ C@ 8 LSHIFT OR ?DUP 0= IF BAIL THEN  START @ + EXECUTE ;
+: OP-STEP ( --- )
+  P @ C@ DUP 127 > IF DROP UNCC CALLV EXIT THEN  1 P+
+  DUP KINDS + C@ 64 AND 0= IF UNCC THEN  DO-OP ;
+: INLINE-V ( xt --- )   P @ >R  P !  1 INL +!  BEGIN 0 DONE ! OP-STEP DONE @ UNTIL  0 DONE !  -1 INL +!  R> P ! ;
+: JT! ( off op --- )   OVER 65535 > ABORT" jit: loaded too late in the dictionary"  2* JT +  OVER 255 AND OVER C!  SWAP 8 RSHIFT SWAP 1+ C! ;
+: H ( op "name" --- )   ' START @ - SWAP JT! ;
+: PAIRV ( op1 op2 --- )   SWAP DO-OP UNCC DO-OP ;                   \ two operations in one opcode
+: PAIR ( n a --- )   \ OP's two, from a table that starts at opcode n
+  OP @ ROT - 2* + DUP C@ SWAP 1+ C@ PAIRV ;
+CREATE VAR-T  100 C, 23 C,  100 C, 22 C,  100 C, 10 C,  100 C, 114 C,  100 C, 106 C,  100 C, 7 C,  100 C, 100 C,   \ 44-50
+: VAR-PAIR 44 VAR-T PAIR ;   44 H VAR-PAIR 45 H VAR-PAIR 46 H VAR-PAIR 47 H VAR-PAIR 48 H VAR-PAIR 49 H VAR-PAIR 50 H VAR-PAIR
+CREATE BR-T  106 C, 0 C, 22 C, 21 C, 123 C, 110 C, 20 C, 6 C,        \ 51-58: the operation, then ?BRANCH
+: BR-PAIR   OP @ 52 = IF TESTV ELSE OP @ 51 - BR-T + C@ DO-OP THEN ?BR16 ;
+51 H BR-PAIR 52 H BR-PAIR 53 H BR-PAIR 54 H BR-PAIR 55 H BR-PAIR 56 H BR-PAIR 57 H BR-PAIR 58 H BR-PAIR
+CREATE TWO-T  116 C, 23 C,  115 C, 11 C,  6 C, 10 C,                 \ 60-62
+: TWO-PAIR 60 TWO-T PAIR ;   60 H TWO-PAIR 61 H TWO-PAIR 62 H TWO-PAIR
+CREATE RET-T  5 C, 10 C, 11 C, 12 C, 13 C, 14 C, 15 C, 16 C, 17 C, 18 C, 20 C, 21 C, 23 C, 65 C, 97 C, 98 C, 99 C, 101 C,
+  106 C, 107 C, 112 C, 114 C, 117 C,                                 \ 72-94: the operation, then EXIT
+: RET-PAIR   OP @ 72 - RET-T + C@ DO-OP EXITV ;
+: RETS ( --- )   95 72 DO XT' RET-PAIR I JT! LOOP ;  RETS
+: ROLL3 ( a --- )   DUP @ OVER CELL+ @ 2 PICK ! OVER 2 CELLS + @ 2 PICK CELL+ ! SWAP 2 CELLS + ! ;
+: ROTV   3 KNOW  VN @ 3 - DUP BASE' ROLL3 DUP OFF' ROLL3 CELL' ROLL3 ;
+: DUPV 1 KNOW TOP COPYV ;  : OVERV 2 KNOW SEC COPYV ;  : @V 139 FETCH ;
+: UMV ( --- )   \ UM* and a DROP after it: one product
+  INL @ 0= IF P @ P-OFF TM[] @ IF UMSTARV EXIT THEN THEN              \ a jump lands on what follows
+  P @ C@ 5 = IF 1 P+ MUL EXIT THEN  P @ C@ 72 = IF 1 P+ MUL EXITV EXIT THEN  UMSTARV ;
+: NOOPV ;  0 H NOOPV   1 H EXITV
+: L16 P @ C@ P @ 1+ C@ 8 LSHIFT OR 2 P+ LIT-V ;  2 H L16
+: BR16 P @ B16 2 P+ BRV ;  3 H BR16   4 H ?BR16   5 H DROPV   6 H DUPV   7 H SWAPV   8 H ROTV   9 H OVERV
+: C@V 438 FETCH ;  10 H C@V   11 H @V   : C!V 136 198 1 STORE ;  12 H C!V   13 H !V
+: ANDV 4 ALUV ;  14 H ANDV   : ORV 1 ALUV ;  15 H ORV   : XORV 6 ALUV ;  16 H XORV   17 H FROMRV   18 H TORV   19 H RFETCHV
+: =V 4 CMPV ;  20 H =V   : U<V 2 CMPV ;  21 H U<V   : <V 12 CMPV ;  22 H <V   23 H PLUS   24 H UMV   25 H SPV
+: L32 P @ @ LOW DUP 2147483647 > IF 4294967296 - THEN 4 P+ LIT-V ;  26 H L32   : L8 P @ C@ 1 P+ LIT-V ;  29 H L8
+: LOOP8 TURN, P @ B8 1 P+ P-OFF 5 JUMP, LOOP-OUT, ;  59 H LOOP8   : BR8 P @ B8 1 P+ BRV ;  63 H BR8   64 H ?BR8
+: +!V 1 129 4 STORE ;  65 H +!V   66 H QDUPV   67 H IV   : LOOPV TURN, 5 LOOP-TO, ;  68 H LOOPV   69 H QDOV   70 H EXECV
+: @XTV @V TOP OWN 3 3 RR, ;  71 H @XTV   : L0 0 LIT-V ;  97 H L0   : L1 1 LIT-V ;  98 H L1   : L-1 -1 LIT-V ;  99 H L-1
+100 H VARV   : VAR!V SLOTV !V ;  101 H VAR!V   102 H LSAVES   103 H LRESTORES   104 H VAR!V   : LZEROV L0 VAR!V ;  105 H LZEROV
+106 H ZEQ   107 H MINUS   : <>V 5 CMPV ;  108 H <>V   : 0<V 8 ZCMP ;  109 H 0<V   : >V 15 CMPV ;  110 H >V
+: 2DUPV OVERV OVERV ;  111 H 2DUPV   112 H 2DROPV   : 1-V -1 ADDOFF ;  : DUP1-V DUPV 1-V ;  113 H DUP1-V
+: 1+V 1 ADDOFF ;  114 H 1+V   : CELL+V 8 ADDOFF ;  115 H CELL+V   116 H CELLSV   117 H 1-V   : OVER+V OVERV PLUS ;  118 H OVER+V
+: COUNTV DUPV 1+V SWAPV C@V ;  119 H COUNTV   : DUP>RV DUPV TORV ;  120 H DUP>RV   : ADDIV P @ S8@ 1 P+ ADDOFF ;  121 H ADDIV
+: EQIV P @ S8@ 1 P+ LIT-V =V ;  123 H EQIV   : L64 P @ @ 8 P+ LIT-V ;  125 H L64   126 H ESCV
+
+\ ---- the words loaded, in the order of their addresses, while many are translated at once ----
+VARIABLE WL  VARIABLE WL#  VARIABLE WE           \ their xts, how many; and for each its code, once made
+: WORD# ( xt --- i | -1 )   \ halving
+  >R 0 WL# @ BEGIN 2DUP < WHILE  2DUP + 1 RSHIFT DUP CELLS WL @ + @ R@ U< IF 1+ ROT DROP SWAP ELSE NIP THEN REPEAT DROP
+  DUP WL# @ < IF DUP CELLS WL @ + @ R@ = IF R> DROP EXIT THEN THEN R> 2DROP -1 ;
+: CODE-OF ( xt --- addr | 0 )
+  DUP C@ 122 = IF  1+ DUP @ LOW DUP 2147483647 > IF 4294967296 - THEN + 4 + EXIT THEN
+  WL# @ IF WORD# DUP 0< IF DROP 0 ELSE CELLS WE @ + @ -2 AND THEN ELSE DROP 0 THEN ;
+
+: TEXTV ( --- )   P @ COUNT 2DUP + P !  SWAP LIT-V LIT-V ;
+: CALLV' ( --- )
+  P @ DUP CALLEE SWAP P !   INL @ 0= IF P @ OVER PAST PM ! THEN           ( a xt )
+  DUP START @ - CASE
+    XT' (DO) OF 2DROP LIMITS, LOOP-IN, EXIT ENDOF
+    XT' J OF 2DROP JV EXIT ENDOF   XT' UNLOOP OF 2DROP LOOP-OUT, EXIT ENDOF
+    XT' 2/ OF 2DROP 1 KNOW TOP OWN 7 209 GRP, EXIT ENDOF
+    XT' (S") OF 2DROP TEXTV EXIT ENDOF   XT' (.") OF 2DROP TEXTV  XT' TYPE START @ + ESC-CALL, EXIT ENDOF
+    XT' (ABORT") OF DROP  P @ COUNT + P !  FLUSH OVER-JZ, SWAP BYTECODE, HERE-JZ DROPV EXIT ENDOF       \ run where it is
+    XT' (POSTPONE) OF DROP  3 P+  P @ OVER - COPIED EXIT ENDOF
+  ENDCASE  NIP
+  DUP C@ 27 = IF 4 + ALIGNED LIT-V EXIT THEN                         \ CREATEd: its address
+  DUP C@ 28 = IF  DUP 1+ CALLEE NIP                                  \ a DOES> word: its address, and a short tail in line
+    DUP C@ 17 = INL @ 4 < AND IF DUP 1+ SHORT? IF  SWAP 4 + ALIGNED LIT-V  1+ INLINE-V EXIT  THEN THEN  DROP THEN
+  DUP XT0 @ = IF DROP FLUSH ENTRY @ CALLN, EXIT THEN
+  DUP CODE-OF ?DUP IF NIP FLUSH CALLN, EXIT THEN
+  INL @ 4 < IF DUP SHORT? IF INLINE-V EXIT THEN THEN
+  DUP TAKER? IF BAIL THEN  BYTECODE, ;
+' CALLV' CALLV-XT !XT
+
+\ ---- a word ----
+VARIABLE #NATIVE  VARIABLE #LEFT                 \ words translated, words left
+: FREE-IF ( a --- )   DUP @ ?DUP IF FREE DROP THEN 0 SWAP ! ;
+: NEED ( u a --- )   DUP @ IF 2DROP ELSE >R ALLOCATE THROW R> ! THEN ;
+: ROOM ( --- )   \ the tables, touched only as they are used
+  BUF-SIZE BUF NEED  MAXBODY CELLS TM NEED  MAXFX 2* CELLS FX NEED ;
+: NO-ROOM ( --- )   BUF FREE-IF TM FREE-IF FX FREE-IF ;
+VARIABLE EARLY                                   \ a jump lands in the first five bytes
+: MAKE1 ( xt --- )
+  DUP XT0 ! DUP SCAN-BODY  PEND @ OVER - 5 < IF TAKES THEN      \ and not SHORT?
+  0 5 1 DO I TM[] @ OR LOOP EARLY !
+  DUP @ 5 N, DUP START @ - 3 N,  NP @ DELTA @ + ENTRY !              \ before the code: the bytes NATIVE is written over, whose
+  P !  0 FN ! 0 RD ! 0 LD ! 0 INL ! 0 DONE ! 0 DEAD ! CANON
+  BEGIN P @ PEND @ < WHILE
+    NP @ BUF @ - BUF-SIZE 512 - > IF BAIL THEN
+    P @ P-OFF TM[] @ IF UNCC P @ P-OFF LABEL THEN
+    DEAD @ IF  P @ C@ 127 > IF P @ CALLEE PAST ELSE P @ DUP 1+ SWAP C@ KIND OPERAND THEN P !  ELSE OP-STEP THEN
+  REPEAT  PATCH-JUMPS ;
+VARIABLE MAKE1-XT   ' MAKE1 MAKE1-XT !XT
+: CLEAN ( --- )   TM @  FAR @ XT0 @ - 16 + CELLS 0 FILL ;            \ the table, for the next word
+: MAKE ( xt --- f )   \ its code laid at NP; 0: it stays bytecode
+  DUP SHORT? IF DROP 0 1 #LEFT +! EXIT THEN
+  NP @ >R  RM-N @ >R  OS# @ OS0 !  24 NEAR# !  MARK-FROM @ DUP IF OVER U> 0= THEN MARKING !
+  BEGIN
+    NP @ 7 + -8 AND NP !                                       \ 8 bytes kept, then the code
+    DUP MAKE1-XT @XT CATCH DUP IF NIP THEN  CLEAN  DUP -4001 = NEAR# @ AND WHILE    \ a short jump that is not: again, all long
+    DROP 0 NEAR# !  OS0 @ OS# !  R> R> 2DUP NP ! RM-N ! >R >R
+  REPEAT
+  DUP -4002 = IF OVER TAKER+ THEN  NIP  DUP -28 = IF THROW THEN          \ ^C, into a Forth running (A31): it goes on up
+  IF  R> RM-N ! R> NP !  OS0 @ OS# !  1 #LEFT +!  0
+  ELSE  R> R> 2DROP  1 #NATIVE +! -1 THEN ;
+: PUT ( --- f )   \ the buffer's code put in its place; 0: it would not go
+  NP @ BUF @ - DUP 0= IF 0= EXIT THEN
+  CP @ OVER + CODE-END @ > IF DROP 0 EXIT THEN
+  BUF @ CP @ 2 PICK CODE-PUT IF DROP 0 EXIT THEN  15 + -16 AND CP +!  BUF @ NP !  CP @ BUF @ - DELTA !  -1 ;
+: START-BUF ( --- )   ROOM  BUF @ NP !  CP @ BUF @ - DELTA ! ;
+: PATCH ( xt addr --- )   \ the word runs that code from now on: NATIVE and its distance, in one store
+  OVER 5 + - LOW 8 LSHIFT 122 OR  OVER @ -1 40 LSHIFT AND OR  SWAP ! ;
+: RUNNING? ( lo hi --- f )   \ a return address from lo up to hi?
+  R0 @ RP@ DO  2DUP I @ > SWAP I @ > 0= AND IF 2DROP -1 UNLOOP EXIT THEN  8 +LOOP 2DROP 0 ;
+: IN-USE? ( xt end early --- f )   \ will bytecode now running come back to the first five bytes?
+  0= IF DROP DUP 5 + THEN  SWAP 1+ SWAP RUNNING? ;
+
+\ ---- everything loaded ----
+\ In two parts: the kernel's words and this file's by themselves still in bytecode, then - by the machine code just
+\ made - the rest. Nothing is patched before its part is done, so words that run meanwhile are left as they were.
+4096 CONSTANT WL-MAX
+VARIABLE MORE-XT                                 \ !XT: a program's own words with no name, each given to WORD+
+VARIABLE WANT                                    \ the words GATHER takes: with code - 122 - or 0, without
+: WORD+ ( xt --- )
+  DUP C@ DUP 122 = IF WANT @ = ELSE  27 - 2 U< WANT @ OR OVER CONST-WORD? OR 0= THEN
+  WL# @ WL-MAX < AND IF WL# @ CELLS WL @ + ! 1 WL# +! ELSE DROP THEN ;
+: GATHER ( wid --- )   \ but an opcode's own word: no EXIT ends it
+  DUP @ 0 DO  DUP I 1+ CELLS + @ BEGIN DUP WHILE  DUP C@ 32 AND 0= IF DUP 1+ WORD+ THEN  PREV-NFA REPEAT DROP  LOOP DROP ;
+: SORT-WL ( --- )
+  1 BEGIN DUP WL# @ < WHILE 3 * 1+ REPEAT                    ( gap )
+  BEGIN 3 / DUP WHILE
+    WL# @ OVER ?DO                                           ( gap )
+      I CELLS WL @ + @  I                                    ( gap v j )
+      BEGIN 2 PICK OVER > 0= IF DUP 3 PICK - CELLS WL @ + @ 2 PICK > ELSE 0 THEN WHILE
+        DUP 3 PICK - DUP CELLS WL @ + @ ROT CELLS WL @ + !  REPEAT
+      CELLS WL @ + !
+    LOOP
+  REPEAT DROP ;
+: ALL-WORDS ( n --- )
+  WANT !  WL-MAX 17 * ALLOCATE THROW DUP WL ! WL-MAX CELLS + WE !  0 WL# !
+  FORTH-WORDLIST GATHER  WORDLISTS @ BEGIN ?DUP WHILE START @ + DUP GATHER 1 CELLS - @ REPEAT
+  MORE-XT @ ?DUP IF START @ + EXECUTE THEN  SORT-WL  WE @ WL-MAX 9 * 0 FILL ;
+: WE[] ( i --- a )   CELLS WE @ + ;
+: WA[] ( i --- a )   WL-MAX CELLS WE @ + + ;     \ a byte: is it running?
+VARIABLE PUT0                                    \ the first word whose code is still in the buffer
+: PUT-ALL ( i --- f )   PUT DUP 0= IF  OVER 1+ PUT0 @ ?DO 0 I WE[] ! LOOP  THEN  SWAP 1+ PUT0 ! ;
+: WL[] ( i --- xt )   CELLS WL @ + @ ;
+: PART ( to from --- )   \ words from up to to: their code made and put, then their first bytes written over
+  START-BUF  DUP PUT0 !
+  2DUP ?DO
+    I WA[] C@ ACTIVE !
+    I WE[] @ 0= IF I WL[] MAKE ELSE 0 THEN IF
+      ENTRY @ EARLY @ IF 1 OR THEN I WE[] !                  \ code starts at a multiple of 8: the low bit is free
+      NP @ BUF @ - BUF-SIZE 2/ > IF I PUT-ALL 0= IF LEAVE THEN THEN
+    THEN
+  LOOP  OVER 1- PUT-ALL DROP
+  ?DO  I WE[] @ I WL[] C@ 122 <> AND ?DUP IF                  ( code )
+      I WL[]  I 1+ WL# @ < IF I 1+ WL[] ELSE HERE THEN  2 PICK 1 AND  IN-USE?
+      IF DROP ELSE -2 AND I WL[] SWAP PATCH THEN
+    THEN  LOOP ;
+\ ---- the words that run meanwhile ----
+: AT-WORD ( a --- i )   \ the word whose bytecode a is in - or would be: the last that begins below it; -1: none
+  >R 0 WL# @ BEGIN 2DUP < WHILE  2DUP + 1 RSHIFT DUP CELLS WL @ + @ R@ U< IF 1+ ROT DROP SWAP ELSE NIP THEN REPEAT DROP R> DROP 1- ;
+: FIND-RUNNING ( --- )   \ whose return addresses are on the return stack
+  OS-MAX 7 LSHIFT ALLOCATE THROW OS !  0 OS# !
+  R0 @ RP@ DO  I @ DUP START @ U> OVER HERE U< AND IF AT-WORD DUP 0< IF DROP ELSE -1 SWAP WA[] C! THEN ELSE DROP THEN  8 +LOOP ;
+CREATE REGS 1 C, 2 C, 6 C, 7 C, 8 C, 9 C, 10 C, 11 C,
+: REG ( n --- r )   1- REGS + C@ ;               \ the register that holds return-stack cell n, the first pushed being 1
+VARIABLE REC
+: REC-RDL ( k --- n )   4 + CELLS REC @ + @ ;
+: CELL-FROM ( n --- r )   \ what machine code has in cell n: a loop's two cells hold the outer loop's, or for the outermost anything
+  REC @ 3 CELLS + @ 1+ 1 ?DO  I REC-RDL OVER - DUP 2 U< IF  I 1 = IF 2DROP 0 ELSE I 1- REC-RDL SWAP - NIP REG THEN  UNLOOP EXIT THEN  DROP LOOP  REG ;
+: STUB ( rec --- )   \ bytecode that is NATIVE, and its code: called with the engine's return above the word's cells, it puts
+  REC !  REC @ 2 CELLS + @ DUP 8 > IF DROP 0 REC @ CELL+ ! EXIT THEN                   \ that under them, and goes on
+  REC @ @ DUP PM !  MARK-FROM @ DUP IF 2DUP U< 0= NIP THEN MARKING ! DROP  MARK-CALL     \ and it is marked, as a call
+  REC @ CELL+ @  NP @ DELTA @ + REC @ CELL+ !  SWAP                                       ( code rd )
+  122 1 N, 0 4 N,  0 88 PUSH,  DUP BEGIN DUP WHILE DUP REG 88 PUSH, 1- REPEAT DROP  0 80 PUSH,
+  1+ 1 ?DO I CELL-FROM 80 PUSH, LOOP
+  REC @ 3 CELLS + @ ?DUP IF REC-RDL DUP 1- REG 5 SWAP MOV, REG 14 SWAP MOV, THEN  233 1 N, REL32, ;
+: SWITCH ( --- )   \ each call that is waited for returns there
+  R0 @ RP@ DO  I @  OS# @ 0 ?DO  I OS[] @ OVER = IF DROP I OS[] CELL+ @ DUP 0= IF DROP I OS[] @ THEN LEAVE THEN  LOOP  I !  8 +LOOP ;
+: GO-ON ( --- )
+  START-BUF  OS# @ 0 ?DO I OS[] STUB LOOP  PUT IF SWITCH THEN
+  WL# @ 0 ?DO  I WE[] @ ?DUP IF  I WL[] C@ 122 = 0= IF  I WL[] DUP DUP 5 + 0 IN-USE?  2 PICK 1 AND OR IF 2DROP ELSE SWAP PATCH THEN  ELSE DROP THEN THEN  LOOP ;
+
+\ This file's own words first, forty at a time and each lot put to use at once: the machine code of the first makes the
+\ next. Before them the kernel's that they call; after them the rest.
+VARIABLE JIT-STARTS  VARIABLE JIT-ENDS           \ this file's words lie between: offsets
+JIT-STARTS !                                     \ HERE's, from this file's first line
+: BELOW ( off --- n )   \ how many of WL's words lie below it
+  START @ + 0 BEGIN DUP WL# @ < IF 2DUP WL[] U> ELSE 0 THEN WHILE 1+ REPEAT NIP ;
+: FIRST-ONE ( off --- )   START @ + WORD# DUP 0< IF DROP ELSE DUP 1+ SWAP PART THEN ;
+: (ALL) ( --- )
+  0 ALL-WORDS FIND-RUNNING
+  XT' SLOT-LEN FIRST-ONE XT' SLOT@ FIRST-ONE XT' ALIGNED FIRST-ONE XT' MAX FIRST-ONE XT' WITHIN FIRST-ONE XT' CONST-WORD? FIRST-ONE
+  JIT-ENDS @ BELOW  JIT-STARTS @ BELOW                       ( to from )
+  BEGIN 2DUP > WHILE  2DUP 40 + MIN OVER PART  40 + REPEAT 2DROP
+  WL# @ JIT-ENDS @ BELOW PART  JIT-STARTS @ BELOW 0 PART  0 ACTIVE !  GO-ON ;
+VARIABLE ALL-XT   ' (ALL) ALL-XT !XT
+: NO-WL ( --- )   0 WL# !  0 ACTIVE !  WL FREE-IF  OS FREE-IF  NO-ROOM ;
+
+\ ---- the start ----
+: JIT-ENGINE? ( --- f )   DICT-LIMIT 520176 + S0 @ = ;       \ relfjit64's stack starts a cell lower than any other's
+4194304 CONSTANT CODE-SIZE                       \ address space, touched only as used
+: EXEC-CODE ( --- )   \ the xt in rax run, machine code or bytecode; and the stubs
+  START-BUF  CP @ EXEC-N !
+  8009856 3 N, 34063 2 N, 0 INFO@ REL32,          \ cmp byte [rax],122  jne cv8_call
+  21521224 4 N, 21613546824 5 N, 57599 2 N,       \ movsxd rcx,[rax+1]  lea rax,[rax+rcx+5]  jmp rax
+  NP @ DELTA @ + STUBS !  82 0 DO 126 1 N, I 1 N, 1 1 N, LOOP
+  PUT DROP ;
+VARIABLE EXEC-XT   ' EXEC-CODE EXEC-XT !XT
+: (ONE) ( xt --- )
+  DUP CODE-OF IF DROP EXIT THEN
+  START-BUF  DUP MAKE IF  DUP PEND @ EARLY @ IN-USE? 0= IF  PUT IF ENTRY @ PATCH EXIT THEN THEN THEN  DROP ;
+VARIABLE ONE-XT   ' (ONE) ONE-XT !XT
+: QUIETLY ( n --- )   -28 = IF -28 THROW THEN ;               \ no memory for it, say: the words stay bytecode. But ^C goes on
+CREATE ENV-NAME 82 C, 69 C, 76 C, 70 C, 95 C, 74 C, 73 C, 84 C, 0 C,     \ RELF_JIT
+
+ALSO FORTH DEFINITIONS
+: JIT ( --- )   \ machine code from now on, if this engine runs any
+  JIT-ENGINE? 0= CODE-END @ OR IF EXIT THEN
+  CODE-SIZE CODE-MAP IF DROP EXIT THEN  DUP CP ! CODE-SIZE + CODE-END !
+  0 OS ! 0 ACTIVE !  0 BUF ! 0 TM ! 0 FX !  0 WL ! 0 WL# !  0 RM' ! 0 RM-N ! 0 RM-CAP !  0 #NATIVE ! 0 #LEFT !  0 TK ! 0 TK# ! 0 TK-CAP !
+  EXEC-XT @XT CATCH IF 0 CODE-END ! THEN ;
+: TRANSLATE ( xt --- )   CODE-END @ IF ONE-XT @XT CATCH DUP IF NIP THEN QUIETLY ELSE DROP THEN ;
+: TRANSLATE-ALL ( --- )   CODE-END @ IF ALL-XT @XT CATCH NO-WL QUIETLY THEN ;
+: ; ( --- )   POSTPONE ;  CODE-END @ IF LAST @ 1+ TRANSLATE THEN ; IMMEDIATE
+: JIT-ENV ( --- n )   \ RELF_JIT's number; -1: none
+  ENV-NAME GETENV DUP 0= IF DROP -1 EXIT THEN
+  0 SWAP BEGIN DUP C@ 48 - DUP 10 U< WHILE ROT 10 * + SWAP 1+ REPEAT 2DROP ;
+: >BYTECODE ( a --- a' )   \ a return address in machine code: the one the bytecode would have, if calls were marked; else a
+  RM-N @ 0= IF EXIT THEN  DUP RM' @ @ U< OVER CP @ U< 0= OR IF EXIT THEN
+  0 RM-N @ BEGIN 2DUP < WHILE  2DUP + 1 RSHIFT  DUP 2* CELLS RM' @ + @ 4 PICK U< IF 1+ ROT DROP SWAP ELSE NIP THEN REPEAT DROP   ( a i )
+  DUP RM-N @ < IF  2* CELLS RM' @ + 2DUP @ = IF NIP CELL+ @ EXIT THEN  THEN DROP ;
+PREVIOUS DEFINITIONS   HERE START @ - JIT-ENDS !   PREVIOUS DEFINITIONS
+BASE !

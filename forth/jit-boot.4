@@ -1,0 +1,4 @@
+\ forth/jit-boot.4 - relf-jit, the Forth system with machine code (Iteration 1018): everything it starts with is translated,
+\ and what is defined from then on. RELF_JIT=0: nothing is; 2: only what is defined.
+: JIT-BOOT ( --- )   JIT-ENV ?DUP IF  JIT  2 <> IF TRANSLATE-ALL THEN  THEN ;
+' JIT-BOOT START @ - BOOT !

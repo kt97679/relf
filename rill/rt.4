@@ -105,8 +105,9 @@ VARIABLE R-SPARE   \ a descriptor held from the start, given up to tell an error
   R-OUT-KEPT @ ?DUP 0= IF EXIT THEN  R-FLUSH  1 DUP2 DROP  R-OUT-KEPT @ CLOSE-FILE DROP  0 R-OUT-KEPT !  R-SPARE @ 0< IF R-SPARE+ THEN
   CT-WAS @ CT-ON ! ;
 DEFER R-LINE. ( n --- )   \ "line n" - the command model's says the file, for a sourced one's (890)
+: IF-THERE ( "name" --- )   BL WORD FIND IF COMPILE, ELSE DROP THEN ; IMMEDIATE   \ name's call, if rill/jit-hooks.4 is loaded (1018)
 : R-WHERE ( --- )   \ " (line n)", the innermost of the script's statements running
-  R0 @ RP@ ?DO  I @ MK-LINE ?DUP IF ."  (" R-LINE. ." )" UNLOOP EXIT THEN  1 CELLS +LOOP ;
+  R0 @ RP@ ?DO  I @ IF-THERE >BYTECODE MK-LINE ?DUP IF ."  (" R-LINE. ." )" UNLOOP EXIT THEN  1 CELLS +LOOP ;
 : R-ERR-NL ( --- )   R-WHERE R-NL ;
 : OUT-LOST ( --- )   R-ERR> ." cm: write error" R-ERR-NL R-OUT-BACK ;   \ a full disk (1013: it had gone on, status 0)
 : R-FAIL ( c-addr u --- )   R-ERR> TYPE R-ERR-NL -4004 THROW ;   \ a Rill error: its message, its line, status 2 - not ABORT", which
@@ -419,7 +420,7 @@ VARIABLE R-ON-EXIT-XT
 VARIABLE SIG-ON  VARIABLE SIG-TICK               \ signals caught: the safe points look, one in 1,024 (910)
 : R-SIG-CATCH ( --- )   2 2 SIGNAL-ACTION DROP  15 2 SIGNAL-ACTION DROP  -1 SIG-ON ! ;
 : R-SIG-POLL ( --- )   \ a caught signal ends the script there, its status 128 + it - its trap run, its jobs stopped;
-  1 SIG-TICK +!  SIG-TICK @ 1023 AND IF EXIT THEN   \ at the prompt the line (824). Before 910 only a wait saw it
+  1 SIG-TICK +!  SIG-TICK @ 1023 AND IF EXIT THEN  IF-THERE JIT-TICK   \ at the prompt the line (824). Before 910 only a wait saw it
   R-SIGNAL ?DUP IF 128 + R-STATUS ! -1 R-SIGGED ! -4000 THROW THEN ;
                 \ on EXIT { }: run when the script ends
 : R-RUN-EXIT ( --- )   R-ON-EXIT-XT @ ?DUP IF 0 R-ON-EXIT-XT ! CATCH DROP THEN ;

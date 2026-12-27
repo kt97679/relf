@@ -86,6 +86,9 @@ def unresolved(lines):
 
 def read_engine():
     text = open(ENGINE, encoding='utf-8', errors='replace').read()
+    # what only relfjit64 is assembled from (1018): JIT{ to }JIT, each at a line's start
+    text = text.replace('JIT? ', '0 ')
+    text = re.sub(r'(?ms)^JIT\{$.*?^\}JIT$\n?', '', text)
     consts = []                         # (name, expression), in file order
     for line in text.split('\n'):
         m = re.match(r'^(.*\S)\s+CONSTANT\s+(\S+)', strip_comments(line))

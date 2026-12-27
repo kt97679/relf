@@ -1044,3 +1044,10 @@ what is made of several is Forth.** What the profile showed to be had in Forth i
 are 504 bytes in every image for a tenth of that time. C - new words compiled to x86-64 on relfasm64 - is the owner's to
 say; if built, a saved image stays bytecode and runs on every engine as now (NATIVE.md 18.8, rule 2), the compiler is a
 Forth file loaded by who wants it, and the engine gets only the crossing (952: 280 bytes).
+
+**A59. Machine code from bytecode as it runs (1018).** 1017 measured a prototype of A58's C - Forth programs in 0.135 of
+relfasm64's time, the shell 0.10, rill3 0.11 once translated. The owner: "this sounds promising so please add this as another forth
+implementation we will use to run relfsh and rill3." Built as A58's rule has it: the engine holds the crossing and two
+primitives, the translator is Forth, a saved image is bytecode. Three programs beside the others, none replaced (NATIVE.md 19);
+`relfsh` and `rill3` stay the C engine's, which run everywhere. Whether relfsh-jit becomes what `relfsh` means on x86-64 is
+not asked yet.
