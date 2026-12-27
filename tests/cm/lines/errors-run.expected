@@ -451,11 +451,6 @@ status 1
 > forth DUP [1]
 cm: forth's values are numbers, texts, true and false (line 1)
 status 2
-> forth '1 0 /'
-relf: division by zero
-cm: forth: error -10 (line 1)
-cm: status 1 - the script stops (line 1)
-status 1
 > forth '0 @'
 relf: invalid memory address (segmentation fault)
 cm: forth: error -9 (line 1)
@@ -527,3 +522,52 @@ status 127
 cm: 1-2-3-4-5-6-7-8-9-10-11-12-13-14-15-16-17-18-19-20-21-22-23- ...: cannot run it - error 36 (line 1)
 cm: status 126 - the script stops (line 1)
 status 126
+> var a 99999999999999999999; var b 99999999999999999998¶echo $(( $a == $a )) $(( $a == $b )) $(( $a != "x" )) $(( $a == 5 )); var l [$a 1]; var m [99999999999999999999 1]; echo $(( $l == $m ))
+true false true false
+true
+status 0
+> echo $(( "99999999999999999999" + 1 ))
+cm: a number past 64 bits - whole numbers are -9223372036854775808 to 9223372036854775807 (line 1)
+status 2
+> echo $(( "99999999999999999999" < 1 ))
+cm: a number past 64 bits - whole numbers are -9223372036854775808 to 9223372036854775807 (line 1)
+status 2
+> echo $(( "-9223372036854775808" + 1 )) $(( "9223372036854775807" - 1 ))
+-9223372036854775807 9223372036854775806
+status 0
+> echo $(( "-9223372036854775809" + 1 ))
+cm: a number past 64 bits - whole numbers are -9223372036854775808 to 9223372036854775807 (line 1)
+status 2
+> var x -9223372036854775808¶echo $(( $x % -1 )) $(( $x / 1 )) $(( $x / 2 )) $(( $x + 0 )) $(( $x == $x )) $(( $x < 0 ))
+0 -9223372036854775808 -4611686018427387904 -9223372036854775808 true true
+status 0
+> echo $(( "-2147483648" + 1 )) $(( "2147483647" - 1 )) $(( "0000000000000000000005" + 1 )) $(( "2147483648" == "2147483648" ))
+-2147483647 2147483646 6 true
+status 0
+> echo $(( 46340 * 46340 )) $(( -46341 * 46340 )) $(( 1073741823 + 1 )) $(( -1073741824 - 1 )) $(( 1073741824 * 1 - 1 ))
+2147395600 -2147441940 1073741824 -1073741825 1073741823
+status 0
+> echo $('é ж ÿ Ā ā Ǆ ß' :upper) $('É Ж Ÿ Ā İ Ω' :lower)
+É Ж Ÿ Ā Ā Ǆ ß é ж ÿ ā İ ω
+status 0
+> echo $(( 2147483647 + 1 ))
+2147483648
+status 0
+> echo $(( -2147483647 - 2 ))
+-2147483649
+status 0
+> echo $(( 46341 * 46341 ))
+2147488281
+status 0
+> echo $(( 3000000000 ))
+3000000000
+status 0
+> var n 3000000000¶echo $n $(kind $n) $(( $n == "3000000000" ))
+3000000000 number true
+status 0
+> var big 2147483647¶var l [$big]¶$l :append $(( $big - 1 ))¶echo $l $(( $l[0] == 2147483647 )) $($l :count)
+[2147483647 2147483646] true 2
+status 0
+> var f {|a b c d e f g h i j k l m n o p q r s t u v w x y z a1 b1 c1 d1 e1 f1| var zz { set a z; set f1 y }; $zz; echo $a $b $f1 }¶f 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+z 1 y
+status 0

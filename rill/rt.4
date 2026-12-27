@@ -125,14 +125,16 @@ VARIABLE R-ROOM   1048576 65536 - R-ROOM !
   R@ @ OVER R@ CELL+ @ MOVE  R@ @ IN-ARENA? 0= IF R@ @ FREE DROP THEN  R@ !  R> CELL+ ! ;
                                                             \ added the word it was in, then `cm: error -2`, no line (818)
 : R-.N ( n --- )   DUP ABS 0 <# #S ROT SIGN #> TYPE ;   \ a number, no blank after: before " (line n)" (799)
-\ ---- Checked arithmetic (Iteration 794): past 64 bits, or a division by zero
+\ ---- Checked arithmetic (Iteration 794): past a cell's 64 bits - 32 on a 32-bit machine (1012) - or a division by zero
+-1 1 RSHIFT CONSTANT MOST   1 CELLS 9 * 4 / CONSTANT SAFE-DIGITS   \ the largest whole number; so many digits, 18 or 9, are never past it
+: BITS. ( --- )   1 CELLS 8 * R-.N ."  bits" ;
 \ is an error naming the line, not a wrapped number or the engine's trap. 1+ and 1- stay plain: counting cannot get there.
-: R-OVF ( --- )   R-ERR> ." cm: a number past 64 bits - whole numbers are -9223372036854775808 to 9223372036854775807" R-ERR-NL -4008 THROW ;
+: R-OVF ( --- )   R-ERR> ." cm: a number past " BITS. ."  - whole numbers are " MOST NEGATE 1- R-.N ."  to " MOST R-.N  R-ERR-NL -4008 THROW ;
 : R-ZDIV ( --- )   R-ERR> ." cm: division by zero" R-ERR-NL -4008 THROW ;
 : R-ADD ( a b --- c )   2DUP + >R  R@ XOR SWAP R@ XOR AND 0< IF R> DROP R-OVF THEN R> ;
 : R-MINUS ( a b --- c )   2DUP - >R  OVER XOR  SWAP R@ XOR  AND 0< IF R> DROP R-OVF THEN R> ;
 : R-MUL ( a b --- c )   M*  OVER 0< IF DUP -1 <> ELSE DUP 0<> THEN NIP IF DROP R-OVF THEN ;
-: R-DIV ( a b --- c )   DUP 0= IF R-ZDIV THEN  / ;
+: R-DIV ( a b --- c )   DUP 0= IF R-ZDIV THEN  DUP -1 = IF DROP 0 SWAP R-MINUS EXIT THEN  / ;     \ the least by -1 is past a cell
 : R-MODC ( a b --- c )   DUP 0= IF R-ZDIV THEN  MOD ;
 \ ---- the arena in chunks (918): full where nothing may be collected - in a def a capture called, its loop
 \ building a long text - it grows: the chunk it fills kept as it is, a new one taken, the next collection
@@ -244,15 +246,6 @@ VARIABLE RH-R  VARIABLE RH-K
   OVER RH-TABLE 0= IF  2DUP SWAP R-KEYS SWAP R-DEL  SWAP R-VALS SWAP R-DEL  EXIT THEN
   R-DEAD-T R-DEAD CELL+ !  2DUP SWAP R-KEYS SWAP R-DEAD ROT ROT R-SET  OVER R-VALS SWAP R-DEAD ROT ROT R-SET
   1 OVER R-DEAD# +!  DUP R-DEAD# @ 2* OVER @ R-LEN > IF R-LIVE THEN DROP ;
-
-CREATE RN-T 40 ALLOT
-: RN-UPPER ( a u --- a' u )   \ hex digits in capitals: the kernel's >NUMBER knows no others (782)
-  40 MIN >R RN-T R@ MOVE  RN-T R@ 0 ?DO DUP I + C@ DUP [CHAR] a [CHAR] z 1+ WITHIN IF 32 - THEN OVER I + C! LOOP R> ;
-: R-NUMBER ( t --- n )   \ decimal; hex after 0x, as the shell's $((...)) (782)
-  R-T@ 0 0 2SWAP  OVER C@ [CHAR] - = DUP >R IF 1 /STRING THEN
-  DUP 2 > IF OVER C@ [CHAR] 0 = 2 PICK 1+ C@ 32 OR [CHAR] x = AND ELSE 0 THEN
-  BASE @ >R  IF 2 /STRING RN-UPPER HEX ELSE DECIMAL THEN  >NUMBER  R> BASE !
-  NIP IF R-ERR> ." cm: not a number" R-ERR-NL -4004 THROW THEN  0<> OVER 0< OR IF R-OVF THEN  R> IF NEGATE THEN ;   \ past 64 bits (794)
 
 \ Commands, pipelines, output captured, ports redirected (stage 1b,
 \ Iteration 738). Rill's own executor on the kernel's FORK, EXECVE,
@@ -379,14 +372,14 @@ VARIABLE PL-DEPTH   VARIABLE PL-SAVED
 : PL-STAGE-L ( argl last? --- )   >R R-ARGV-L R> PL-STAGE-V ;
 
 : R-READ-ALL ( fd --- t )   \ to its end, one text; one trailing newline off
-  >R  R-TOP @ ALIGNED DUP R-TOP !  DUP CELL+                 ( t p )
+  >R  R-TOP @ DUP CELL+                                       ( t p )
   BEGIN
     DUP 65536 + R-END @ U> IF R-READ-GROW THEN
     DUP 65536 R@ READ-SOME DUP 0>
   WHILE + REPEAT  DROP R> DROP                                ( t end )
   OVER CELL+ -                                                ( t len )
   DUP IF  OVER CELL+ OVER + 1- C@ 10 = IF 1- THEN  THEN
-  OVER !  DUP @ CELL+ ALIGNED OVER + R-TOP ! ;
+  OVER !  DUP @ CELL+ 7 + -8 AND OVER + R-TOP ! ;             \ in eights whatever a cell is, as R-ALLOT: G-BIT (1012)
 : PL-END ( --- [t] status )   \ t when captured; the status: the rightmost stage that failed, as bash's pipefail (795)
   PL-CAPR @ -1 <> IF
     PL-CAPW @ CLOSE-FILE DROP  PL-CAPR @ R-READ-ALL  PL-CAPR @ CLOSE-FILE DROP
@@ -448,27 +441,30 @@ VARIABLE JB-CAP  JB-MAX JB-CAP !                   \ grown when full (891): the 
 \ The image boots into R-BOOT: its first argument is the Forth that
 \ tools/rillc.py made of a Rill script, evaluated; the image leaves with
 \ status 0.
-: R-SLURP ( c-addr u --- addr len )   \ a whole file, into the heap
-  R/O OPEN-FILE ABORT" cm: cannot open the program" >R
-  R@ FILE-SIZE THROW DROP  DUP ALLOCATE THROW      ( len buf )
-  DUP ROT R@ READ-FILE THROW                        ( buf len' )
-  R> CLOSE-FILE DROP ;
+: R-SLURP? ( c-addr u --- addr len -1 | 0 )   \ a whole file, into the heap - read to its end, not by its size: a pipe,
+  R/O OPEN-FILE IF DROP 0 EXIT THEN >R                       \ rill3 /dev/stdin, has none ("cm: error 200", until 1012)
+  0 4096 DUP ALLOCATE THROW                                                      ( len cap buf )
+  BEGIN
+    2 PICK 2 PICK = IF  SWAP 2* SWAP OVER RESIZE THROW  THEN
+    DUP 3 PICK +  2 PICK 4 PICK -  R@ READ-SOME  DUP 0>
+  WHILE  >R ROT R> + ROT ROT  REPEAT
+  R> CLOSE-FILE DROP  IF FREE 2DROP DROP 0 EXIT THEN  NIP SWAP -1 ;               \ below 0: a directory
+: R-SLURP ( c-addr u --- addr len )   \ the same, an error where it cannot be read
+  2DUP R-SLURP? IF 2SWAP 2DROP EXIT THEN  R-ERR> ." cm: cannot open " TYPE R-ERR-NL -4004 THROW ;
 : R-BLANKS ( addr len --- addr len )   \ every control character a blank
   2DUP 0 ?DO  DUP I + C@ 32 < IF  32 OVER I + C!  THEN  LOOP DROP ;
 DEFER R-COMPILE ( c-addr u --- c-addr2 u2 )   \ a script's text to tokens: cm/cmc.4's CM-COMPILE (926: to Forth text before)
 DEFER R-INSTALL ( c-addr u --- )   \ the tokens laid down and run: cm/ir.4's INSTALL (926)
 VARIABLE FAIL-ON   VARIABLE TESTING   \ a script, not the prompt: a command that fails ends it (927); a tested status
 DEFER R-REPL-D   \ the prompt, `rill` with no script (824): rill/compile.4 sets it
-DEFER R-SUFFIX ( --- c-addr u )   \ a script's ending: .rill - rill2's image makes it .r2 (834)
-: R-SUFFIX-RILL ( --- c-addr u )   S" .rill" ;   ' R-SUFFIX-RILL IS R-SUFFIX
-: R-RILL? ( c-addr u --- f )   R-SUFFIX SWAP >R >R  DUP R@ < IF 2DROP R> R> 2DROP 0 EXIT THEN  + R@ -  R@ R> R> SWAP COMPARE 0= ;
-: R-SHEBANG? ( c-addr u --- f )   2 < IF DROP 0 EXIT THEN  2 S" #!" COMPARE 0= ;   \ a script that starts #!: Rill, whatever its name (797)
+: R-FORTH? ( c-addr u --- f )   \ a file that ends .4 is Forth, in this image; any other rill3 - one with no ending, a pipe
+  DUP 2 < IF 2DROP 0 EXIT THEN  2 - + 2 S" .4" COMPARE 0= ;    \ (1012; it had to end .cm or start #!, else it was Forth)
 : R-RUN ( --- )
   \ Not INCLUDED: the boot word runs before the interpreter has a file
   \ to read from, and INCLUDED says "Error reading file" there; the
   \ program is read whole, its line ends made blanks, and EVALUATEd.
   SYS-ARGC 1 < IF R-REPL-D EXIT THEN                         \ no script: the prompt (824)
-  0 SYS-ARG DUP CSTRLEN 2DUP R-RILL? >R R-SLURP 2DUP R-SHEBANG? R> OR IF -1 FAIL-ON ! 0 TESTING ! R-COMPILE R-INSTALL ELSE R-BLANKS EVALUATE THEN ;   \ a .4: Forth
+  0 SYS-ARG DUP CSTRLEN 2DUP R-SLURP 2SWAP R-FORTH? IF R-BLANKS EVALUATE ELSE -1 FAIL-ON ! 0 TESTING ! R-COMPILE R-INSTALL THEN ;
 : R-INIT ( --- )
   \ What WARM and QUIT set before the interpreter reads - a boot word runs
   \ ahead of both, with the search order the build left (its wordlists'

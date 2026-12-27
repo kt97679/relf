@@ -30,6 +30,8 @@ for t in tests/cm/lines/*.txt; do                                       # errors
     sh tests/each-line "$t" "$exe" > "$t1" 2>&1
     if cmp -s "$t1" "${t%.txt}.expected"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $t"; fi
 done
+sh tests/cm/how-run "$exe" > "$t1" 2>&1                                 # a script by name, from a pipe (1012)
+if cmp -s "$t1" tests/cm/how-run.expected; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL tests/cm/how-run"; fi
 rm -f "$t1" "$t2" "$t2.4"
 echo "$pass passed, $fail failed (tests/cm, native)"
 [ "$fail" = 0 ]

@@ -250,10 +250,12 @@ was tried: `MIN -1 /` gives MIN and `MIN -1 MOD` 0, without a trap;
 `1 64 LSHIFT` gives 1 and `-1 64 RSHIFT` gives -1 - the count taken mod
 64, which is x86's rule; `1 1 1 UM/MOD`, whose quotient overflows,
 gives 1 0. A zero divisor ends the process with SIGFPE (Q21). The C
-engine's shifts are C's `<<` and `>>`, undefined in C at 64 and more:
-x86 masks the count, ARM does not (a shift by 64 gives 0 there), so the
-C engine on ARM may answer differently - allowed by the standard, and
-worth knowing before a test depends on it.
+engine's shifts were C's `<<` and `>>`, undefined in C at 64 and more:
+x86 masks the count, 32-bit ARM does not (a shift by 32 gave 0 there), so
+the C engine on ARM answered differently - and rill3's compiler, which had
+`1 61 LSHIFT` in it, was right on i386 by luck and wrong on ARM. Since
+1012 the engine masks the count itself, to no instruction more on x86-64,
+i386, AArch64 and RISC-V, and one answer everywhere.
 
 ## The address-space floor (Iteration 563)
 

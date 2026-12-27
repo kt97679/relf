@@ -1,0 +1,18 @@
+#!/bin/sh
+# tests/cm/how-run COMMAND... - a script given to rill3 each way there is, COMMAND being an engine and its image or
+# rill3-native (1012): by a name with .cm, with none, starting #!, from a pipe - longer than one read of it - and as
+# Forth, a file ending .4; then what cannot be read. Its output is tests/cm/how-run.expected.
+d=$(mktemp -d "${TMPDIR:-/tmp}/how-run.XXXXXX") || exit 2
+try() { echo "> $1"; shift; "$@" 2>&1 < /dev/null | tr -d '\r'; }
+echo 'echo a $args' > "$d/s.cm"; cp "$d/s.cm" "$d/s"; { echo '#!/usr/bin/env cm'; cat "$d/s"; } > "$d/s.sh"
+echo '1 2 + . CR' > "$d/s.4"
+try 'NAME.cm' "$@" "$d/s.cm" 1 'b c'
+try 'NAME' "$@" "$d/s" 1 'b c'
+try '#!' "$@" "$d/s.sh" 1 'b c'
+try 'NAME.4' "$@" "$d/s.4"
+echo '> a pipe'; "$@" /dev/stdin x < /dev/null; echo "status $?"
+{ echo 'var n 0'; i=0; while [ $i -lt 1000 ]; do echo 'set n $(( $n + 1 ))'; i=$((i + 1)); done; echo 'echo $n $args'; } |
+    cat | "$@" /dev/stdin x 2>&1; echo "status $?"
+cd "$d" || exit 2
+echo '> not there, a directory'; for f in nosuch.cm nosuch.4 . ; do "$@" $f 2>&1; echo "status $?"; done
+rm -rf "$d"

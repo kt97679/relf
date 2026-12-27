@@ -17,7 +17,7 @@ CREATE TKB 512 ALLOT  VARIABLE TK#
 : TK0 ( --- )   0 TK# ! ;
 : TK-C ( c --- )   TKB TK# @ + C!  1 TK# +! ;
 : TK-3 ( u --- )   DUP 16 RSHIFT 255 AND TK-C  DUP 8 RSHIFT 255 AND TK-C  255 AND TK-C ;
-: TK-CELL ( x --- )   8 0 DO  DUP 255 AND TK-C  8 RSHIFT  LOOP DROP ;
+: TK-CELL ( x --- )   1 CELLS 0 DO  DUP 255 AND TK-C  8 RSHIFT  LOOP DROP ;
 : TK-XT ( xt tag --- )   TK-C  START @ - TK-3 ;
 : TK$ ( --- c-addr u )   TKB TK# @ ;
 
@@ -73,7 +73,7 @@ VARIABLE IP  VARIABLE IE  VARIABLE IN-DEF
 VARIABLE XT-SQ   ' (S") XT-SQ !XT
 : IN-C ( --- c )   IP @ C@  1 IP +! ;
 : IN-3 ( --- u )   IN-C 16 LSHIFT  IN-C 8 LSHIFT OR  IN-C OR ;
-: IN-CELL ( --- x )   0  8 0 DO  IN-C I 8 * LSHIFT OR  LOOP ;
+: IN-CELL ( --- x )   0  1 CELLS 0 DO  IN-C I 8 * LSHIFT OR  LOOP ;
 : IN-XT ( --- xt )   IN-3 START @ + ;
 : INSTALL ( c-addr u --- )
   OVER + IE ! IP !

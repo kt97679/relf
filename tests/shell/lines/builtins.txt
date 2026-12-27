@@ -384,3 +384,7 @@ echo x > f; chmod 0 f; [ -s f ]; echo $?; : > g; [ -s g ]; echo $?; [ -s nosuch 
 trap 'echo x' USR1; a=$(trap); echo "$a"; trap | cat; (trap 'echo y' 0; trap); (trap - INT; trap); trap - USR1; echo "$(trap)"
 trap 'echo x' USR1; trap '' USR2; (trap; kill -s USR2 $$; echo $?); a=$(trap); trap - USR1; eval "$a"; kill -s USR1 $$
 mkdir d; : >f; cd ./f/../d; echo $? ${PWD##*/}; cd ./no/../d; echo $? ${PWD##*/}; cd d/../d; echo $? ${PWD##*/}; cd ../../../../../../../../..; pwd
+trap 'echo t' USR1; (sleep 0.3; kill -USR1 $$; sleep 0.3) & wait; echo $?; wait; echo $?
+trap 'echo t' USR1; (sleep 0.2; kill -USR1 $$) & (sleep 0.6; exit 3) & wait; echo $?; wait; echo $?; wait; echo $?
+trap '' USR1; (sleep 0.2; kill -USR1 $$; sleep 0.2) & wait; echo $?; (exit 5) & wait; echo $?
+trap 'echo x; exit 7' TERM; (sleep 0.2; kill $$) & sleep 0.5 & wait; echo not here

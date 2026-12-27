@@ -856,7 +856,9 @@ that the script goes on after, as in bash; so `while true; do return; done` does
 leans to the full path, and so does POSIX; **done** at 1011, as ksh93, mksh and yash have it. (5) The names of internal
 words in the images: **they stay**, so that the shell and rill3 can reach them by `forth` - said several times; not to be
 offered again as a saving. (6) Export as a flag of each variable: **yes**, done at 1011. (7) rill3 on 4-byte cells: the
-owner took it to work there; see 1012.
+owner took it to work there. **It does since 1012**: its image had been built there and nothing run - a constant of 64
+bits made every number "past 64 bits", and ten more places took a cell for eight bytes. Its whole numbers are 32 bits
+wide there, an error past them. (8) The board: rage, the Tegra, **is available**; notebook/drafts/board-1012 has the script.
 
 **Closed at 972: Rill's and Rill 2's questions (Q8, Q39-Q46).** Kept in Open until 972, though
 their object had gone: Rill (729-833) and Rill 2 (834-862) were retired at 871, their sources out,

@@ -951,6 +951,11 @@ exactly. The fix, if it is ever wanted, is for the engine to return such
 values as a double cell rather than one; the test suite compares only
 where the value fits, and says so.
 
+rill3's whole numbers are a cell too (1012): 32 bits there, -2147483648 to
+2147483647, and past them an error, as past 64 bits on a 64-bit machine -
+never a wrapped value. A file's size over 2 GB, or an epoch time after
+January 2038, is beyond them.
+
 ## Repository conventions
 
 - **A session's standing rules** (the owner's start messages, written here

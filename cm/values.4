@@ -28,14 +28,21 @@ CREATE TRUE-BOX K-BOOL , -1 ,   CREATE FALSE-BOX K-BOOL , 0 ,      \ outside the
   DUP 0= IF NIP EXIT THEN  -1 ROT ROT 0 ?DO  DUP I + C@ [CHAR] 0 [CHAR] 9 1+ WITHIN ROT AND SWAP  LOOP DROP ;
 : DIGITS# ( c-addr u --- n f )   \ its digits' value; f 0 if a character is no digit
   0 ROT ROT OVER + SWAP ?DO  I C@ [CHAR] 0 - DUP 10 U< 0= IF 2DROP 0 0 UNLOOP EXIT THEN  SWAP DUP 2* 2* + 2* +  LOOP  -1 ;
-: TXT>INT? ( c-addr u --- n -1 | 0 )   \ -?[0-9]+, 18 digits at most, in one pass (898): $(f)'s numbers come back as
+: TXT>INT? ( c-addr u --- n -1 | 0 )   \ -?[0-9]+, SAFE-DIGITS at most, in one pass (898): $(f)'s numbers come back as
   \ text since 896, and NUMERIC?, then >NUMBER through R-NUMBER, had been a third of calls.cm's dispatches
   DUP 0= IF 2DROP 0 EXIT THEN  OVER C@ [CHAR] - = DUP >R IF 1 /STRING THEN
-  DUP 0= OVER 18 > OR IF 2DROP R> DROP 0 EXIT THEN
+  DUP 0= OVER SAFE-DIGITS > OR IF 2DROP R> DROP 0 EXIT THEN
   DIGITS# R> SWAP IF IF NEGATE THEN -1 ELSE 2DROP 0 THEN ;   \ times 10 as 2* 2* + 2*: * is a colon word here
-: D-NUMERIC ( item --- item' )   \ "41" in $(( )): 41, as the shell's
-  DUP D-KIND K-TEXT <> IF EXIT THEN  DUP D-TEXT R-T@ TXT>INT? IF NIP N>ITEM-D EXIT THEN
-  DUP NUMERIC? IF D-TEXT R-NUMBER N>ITEM-D THEN ;   \ past 18 digits: R-NUMBER's, which says when it is past 64 bits
+: BIG>INT? ( c-addr u --- n -1 | 0 )   \ -?[0-9]+ of any length, if it is a whole number a cell holds: summed below zero,
+  OVER C@ [CHAR] - = DUP >R IF 1 /STRING THEN  R> ROT ROT  0 ROT ROT              \ where the least is (1012)
+  OVER + SWAP ?DO                                                                ( minus? n )
+    DUP [ MOST 10 / NEGATE ] LITERAL < IF 2DROP 0 UNLOOP EXIT THEN
+    10 * I C@ [CHAR] 0 - -  DUP 0> IF 2DROP 0 UNLOOP EXIT THEN  LOOP
+  SWAP IF -1 EXIT THEN  NEGATE DUP 0< IF DROP 0 ELSE -1 THEN ;
+: D-NUMERIC? ( item --- item' past? )   \ "41" in $(( )): 41, as the shell's; the text as it is when that is past a cell
+  DUP D-KIND K-TEXT <> IF 0 EXIT THEN  DUP D-TEXT R-T@ TXT>INT? IF NIP N>ITEM-D 0 EXIT THEN
+  DUP NUMERIC? 0= IF 0 EXIT THEN  DUP D-TEXT R-T@ BIG>INT? IF NIP N>ITEM-D 0 ELSE -1 THEN ;
+: D-NUMERIC ( item --- item' )   D-NUMERIC? IF R-OVF THEN ;
 : D>N ( item --- n )   DUP 1 AND IF 2/ EXIT THEN  D-NUMERIC D>N0 ;   \ a whole number - or a text that reads as one,
   \ as $( ) gives a def's number back (912): range $(count $l), $l[$i], exit $n, as $(( )) took them already
 : D-NUM? ( item --- f )   D-KIND K-NUM = ;
@@ -57,7 +64,8 @@ CREATE TRUE-BOX K-BOOL , -1 ,   CREATE FALSE-BOX K-BOOL , 0 ,      \ outside the
   BOTH# IF 2DUP 2DUP + 1- TUCK XOR >R XOR R> AND 0< IF 0 D-ARITH EXIT THEN + 1- EXIT THEN
   0 D-ARITH ;   \ + is arithmetic only: texts join side by side, "$a$b" (870)
 : D- ( a b --- c )   BOTH# IF 2DUP 2DUP - 1+ 2 PICK XOR >R XOR R> AND 0< IF 1 D-ARITH EXIT THEN - 1+ EXIT THEN  1 D-ARITH ;
-: SMALL? ( a --- f )   2147483648 + 4294967296 U< ;               \ tagged, under 2^30 either way
+4 CELLS 1- CONSTANT HALF     \ of a cell's bits, less one
+: SMALL? ( a --- f )   [ 1 HALF LSHIFT ] LITERAL +  [ 2 HALF LSHIFT ] LITERAL U< ;      \ tagged, and two such multiply in a cell
 : D* ( a b --- c )   BOTH# IF OVER SMALL? OVER SMALL? AND IF >R 2/ R> 1- * 1+ EXIT THEN THEN  2 D-ARITH ;
 : D/ ( a b --- c )   3 D-ARITH ;
 : D% ( a b --- c )   4 D-ARITH ;
@@ -84,7 +92,8 @@ CREATE TRUE-BOX K-BOOL , -1 ,   CREATE FALSE-BOX K-BOOL , 0 ,      \ outside the
 : D-CLASS ( item --- c )   D-KIND ;
 DEFER D-ENV-MAP ( --- item )   \ ENV>MAP, below: $env compared as the map it is (973)
 : D== ( a b --- c )
-  BOTH# IF = D-BOOL EXIT THEN  2DUP = IF 2DROP TRUE-BOX EXIT THEN  D-NUMERIC SWAP D-NUMERIC SWAP  BOTH# IF = D-BOOL EXIT THEN
+  BOTH# IF = D-BOOL EXIT THEN  2DUP = IF 2DROP TRUE-BOX EXIT THEN
+  D-NUMERIC? DROP SWAP D-NUMERIC? DROP SWAP  BOTH# IF = D-BOOL EXIT THEN    \ digits past a cell are a text here (1012): an id
   OVER 0= OVER 0= OR IF 2DROP FALSE-BOX EXIT THEN
   OVER ENV-BOX = IF SWAP DROP D-ENV-MAP SWAP THEN  DUP ENV-BOX = IF DROP D-ENV-MAP THEN
   OVER D-CLASS OVER D-CLASS <> IF 2DROP FALSE-BOX EXIT THEN

@@ -12,10 +12,11 @@ operations - `$l :co` TAB, `$l :count` - those of the kind the variable holds.
     bin/cm script.cm [args...]      run a script; $args holds the arguments
     bin/cm                          the prompt: a line at a time, variables and functions kept
     #!/usr/bin/env cm               a script that starts so runs as itself, bin/ on PATH
-    bin/cm file.4                   a file not ending .cm, nor starting #!: Forth, in rill3's own image
+    bin/cm file.4                   a file ending .4: Forth, in rill3's own image
 
-`make rill3-native` builds the same as one native x86-64 file, `./rill3-native script.cm` - its scripts
-compiled to native code too; lib/ is on `$env[RILL3_PATH]` only by bin/cm.
+`make` builds it as one file too, `./rill3 script.cm`, which can be copied anywhere (a script read from a
+pipe, `./rill3 /dev/stdin`, is as good as a file); `make rill3-native` builds one native x86-64 file,
+`./rill3-native`, its scripts compiled to native code. lib/ is on `$env[RILL3_PATH]` only by bin/cm.
 
 ## How a command runs
 
@@ -64,8 +65,8 @@ an eleventh.
    that name. A value with `:name` after it does that operation - `$l :count`, `$m :has k`, `$l :set 0 x`;
    without, it is invoked: a block called, a text the program it names, a list a command line, a boolean
    a status. A word with a `/` in it is a program's path, never a builtin's or a function's name.
-5. Values are texts, whole 64-bit numbers, booleans, lists, maps and blocks; a value is one word,
-   never split or globbed - `@` spreads a list into words.
+5. Values are texts, whole numbers (64-bit; 32-bit on a 32-bit machine), booleans, lists, maps and blocks;
+   a value is one word, never split or globbed - `@` spreads a list into words.
 6. `$(cmd)` is the text cmd printed, `@(cmd)` its values one by one, `$(( ))` arithmetic and
    comparison.
 7. `var` makes a variable in its block, `set` gives one another value; a block sees the variables
@@ -122,8 +123,9 @@ after a `\` that is a word of its own at a line's end:
     # text number text bool list map block
 
 Numbers are whole, 64-bit - -9223372036854775808 to 9223372036854775807, past which arithmetic is an
-error; wherever one is wanted - `$(( ))`, an index, `range`, `:slice`, `exit` - a
-text that reads as one does, as `$(f)` gives a function's number back. Lists and maps are held by reference: two variables can hold one list.
+error; on a 32-bit machine they are 32-bit, -2147483648 to 2147483647. Wherever one is wanted - `$(( ))`,
+an index, `range`, `:slice`, `exit` - a text that reads as one does, as `$(f)` gives a function's number
+back. Lists and maps are held by reference: two variables can hold one list.
 `$l[-1]` is a list's last item, `$t[-1]` a text's last character; past either end an index is an error,
 where a slice stops at the ends. An index may follow any value written in one word - a list or map, a
 text, a capture - as it follows a variable; `@(cmd)[k]` is the k-th of cmd's values, spread if a list:
@@ -410,7 +412,7 @@ cat` fails, and `f | cat || echo failed` sees f fail. `&` starts a pipeline of p
 | `echo words...` | write the words' printed forms, a blank between, a newline after - no options: `printf` for those |
 | `if c {..} elif c {..} else {..}`, `while c {..}`, `for x values... {..}` | control - with no block run, status 0 |
 | `case value { patterns... {..} }` | the first arm with a pattern the value's text matches; none, status 0 |
-| `var name {|params| ..}`, `return [n]`, `break`, `continue` | functions and loops |
+| `var name {|params| ..}`, `return [n]`, `break`, `continue` | functions - 32 parameters at most - and loops |
 | `range n` | 0 to n-1, put one by one; none when n is 0 or less |
 | `each name {..}` | a loop over the input: a stage's values, or stdin's lines - `each line { .. } < file` |
 | `kind v` | text, number, bool, list, map or block |

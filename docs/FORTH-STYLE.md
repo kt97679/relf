@@ -514,11 +514,13 @@ board, after four hundred iterations on x86-64 alone.
   ```
 
   (Iteration 401)
-- **A shift by the cell width or more is undefined.** The engine's
-  `LSHIFT` and `RSHIFT` are C shifts. `x 32 RSHIFT` on a 4-byte cell is
-  not 0; in practice it was `x`, and the cross-compiler filled the high
+- **A shift takes its count modulo the cell's bits.** `x 32 RSHIFT` on a
+  4-byte cell is not 0 but `x`, and the cross-compiler filled the high
   half of 8-byte fields with copies of the low half. Guard any shift
-  whose count can reach the width. (Iteration 403)
+  whose count can reach the width, and write a count that depends on the
+  width from `CELLS`: `8 CELLS 3 -`, never 61. (Iterations 403, 1012; C
+  leaves such a shift undefined and ARM's answer was 0 until 1012, when
+  the engine was given the mask.)
 - **A literal the host cannot hold wraps, silently.** On a 4-byte host
   `4294967296` reads as 0 and `2147483648` as its negative, with no
   error. Target source must not contain a literal of 2^31 or more:

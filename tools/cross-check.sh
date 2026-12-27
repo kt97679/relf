@@ -3,8 +3,8 @@
 # (engine/cv8.c, engine/rt-linux.c) compiled for 32-bit ARM, in Thumb-2 and
 # in A32, for AArch64 and for RISC-V 64, made a shell of its own with the
 # same images x86 runs, and tests/shell/run-lines run on each under
-# qemu-user (Iteration 1008); --all runs the shell's whole suite, an hour
-# or so. A machine whose compiler or emulator is missing is skipped. On
+# qemu-user (Iteration 1008), then rill3's suite on the bare engine (1012);
+# --all runs the shell's whole suite, an hour or so. A machine whose compiler or emulator is missing is skipped. On
 # Debian and Ubuntu the four are
 #   apt install qemu-user gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu \
 #       gcc-riscv64-linux-gnu        (and libc6-dev-*-cross, their headers)
@@ -33,6 +33,11 @@ while read -r name cc emulator image own; do
     chmod +x "$work/$name.sh"
     out=$(THIS_SH=$work/$name.sh "tests/shell/$suite" 2>&1 < /dev/null) || { failed=1; echo "$out" | grep -v ' 0 failed'; }
     echo "cross: $name, an engine of $(wc -c < "$work/$name") bytes: $(echo "$out" | tail -1)"
+    printf '#!/bin/sh\nexec %s %s "$@"\n' "$(command -v "$emulator")" "$work/$name" > "$work/$name.engine"
+    chmod +x "$work/$name.engine"
+    case $image in *32*) w=32 ;; *) w=64 ;; esac
+    out=$(CM_ENGINE=$work/$name.engine CM_BUILDER=./relf$w CM_WIDTH=$w sh tests/cm/run 2>&1 < /dev/null) || { failed=1; echo "$out" | head -40; }
+    echo "cross: $name, rill3: $(echo "$out" | tail -1)"
 done <<'LIST'
 armv7-thumb arm-linux-gnueabihf-gcc qemu-arm kernel32-shell.img -mthumb -D_FILE_OFFSET_BITS=64 -U_TIME_BITS
 armv7-arm arm-linux-gnueabihf-gcc qemu-arm kernel32-shell.img -marm -D_FILE_OFFSET_BITS=64 -U_TIME_BITS

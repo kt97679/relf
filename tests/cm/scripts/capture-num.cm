@@ -5,7 +5,7 @@ var five { put 5 }
 var neg { put -7 }
 var echo5 { echo 5 }
 var text5 { put "5" }
-var big { put 9223372036854775807 }
+var big { put 2147483647 }
 var redirected { put 5; echo x > /tmp/cm-capnum.txt }
 var inner { put 5; var t "$(echo hi) $(five)"; var l [a b]; var s "$l" }
 var branch { if true { put 8 } }

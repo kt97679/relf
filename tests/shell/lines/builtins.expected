@@ -1430,3 +1430,21 @@ shell: cd: ./no/../d: no such directory
 0 d
 /
 status 0
+> trap 'echo t' USR1; (sleep 0.3; kill -USR1 $$; sleep 0.3) & wait; echo $?; wait; echo $?
+t
+138
+0
+status 0
+> trap 'echo t' USR1; (sleep 0.2; kill -USR1 $$) & (sleep 0.6; exit 3) & wait; echo $?; wait; echo $?; wait; echo $?
+t
+138
+0
+0
+status 0
+> trap '' USR1; (sleep 0.2; kill -USR1 $$; sleep 0.2) & wait; echo $?; (exit 5) & wait; echo $?
+0
+0
+status 0
+> trap 'echo x; exit 7' TERM; (sleep 0.2; kill $$) & sleep 0.5 & wait; echo not here
+x
+status 7

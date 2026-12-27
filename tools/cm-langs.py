@@ -4,7 +4,8 @@
 tools/cm-bench.py measures rill3 against itself, on loops of arithmetic and calls. This asks what a script does: lines
 read, words counted in a map, records, lists that grow, texts made and printed. Each program is written the plain way in
 both languages, must print the same in both, and runs on the C engine and as native code (./rill3-native): CPU time of
-the whole run, starting and compiling included, the best of ROUNDS (3). What it found first: a line read a byte at a
+the whole run, starting and compiling included, the best of ROUNDS (3). CM_ENGINE=relf32 runs it on
+4-byte cells, as a 32-bit machine does by itself. What it found first: a line read a byte at a
 time, 1.29 s for 100,000 where Python takes 0.03; a text's characters counted a byte at a time; a stage's input
 written to its file in two calls a line.
 """
@@ -60,7 +61,7 @@ var c 0; var i 2
 while $(( $i < $n )) {
     if $(( $s[$i] == 1 )) {
         set c $(( $c + 1 ))
-        var j $(( $i * $i ))
+        var j $(( $i * 2 ))
         while $(( $j < $n )) { $s :set $j 0; set j $(( $j + $i )) }
     }
     set i $(( $i + 1 ))
@@ -73,7 +74,7 @@ c = 0; i = 2
 while i < n:
     if s[i] == 1:
         c += 1
-        j = i * i
+        j = i * 2
         while j < n: s[j] = 0; j += i
     i += 1
 print(c)
@@ -128,9 +129,10 @@ def run(argv):
         best = min(best, b.ru_utime + b.ru_stime - a.ru_utime - a.ru_stime)
     return best, r.stdout + r.stderr
 
-engines = [[os.path.join(ROOT, 'relf64'), os.path.join(ROOT, 'kernel64-cm.img')]]
+eng = os.environ.get('CM_ENGINE') or ('relf64' if os.path.exists(os.path.join(ROOT, 'relf64')) else 'relf32')   # 32: 1012
+engines = [[os.path.join(ROOT, eng), os.path.join(ROOT, 'kernel%s-cm.img' % ('32' if '32' in os.path.basename(eng) else '64'))]]
 native = os.path.join(ROOT, 'rill3-native')
-if os.path.exists(native): engines.append([native])
+if os.path.exists(native) and '32' not in os.path.basename(eng): engines.append([native])
 bad = 0
 with tempfile.TemporaryDirectory(prefix='relf-langs-') as d:
     os.chdir(d)
@@ -139,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix='relf-langs-') as d:
         for _ in range(20000): f.write(' '.join('w%d' % r.randrange(5000) for _ in range(10)) + '\n')
     with open('lines.txt', 'w') as f:
         for i in range(100000): f.write('line number %d of the file\n' % i)
-    print('%-18s %8s %9s %8s   seconds' % ('', 'Python', 'bytecode', 'native'))
+    print('%-18s %8s %9s %8s   seconds' % ('', 'Python', 'bytecode', 'native' if len(engines) > 1 else ''))
     for name, (rill, py) in PROGRAMS.items():
         open('p.cm', 'w').write(rill.lstrip()); open('p.py', 'w').write(py)
         t, want = run([sys.executable, 'p.py'])

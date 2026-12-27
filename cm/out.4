@@ -5,9 +5,10 @@
 
 \ ---- the printed form: lists [a b], maps [k: v  k2: v2], [:] when empty, blocks <block> ----
 DEFER SHOW ( item --- )
-CREATE QMASK -2882295145812721665 , -5188146765764755456 ,   \ a bit each, 0 to 127 (975), for the characters that end a
-  \ plain word or are not taken in one: blanks and control characters, " ' ` [ ] { } ( ) $ ; | & < > * ?
-: QCHAR? ( c --- f )   DUP 127 > IF DROP 0 EXIT THEN  DUP 6 RSHIFT CELLS QMASK + @ SWAP 63 AND RSHIFT 1 AND ;
+CREATE QMASK 255 C, 255 C, 255 C, 255 C, 213 C, 7 C, 0 C, 216 C, 0 C, 0 C, 0 C, 40 C, 1 C, 0 C, 0 C, 184 C,   \ a bit each, 0 to
+  \ 127 (975), for the characters that end a plain word or are not taken in one: blanks and control characters, " ' ` [ ]
+  \ { } ( ) $ ; | & < > * ?
+: QCHAR? ( c --- f )   DUP 127 > IF DROP 0 EXIT THEN  DUP 3 RSHIFT QMASK + C@ SWAP 7 AND RSHIFT 1 AND ;
 : QUOTE-KEY? ( c-addr u --- f )   \ a text that would not read back as one plain word - a map's key, its : after it
   DUP 0= IF 2DROP -1 EXIT THEN
   OVER C@ DUP [CHAR] # = SWAP [CHAR] @ = OR IF 2DROP -1 EXIT THEN     \ # a comment, @ a spread

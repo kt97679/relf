@@ -1192,8 +1192,11 @@ L_ult: tos = -(UNS64)(NOS < tos); dsp += CELL_BYTES; NEXT();
 L_lt: tos = -(UNS64)((INT64)NOS < (INT64)tos); dsp += CELL_BYTES; NEXT();
 L_plus: tos += NOS; dsp += CELL_BYTES; NEXT();
 L_negate: tos = -tos; NEXT();
-L_lshift: tos = NOS << tos; dsp += CELL_BYTES; NEXT();
-L_rshift: tos = NOS >> tos; dsp += CELL_BYTES; NEXT();
+/*  A count past a cell's bits is taken modulo them, as x86's, AArch64's and
+    RISC-V's own shifts take it, at no cost there: C leaves it undefined, and
+    32-bit ARM gave 0 where the others did not (Iteration 1012).  */
+L_lshift: tos = NOS << (tos & (8 * CELL_BYTES - 1)); dsp += CELL_BYTES; NEXT();
+L_rshift: tos = NOS >> (tos & (8 * CELL_BYTES - 1)); dsp += CELL_BYTES; NEXT();
 L_ummult: SPILL();  /* um*     */ umul(&DS0, &DS1); FILLNEXT();
 L_umdiv: SPILL();   /* um/mod  */ udiv(&DS0, &DS1, &DS2); dsp += CELL_BYTES; FILLNEXT();
 L_dplus: SPILL();   /* d+      */

@@ -6,7 +6,11 @@
 # and the prompt's sessions (tests/cm/prompt/*.in, piped). Besides: the Forth lint,
 # the syntax features' table, and no word of the runtime unreached (tools/cm-reach.py). RILL_GC_STRESS=1 runs it all with a collection at every safe point.
 cd "$(dirname "$0")/../.." || exit 2
-E=${CM_ENGINE:-./relf64}   # the engine (923): ./relf64, or ./relfasm64 - the verify runs both
+E=${CM_ENGINE:-./relf64}   # the engine (923): ./relf64, or ./relfasm64 - the verify runs both - or ./relf32, 4-byte cells (1012)
+case $E in /*) ;; *) E=$PWD/${E#./} ;; esac
+case ${CM_WIDTH:-${E##*/}} in *32*) W=32 ;; *) W=64 ;; esac
+# what a test must print, NAME.expected - or NAME.expected32 beside it, where a number past 32 bits makes the difference
+want() { if [ $W = 32 ] && [ -f "$1.expected32" ]; then echo "$1.expected32"; else echo "$1.expected"; fi; }
 python3 tools/rill-forth-lint.py > /dev/null || { python3 tools/rill-forth-lint.py; echo 'FAIL rill-forth-lint'; exit 1; }   # 742
 pass=0 fail=0
 if python3 tools/syntax-space.py 1000 > /tmp/cm-out.$$ 2>&1; then pass=$((pass + 1))   # the syntax features' table (864)
@@ -17,33 +21,34 @@ if python3 tools/reference-check.py > /tmp/cm-out.$$ 2>&1; then pass=$((pass + 1
 else fail=$((fail + 1)); echo "FAIL tools/reference-check.py"; cat /tmp/cm-out.$$; fi
 if python3 tools/reference-check.py docs/TUTORIAL.md tests/cm/scripts/tutorial.cm > /tmp/cm-out.$$ 2>&1; then pass=$((pass + 1))   # the tutorial's (932)
 else fail=$((fail + 1)); echo "FAIL tools/reference-check.py docs/TUTORIAL.md"; cat /tmp/cm-out.$$; fi
-if sh tools/build-cm-image.sh "${CM_BUILDER:-$E}" forth/kernel64.img /tmp/cm.$$.img > /dev/null 2>&1; then
+if sh tools/build-cm-image.sh "${CM_BUILDER:-$E}" forth/kernel$W.img /tmp/cm.$$.img > /dev/null 2>&1; then
     for t in tests/cm/*.4; do                                           # the runtime, driven from Forth (855-857)
         printf 'S" %s" INCLUDED\n' "$t" > /tmp/cm-run.$$.4
         timeout 60 "$E" /tmp/cm.$$.img /tmp/cm-run.$$.4 2>&1 | tr -d '\r' > /tmp/cm-out.$$
-        if cmp -s /tmp/cm-out.$$ "${t%.4}.expected"; then pass=$((pass + 1))
-        else fail=$((fail + 1)); echo "FAIL $t"; diff "${t%.4}.expected" /tmp/cm-out.$$ | head -5; fi
+        if cmp -s /tmp/cm-out.$$ "$(want "${t%.4}")"; then pass=$((pass + 1))
+        else fail=$((fail + 1)); echo "FAIL $t"; diff "$(want "${t%.4}")" /tmp/cm-out.$$ | head -5; fi
     done
     for t in tests/cm/scripts/*.cm; do                                  # the scripts (858-)
         n=$(sed -n '1s/^# repeat \([0-9]*\).*/\1/p' "$t"); n=${n:-1}    # (950) a fault that hangs on where memory
         while [ "$n" -gt 0 ]; do                                        # lies shows in some runs only: run again
             { timeout 60 "$E" /tmp/cm.$$.img "$t" 2>&1; echo "status $?"; } > /tmp/cm-out.$$   # no \r stripped (883)
-            cmp -s /tmp/cm-out.$$ "${t%.cm}.expected" || break; n=$((n - 1))
+            cmp -s /tmp/cm-out.$$ "$(want "${t%.cm}")" || break; n=$((n - 1))
         done
         if [ "$n" = 0 ]; then pass=$((pass + 1))
-        else fail=$((fail + 1)); echo "FAIL $t"; diff "${t%.cm}.expected" /tmp/cm-out.$$ | head -5; fi
+        else fail=$((fail + 1)); echo "FAIL $t"; diff "$(want "${t%.cm}")" /tmp/cm-out.$$ | head -5; fi
     done
     for t in tests/cm/prompt/*.in; do                                   # the prompt (869): a session's lines, piped
         { timeout 60 "$E" /tmp/cm.$$.img < "$t" 2>&1; echo "status $?"; } > /tmp/cm-out.$$
-        if cmp -s /tmp/cm-out.$$ "${t%.in}.expected"; then pass=$((pass + 1))
-        else fail=$((fail + 1)); echo "FAIL $t"; diff "${t%.in}.expected" /tmp/cm-out.$$ | head -5; fi
+        if cmp -s /tmp/cm-out.$$ "$(want "${t%.in}")"; then pass=$((pass + 1))
+        else fail=$((fail + 1)); echo "FAIL $t"; diff "$(want "${t%.in}")" /tmp/cm-out.$$ | head -5; fi
     done
     for t in tests/cm/lines/*.txt; do                                   # errors, a script a line (1008)
-        case $E in /*) e=$E ;; *) e=$PWD/$E ;; esac
-        sh tests/each-line "$t" "$e" /tmp/cm.$$.img > /tmp/cm-out.$$ 2>&1
-        if cmp -s /tmp/cm-out.$$ "${t%.txt}.expected"; then pass=$((pass + 1))
-        else fail=$((fail + 1)); echo "FAIL $t"; diff "${t%.txt}.expected" /tmp/cm-out.$$ | head -5; fi
+        sh tests/each-line "$t" "$E" /tmp/cm.$$.img > /tmp/cm-out.$$ 2>&1
+        if cmp -s /tmp/cm-out.$$ "$(want "${t%.txt}")"; then pass=$((pass + 1))
+        else fail=$((fail + 1)); echo "FAIL $t"; diff "$(want "${t%.txt}")" /tmp/cm-out.$$ | head -5; fi
     done
+    if sh tests/cm/how-run "$E" /tmp/cm.$$.img 2>&1 < /dev/null | cmp -s - tests/cm/how-run.expected; then pass=$((pass + 1))   # a script by name, from a pipe (1012)
+    else fail=$((fail + 1)); echo "FAIL tests/cm/how-run"; sh tests/cm/how-run "$E" /tmp/cm.$$.img 2>&1 | diff tests/cm/how-run.expected - | head -5; fi
     if python3 tools/cm-tab-check.py /tmp/cm.$$.img > /tmp/cm-out.$$ 2>&1; then pass=$((pass + 1))    # TAB at the prompt, in a terminal (911) - on the image built here (933)
     else fail=$((fail + 1)); echo "FAIL tools/cm-tab-check.py"; cat /tmp/cm-out.$$; fi
 else fail=$((fail + 1)); echo "FAIL tools/build-cm-image.sh"; fi

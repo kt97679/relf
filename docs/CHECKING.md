@@ -95,8 +95,9 @@ the targets that run each alone.
    docs/TUTORIAL.md found in `reference.cm` and `tutorial.cm`
    (`tools/reference-check.py`), the Forth lint and no runtime word
    unreached (`tools/cm-reach.py`). `make verify` runs it on relf64, on
-   relfasm64 (`CM_ENGINE=./relfasm64`) and with busybox's programs in place
-   of GNU's, where busybox is; `RILL_GC_STRESS=1` collects at every safe point; `make
+   relfasm64 (`CM_ENGINE=./relfasm64`), on relf32 (`CM_ENGINE=./relf32`, 1012:
+   where a 32-bit number makes the answer another one, `NAME.expected32` has it)
+   and with busybox's programs in place of GNU's, where busybox is; `RILL_GC_STRESS=1` collects at every safe point; `make
    rill3-native` then `sh tests/cm/run-native` runs its loops by the one
    native executable. Its fuzzer, `tools/cm-fuzz.py`, runs mutated scripts
    and prompt sessions on the three engines and wants the same output,
@@ -243,7 +244,8 @@ shell image appended (Iteration 506). On a 64-bit machine it builds
 
 Without the board, `make cross` (`tools/cross-check.sh`, 1008) compiles
 the engine for 32-bit ARM, AArch64 and RISC-V 64 and runs the shell's
-line tests on each under qemu-user, where the cross compilers are.
+line tests and rill3's suite (1012) on each under qemu-user, where the
+cross compilers are.
 
 One thing that build cannot do: hold a limit or a size that needs more
 than 32 bits. `ulimit -l` on a machine with more than 2 GB of lockable

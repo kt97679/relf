@@ -3,7 +3,12 @@
 # 1008) - with -s by COMMAND -s p1 'p 2', the script its standard input (1009). For rill3 (tests/cm/lines) and for the
 # shell (tests/shell/lines): for errors above all, one a script ends with - said as it is read or as it runs. In a
 # line, ¶ is a newline. Blank lines and those beginning "## " are passed over. Printed: "> line", what the script
-# prints, and its status. The scripts run in an empty directory of their own, HOME the one above.
+# prints, and its status. The scripts run in an empty directory of their own, HOME the one above, and in an environment
+# of PATH, HOME and LC_ALL=C - and RILL_*, for rill3 - whoever runs this: a line that lists the exported variables had
+# printed the session's own, its text compared with that of the machine it was written on (1012).
+[ -n "${EACH_LINE-}" ] || exec env -i EACH_LINE=1 PATH="$PATH" LC_ALL=C TMPDIR="${TMPDIR:-/tmp}" \
+    RILL_GC_STRESS="${RILL_GC_STRESS-}" RILL3_PATH="${RILL3_PATH-}" sh "$0" "$@"
+unset EACH_LINE; [ -n "$RILL_GC_STRESS" ] || unset RILL_GC_STRESS; [ -n "$RILL3_PATH" ] || unset RILL3_PATH
 stdin=0; if [ "$1" = -s ]; then stdin=1; shift; fi
 f=$1; shift
 d=$(mktemp -d "${TMPDIR:-/tmp}/each-line.XXXXXX") || exit 2

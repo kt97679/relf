@@ -19,7 +19,7 @@ awk '/^\\ ---- completion: TAB ----/ {skip = 1} /^\\ ---- reverse incremental hi
     for f in forth/extend.4 forth/safety.4 forth/pool.4 forth/shadow.4 forth/save-system.4 $ssn rill/rt.4 "$tmp.widths.4" cm/edit-shim.4 "$tmp.edit.4" cm/values.4 cm/rt-cm.4 cm/out.4 cm/ctl.4 cm/case.4 cm/lib.4 cm/pipe.4 cm/ir.4 cm/cmc.4 cm/complete.4 cm/prompt.4; do
         printf 'S" %s" INCLUDED\n' "$f"
     done
-    printf ": CM-SUFFIX ( --- c-addr u )   S\" .cm\" ;  ' CM-COMPILE IS R-COMPILE  ' CM-SUFFIX IS R-SUFFIX  ' CM-REPL IS R-REPL-D\n"
+    printf "' CM-COMPILE IS R-COMPILE  ' CM-REPL IS R-REPL-D\n"
     printf "' R-BOOT SET-BOOT\nS\" %s\" SAVE-SYSTEM\nBYE\n" "$tmp"
 } | if [ -n "$native" ]; then "$engine"; else "$engine" "$kernel"; fi > "$tmp.log" 2>&1
 if [ ! -s "$tmp" ] || grep -qE 'Undefined word|[Uu]nderflow|[Oo]verflow|not unique|Incomplete control' "$tmp.log"; then

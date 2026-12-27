@@ -259,7 +259,10 @@ try:
             if st is not None and st not in STOPPED:
                 why = bad(st, o)
                 why = why + ' under RILL_GC_STRESS' if why else None
-                if not why and (st, o) != res[0]: why = 'DIFFER: RILL_GC_STRESS=1'
+                if not why and (st, o) != res[0]:                  # twice over (1012): `both | show`, two programs not
+                    a = [run(ENGINES[0][1], prompt) for _ in range(3)]     # found, says so in the order they end
+                    b = [run(ENGINES[0][1], prompt, gc=True, t=20) for _ in range(3)]
+                    if all(x == a[0] for x in a) and all(x == b[0] for x in b) and a[0] != b[0]: why = 'DIFFER: RILL_GC_STRESS=1'
         if not why and res and any(r != res[0] for r in res[1:]) and b'too deep' not in b''.join(r[1] for r in res):
             again = [run(c, prompt) for _, c in ENGINES]
             if all(run(c, prompt) == a for (_, c), a in zip(ENGINES, again)) and any(r != again[0] for r in again[1:]):

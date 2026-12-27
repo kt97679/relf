@@ -1,19 +1,20 @@
 #!/bin/sh
 # cm [script.cm [args...]]    run a rill3 script (docs/REFERENCE.md) - or, with none, its prompt;
 #                             a script that starts #!/usr/bin/env cm runs as itself
-# kernel64-cm.img is built first when it is missing or older than its sources.
+# The image of this machine's width is built first when it is missing or older than its sources.
 self=$0
 while [ -h "$self" ]; do
     link=$(readlink "$self")
     case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
 done
 root=$(cd "$(dirname "$self")/.." && pwd) || exit 2
-img=$root/kernel64-cm.img
+w=64; [ -x "$root/relf64" ] || w=32      # a 32-bit machine has no relf64 (1012)
+img=$root/kernel$w-cm.img
 for src in "$root"/cm/*.4 "$root/rill/rt.4" "$root/shell/edit.4"; do
     if [ ! "$img" -nt "$src" ]; then
-        sh "$root/tools/build-cm-image.sh" "$root/relf64" "$root/forth/kernel64.img" "$img" > /dev/null || exit 2
+        sh "$root/tools/build-cm-image.sh" "$root/relf$w" "$root/forth/kernel$w.img" "$img" > /dev/null || exit 2
         break
     fi
 done
 RILL3_PATH=${RILL3_PATH:+$RILL3_PATH:}$root/lib; export RILL3_PATH   # rill3's own library, last (927)
-exec "$root/relf64" "$img" "$@"
+exec "$root/relf$w" "$img" "$@"

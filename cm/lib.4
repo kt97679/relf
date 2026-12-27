@@ -111,7 +111,7 @@ VARIABLE RDK-CAP  RDK-MAX RDK-CAP !   ' RDK >BODY START @ - CONSTANT RDK'   \ gr
   DUP #ARGS 2 <> IF S" cm: match takes one pattern - quote it, or it is globbed" R-FAIL THEN
   DUP 0 ARGN D-TEXT SWAP 1 ARGN D-TEXT R-GLOB? 0= 1 AND STATUS ! ;
 : LINE-IN ( --- item -1 | 0 )   \ a line of stdin, any length, and none of what follows it, which is the next reader's:
-  PAD 0 1 WRITE DROP  TXT(                          \ a program's in the body, a second read's. None at the end (977)
+  TXT(                                              \ a program's in the body, a second read's. None at the end (977)
   BEGIN  4096 TB-ROOM  TB @ TB# @ + 4096 0 READ-RAW-LINE DROP          ( u any )
     OVER TB# +!  SWAP 4096 = OVER AND WHILE DROP REPEAT              \ a line longer than that: go on
   TB# @ OR IF )TXT -1 ELSE 0 THEN ;
@@ -308,15 +308,16 @@ VARIABLE TRAP-XT   ' TRAP-RUN TRAP-XT !XT
 \ by tools/gen-case.py: É from é, Ж from ж, Σ from σ and ς; a character with none, as it is; ß stays ß, as a
 \ simple mapping keeps a text's length in characters. A stray byte is itself, as count and slice have it
 VARIABLE C-CP  VARIABLE C-B
-: C-ENT ( i --- e )   CELLS C-B @ + @ ;
+: 32@ ( a --- u )   @ 4294967295 AND ;
+: C-ENT ( i --- range delta )   8 * C-B @ + DUP 32@ SWAP 4 + 32@ ;
 : CASE-OF ( cp tbl --- cp' )   \ the range whose start is the last at or before cp: its delta, if cp is in it
   SWAP C-CP !  DUP CELL+ C-B !  @  0 SWAP                                     ( lo hi )
-  BEGIN 2DUP < WHILE  2DUP + 2/  DUP C-ENT 2097151 AND C-CP @ > IF NIP ELSE 1+ ROT DROP SWAP THEN  REPEAT
-  DROP 1-  DUP 0< IF DROP C-CP @ EXIT THEN  C-ENT                               ( e )
-  DUP 2097151 AND  C-CP @ SWAP -                                              ( e off )
-  OVER 21 RSHIFT 2047 AND OVER < IF 2DROP C-CP @ EXIT THEN                    \ past its length
-  OVER 32 RSHIFT 1 AND IF DUP 1 AND IF 2DROP C-CP @ EXIT THEN THEN           \ every other point only
-  DROP 33 RSHIFT 524288 -  C-CP @ + ;
+  BEGIN 2DUP < WHILE  2DUP + 2/  DUP C-ENT DROP 2097151 AND C-CP @ > IF NIP ELSE 1+ ROT DROP SWAP THEN  REPEAT
+  DROP 1-  DUP 0< IF DROP C-CP @ EXIT THEN  C-ENT                               ( range delta )
+  OVER 2097151 AND  C-CP @ SWAP -                                             ( range delta off )
+  ROT 21 RSHIFT 2047 AND OVER < IF 2DROP C-CP @ EXIT THEN                     \ past its length
+  OVER AND 1 AND IF DROP C-CP @ EXIT THEN                                     \ every other point only
+  1 RSHIFT 524288 -  C-CP @ + ;
 : U-PUT ( cp --- )   \ its UTF-8 bytes, into the text being made (TXT-C)
   DUP 128 < IF TXT-C EXIT THEN
   DUP 2048 < IF DUP 6 RSHIFT 192 OR TXT-C 63 AND 128 OR TXT-C EXIT THEN

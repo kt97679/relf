@@ -22,6 +22,8 @@ kernel64-shell.img
 # bin/cm makes it again whenever a source is newer (871; Rill's image was
 # here before, 797-870).
 kernel64-cm.img
+kernel32-cm.img
+rill3
 kernel32-shell.img
 
 # The engines are build products - 40 KB of C through cc. They were

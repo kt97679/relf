@@ -68,7 +68,7 @@ help:
 	@echo '  shells         relfsh64, relfsh32 (engine and image, one file), relfsh'
 	@echo '  images         re-cross-compile the base images (see the header)'
 	@echo '  check-images   ... and only check they still reproduce'
-	@echo '  cm-image       kernel64-cm.img, rill3 (bin/cm runs it)'
+	@echo '  cm-image       rill3: its images, both widths, and rill3 itself, one file (bin/cm runs it too)'
 	@echo ''
 	@echo 'x86-64 only:'
 	@echo '  relfasm64      the assembly engine, assembled by relf from engine/relfasm64.4'
@@ -220,15 +220,22 @@ endif
 shell-images: $(NATIVE_SHELL_IMG) $(OTHER_SHELL_IMG)
 
 # rill3's image (933): built by `make` as the shell images are - bin/cm had built it only on first
-# use, so a fresh tree's verify found it missing (its size line, the TAB check). 64-bit hosts only.
+# use, so a fresh tree's verify found it missing (its size line, the TAB check). Both widths since 1012,
+# a whole number 32 bits wide on 4-byte cells; and rill3, one file as relfsh is, of the native pair.
 CM_SOURCES = $(wildcard cm/*.4) rill/rt.4 shell/edit.4 shell/shell.4 tools/build-cm-image.sh
 ifneq ($(HOSTBITS),32)
-cm-image: kernel64-cm.img
+cm-image: kernel64-cm.img kernel32-cm.img rill3
 kernel64-cm.img: relf64 forth/kernel64.img $(CM_SOURCES)
 	@sh tools/build-cm-image.sh ./relf64 forth/kernel64.img $@
+rill3: relf64 kernel64-cm.img tools/embed.sh
+	@sh tools/embed.sh ./relf64 kernel64-cm.img $@
 else
-cm-image:
+cm-image: kernel32-cm.img rill3
+rill3: relf32 kernel32-cm.img tools/embed.sh
+	@sh tools/embed.sh ./relf32 kernel32-cm.img $@
 endif
+kernel32-cm.img: relf32 forth/kernel32.img $(CM_SOURCES)
+	@LD_PRELOAD= sh tools/build-cm-image.sh ./relf32 forth/kernel32.img $@
 
 ifneq ($(HOSTBITS),32)
 kernel64-shell.img: relf64 forth/kernel64.img $(SHELL_SOURCES) tools/build-shell-image.sh
@@ -534,4 +541,4 @@ clean:
 	@rm -f rill3-native
 
 distclean: clean
-	@rm -f kernel64-shell.img kernel32-shell.img
+	@rm -f kernel64-shell.img kernel32-shell.img kernel64-cm.img kernel32-cm.img rill3

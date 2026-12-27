@@ -1,0 +1,19 @@
+> NAME.cm
+a [1 "b c"]
+> NAME
+a [1 "b c"]
+> #!
+a [1 "b c"]
+> NAME.4
+3 
+> a pipe
+status 0
+1000 [x]
+status 0
+> not there, a directory
+cm: cannot open nosuch.cm
+status 2
+cm: cannot open nosuch.4
+status 2
+cm: cannot open .
+status 2

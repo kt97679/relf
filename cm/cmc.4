@@ -147,9 +147,9 @@ VARIABLE IN-HD   CREATE ESC1 1 ALLOT                \ reading a here-document's 
 : OPR, ( n --- )   HERE-IN OVER N-OP N,  0 ?DO GET DROP LOOP ;      \ an operator of n characters, a leaf
 : OPR2? ( --- f )   0  12 0 DO  S" ==!=<=>=&&||" DROP I +  DUP C@ CUR =  SWAP 1+ C@ 1 PK =  AND OR  2 +LOOP ;
 : ONE-OF? ( c c-addr u --- f )   0 SWAP 0 ?DO  OVER I + C@ 3 PICK = OR  LOOP NIP NIP ;
-: A-DIGIT ( n c --- n' )   \ a digit more of a number in $(( )), checked (923): past 64 bits it had wrapped
-  [CHAR] 0 -  OVER 922337203685477580 >  2 PICK 922337203685477580 = 2 PICK 7 > AND  OR
-  IF S" a number past 64 bits" P-ERR THEN  SWAP 10 * + ;
+: A-DIGIT ( n c --- n' )   \ a digit more of a number in $(( )), checked (923): past a cell it had wrapped
+  [CHAR] 0 -  OVER [ MOST 10 / ] LITERAL >  2 PICK [ MOST 10 / ] LITERAL = 2 PICK 7 > AND  OR      \ 2^63-1 ends in 7, and 2^31-1
+  IF [ 1 CELLS 8 = ] LITERAL IF S" a number past 64 bits" ELSE S" a number past 32 bits" THEN P-ERR THEN  SWAP 10 * + ;
 : ARITH-P' ( --- )   \ (( )): numbers, $values and operators in a N-AR - ended by )) outside any ( )
   IN-LINE @ DUP >R 0 N-AR N,  0
   BEGIN  BEGIN CUR -1 BLANK? WHILE GET DROP REPEAT
@@ -169,7 +169,7 @@ VARIABLE BARE                                      \ the word read so far: plain
 : NUM? ( c-addr u --- n f )   \ the text -?[0-9]+: its value and true
   OVER C@ [CHAR] - = >R  R@ IF 1 /STRING THEN  R> ROT ROT
   DUP 0= IF DROP 2DROP 0 0 EXIT THEN
-  DUP 18 > IF DROP 2DROP 0 0 EXIT THEN          \ a number as written (915): 01, -0 and 20 digits stay texts -
+  DUP SAFE-DIGITS > IF DROP 2DROP 0 0 EXIT THEN \ a number as written (915): 01, -0 and 20 digits stay texts -
   OVER C@ [CHAR] 0 = OVER 1 > 3 PICK OR AND IF DROP 2DROP 0 0 EXIT THEN   \ 01 had become 1, 20 digits wrapped
   0 SWAP 0 DO  OVER I + C@ DUP DIG? 0= IF DROP 2DROP DROP 0 0 UNLOOP EXIT THEN  [CHAR] 0 - SWAP 10 * +  LOOP
   NIP SWAP IF NEGATE THEN -1 ;
@@ -305,15 +305,12 @@ VARIABLE SFL-A  VARIABLE SFL-U
   OVER C@ [CHAR] / = IF EXIT THEN                                           \ / not there, $RILL3_PATH's (924)
   2DUP [CHAR] / SCAN NIP >R  2DUP SF-CUR @ SF$ DIR$ 2SWAP CAT                ( c u path pu )
   R> 0= IF 2DUP SF-THERE? 0= IF 2OVER SF-LIB DUP IF 2SWAP 2DROP 2SWAP 2DROP EXIT THEN 2DROP THEN THEN  2SWAP 2DROP ;
-: SF-READ ( c-addr u --- addr len -1 | 0 )   \ a whole file, into the heap
-  R/O OPEN-FILE IF DROP 0 EXIT THEN  >R
-  R@ FILE-SIZE THROW DROP  DUP ALLOCATE THROW  DUP ROT R@ READ-FILE THROW  R> CLOSE-FILE DROP -1 ;
 : HEAP$ ( c-addr u --- c-addr2 u )   DUP >R DUP ALLOCATE THROW DUP >R SWAP MOVE R> R> ;   \ a name kept past this compile
 : SF-PUSH ( c-addr u --- )   \ the reader below kept; the file read from its start, its lines the next free
   SF-N @ SF-LINE0 @ ?DO  2DUP I SF$ COMPARE 0= IF 2DROP UNLOOP EXIT THEN  LOOP   \ sourced already: nothing more (924) -
                                                                          \ at the prompt, this line's: a later line reloads
   SF-ROOM
-  2DUP SF-READ 0= IF S" source cannot open" 2SWAP ++ G-ERR THEN      ( name len text tlen )
+  2DUP R-SLURP? 0= IF S" source cannot open" 2SWAP ++ G-ERR THEN      ( name len text tlen )
   DUP SF-SEEN +!  SF-SEEN @ SF-MORE @ > IF  SF-SEEN @ SF-MORE !  DROP FREE DROP 2DROP -4106 THROW  THEN
   SF-SP @ 5 * CELLS SF-STACK +  IN-TEXT @ OVER !  IN-LEN @ OVER CELL+ !  IN-POS @ OVER 2 CELLS + !
     IN-LINE @ OVER 3 CELLS + !  SF-CUR @ SWAP 4 CELLS + !  1 SF-SP +!
@@ -588,7 +585,7 @@ VARIABLE AP                                        \ the next of (( ))'s nodes
 : A-TAKE ( --- c-addr u )   S" D" S| AP @ @A AP @ @B CAT T-NAMED  AP @ N+ AP ! ;   \ the operator taken: D and it
 DEFER A-OR ( --- c-addr u )
 : NUM-CODE ( p --- c-addr u )   \ a number: a cell, or boxed from 2^61 up (923)
-  @A DUP T# ROT  1 61 LSHIFT DUP NEGATE 1+ SWAP WITHIN IF T" D-NUM" ELSE T" N>ITEM-D" THEN ++ ;
+  @A DUP T# ROT  1 [ 8 CELLS 3 - ] LITERAL LSHIFT DUP NEGATE 1+ SWAP WITHIN IF T" D-NUM" ELSE T" N>ITEM-D" THEN ++ ;
 : A-PRIM ( --- c-addr u )
   AP @ DUP @ 0= IF S" (( )) ends too soon" G-ERR THEN  DUP NSKIP AP !
   DUP @ N-NM = IF NUM-CODE EXIT THEN
@@ -642,6 +639,7 @@ VARIABLE SCAN-BK
   ND0 @ BEGIN DUP NDP @ U< WHILE DUP @ N-BK = OVER @B 0= AND IF DUP SCAN-BLOCK THEN N+ REPEAT DROP ;
 : PARAMS ( node --- node' mask )   \ a block's or def's parameters declared, the bits of those a block captures
   0 0 ROT BEGIN DUP @ N-TX = WHILE
+    OVER 32 = IF S" a block takes 32 parameters at most" G-ERR THEN        \ a bit of a 32-bit cell each (1012)
     DUP @A OVER @B 2DUP CAPTURED? DUP >R DECLARE DROP
     R> IF ROT 1 3 PICK LSHIFT OR ROT ROT THEN  SWAP 1+ SWAP  N+ REPEAT  NIP SWAP ;
 : BLOCK-CODE ( bk --- c-addr u )   \ a block: a word with a frame of its own - made, with its captures

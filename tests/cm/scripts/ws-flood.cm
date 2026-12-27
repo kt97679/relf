@@ -4,7 +4,7 @@
 var w 60
 var h 40
 var seed 2026
-var rnd { set seed $(( ($seed * 1103515245 + 12345) % 2147483648 )); put $(( $seed / 65536 )) }
+var rnd { set seed $(( ($seed * 75 + 74) % 65537 )); put $seed }
 var grid []
 for y @(range $h) {
     var row []

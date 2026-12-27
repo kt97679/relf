@@ -156,12 +156,15 @@ fi
 # HOME is /root. That one passed here for 395 iterations and failed the
 # first time anyone else ran it. This runs the whole suite again with a
 # HOME, USER and PATH that are not this machine's, and requires the same
-# result (Iteration 395).
+# result (Iteration 395) - in an environment of those few and one odd
+# variable, nothing of the caller's (1012: 1011's list of exported names
+# had held this machine's, and a HOME of another name did not show it).
 # ------------------------------------------------------------------
 if [ -x ./relfsh ]; then
     here=$(cd tests/shell && THIS_SH="$PWD/../../relfsh" sh ./run-all 2>&1 | tail -1)
-    there=$(cd tests/shell && HOME=/home/nobody-at-all USER=nobody LOGNAME=nobody \
-            TERM=dumb THIS_SH="$PWD/../../relfsh" sh ./run-all 2>&1 | tail -1)
+    there=$(cd tests/shell && env -i PATH="$PATH" HOME=/home/nobody-at-all USER=nobody LOGNAME=nobody \
+            TERM=dumb TMPDIR="${TMPDIR:-/tmp}" 'NODD=a
+export N=1; b' THIS_SH="$PWD/../../relfsh" sh ./run-all 2>&1 | tail -1)
     if [ "$here" = "$there" ]; then
         ok "tests/shell reads the same in a foreign environment"
     else

@@ -618,8 +618,8 @@ fi
 # ---------------------------------------------------------------
 # 3d. The command model (871): its suite, tests/cm/run, on an image it
 #     builds itself - the language's, Rill's and Rill 2's retired with
-#     their suite and oracle (819-870). relf64 only: `skipped` where it
-#     is not built (a 32-bit host).
+#     their suite and oracle (819-870); `skipped` where relf64 is not
+#     built (a 32-bit host, which has cm-32's rows).
 # ---------------------------------------------------------------
 echo "== the command model =="
 if [ -x ./relf64 ]; then
@@ -636,6 +636,14 @@ if [ -x ./relfasm64 ]; then
     emit cm-asm:failed "$(echo "$R" | sed -n 's/^\([0-9]*\) passed, \([0-9]*\) failed.*/\2/p')"
 else
     for k in cm-asm:passed cm-asm:failed; do emit "$k" skipped; done
+fi
+# and on 4-byte cells (1012): numbers are 32 bits wide there, and the runtime counted a cell as eight bytes in ten places
+if [ -x ./relf32 ]; then
+    R=$(CM_ENGINE=./relf32 sh tests/cm/run < /dev/null 2>&1 | tail -1)
+    emit cm-32:passed "$(echo "$R" | sed -n 's/^\([0-9]*\) passed, \([0-9]*\) failed.*/\1/p')"
+    emit cm-32:failed "$(echo "$R" | sed -n 's/^\([0-9]*\) passed, \([0-9]*\) failed.*/\2/p')"
+else
+    for k in cm-32:passed cm-32:failed; do emit "$k" skipped; done
 fi
 # and with busybox's tools in place of GNU's (925): the scripts must not lean on one set of programs
 if command -v busybox >/dev/null 2>&1 && [ -x ./relf64 ]; then

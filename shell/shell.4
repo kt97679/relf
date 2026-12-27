@@ -3177,18 +3177,18 @@ DEFER JOB-MARK-DONE-CALL   ( pid raw --- )   \ the job table is below
   \ for all of them. A shell with no children at all is not an error.
   S" " OPTIONS 0= IF EXIT THEN  0 LAST-STATUS !
   ARGC @ 1 > IF  ARGC @ 1 ?DO I WAIT-ONE IF LEAVE THEN LOOP EXIT THEN
+  \ A signal that has a trap ends it, 128+n, whether waiting was broken off by it or a child came to its end at the
+  \ same moment, as it does wait PID (447); it was 0, after every child, until 1012 (XCU wait; busybox signal1, signal5)
   BEGIN
     -1 WAIT-JOB                                ( pid raw )
-    OVER 0< 0= WHILE
-    DUP 127 AND 127 = IF 2DROP EXIT THEN       \ stopped: it stays a job
-    DUP WAIT->STATUS LAST-STATUS !
-    JOB-MARK-DONE-CALL                         ( consumes pid and raw )
-  REPEAT
-  2DROP
-  \ `wait` with no operands waits for every child and yields 0 (XCU
-  \ wait); this reported the last child's status (Iteration 345).
-  0 LAST-STATUS !
-  ;   \ the job stays until the prompt reports it (Iteration 320)
+    OVER 0< IF 2DROP
+      WAIT-SIGNAL-CASE DUP 0= IF LAST-STATUS ! EXIT THEN              \ no child is left: 0 (XCU wait; 345)
+    ELSE
+      DUP 127 AND 127 = IF 2DROP EXIT THEN     \ stopped: it stays a job, till the prompt reports it (320)
+      JOB-MARK-DONE-CALL                       ( consumes pid and raw )
+      WAIT-SIGNAL-CASE
+    THEN
+  0< UNTIL ;
 
 
 \ ------------------------------------------------------------------

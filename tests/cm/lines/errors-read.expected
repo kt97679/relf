@@ -438,3 +438,6 @@ status 2
 > echo -n x
 cm: echo -n and -e are sh's - echo prints its words and a newline; printf '%s' text prints none (line 1)
 status 2
+> var f {|a b c d e f g h i j k l m n o p q r s t u v w x y z a1 b1 c1 d1 e1 f1 g1| echo $g1 }
+cm: a block takes 32 parameters at most (line 1)
+status 2
