@@ -326,6 +326,9 @@ emit matrix:known-failing "$(wc -l < tests/matrix/KNOWN-FAILING | tr -d ' ')"
 #     differential, shell and pty suites as relfsh64 does.
 # ---------------------------------------------------------------
 echo "== the assembly engine =="
+# a suite's failures with the lines under each - what was expected and what came: a failure seen once in a
+# hundred runs is known only by them, and 1016's was lost, its log removed with nothing but a count printed
+why() { grep -E -A 12 '^FAIL|[1-9][0-9]* failed \(' "$1" | head -40 | sed "s|^|  $2: |"; }
 # Every row this section emits on x86-64, emitted as skipped elsewhere. A
 # row missing here is MISSING on any other machine: asm:forthfuzz (597),
 # then native:str, native:fold and native:inline (644-646, found at 655).
@@ -411,7 +414,7 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
     else emit asm:shell 0
         # which file and which assertion - fury's first report said only
         # "0" (Iteration 542), and the cause had to be found by guessing
-        grep -E '^FAIL:|[1-9][0-9]* failed \(' /tmp/verify-asm-shell.log | head -6 | sed 's/^/  asm shell: /'
+        why /tmp/verify-asm-shell.log 'asm shell'
     fi
     rm -f /tmp/verify-asm-shell.log
     # the whole output kept, not only its summary: a failure names its case
@@ -541,7 +544,7 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
             if ( cd tests/shell && THIS_SH="$PWD/../../relfsh-native" timeout 600 ./run-all ) >/tmp/verify-native-shell.log 2>&1
             then emit native:shell 1
             else emit native:shell 0
-                grep -E '^FAIL:|[1-9][0-9]* failed \(' /tmp/verify-native-shell.log | head -6 | sed 's/^/  native shell: /'
+                why /tmp/verify-native-shell.log 'native shell'
             fi
             rm -f /tmp/verify-native-shell.log
             # (Iteration 641) every other suite CV8's shells pass: the
@@ -560,7 +563,7 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
         if make -s rill3-native >/dev/null 2>&1; then
             timeout 900 sh tests/cm/run-native ./rill3-native > /tmp/verify-rill3-native.log 2>&1
             emit native:rill3 "$(tail -1 /tmp/verify-rill3-native.log | awk '{print $1 "/" $1 + $3}')"
-            grep '^FAIL' /tmp/verify-rill3-native.log | head -6 | sed 's/^/  rill3-native: /' >&2   # (950) which: 949's one failure named nothing
+            why /tmp/verify-rill3-native.log rill3-native >&2   # (950) which: 949's one failure named nothing
             rm -f /tmp/verify-rill3-native.log
             emit native:rill3-bytes "$(wc -c < rill3-native | tr -d ' ')"
         else emit native:rill3 "not built"; emit native:rill3-bytes "not built"; fi

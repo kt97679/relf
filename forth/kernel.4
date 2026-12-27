@@ -1013,9 +1013,8 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
    SOURCE-ID IF
     SRC @ 257 SOURCE-ID READ-LINE ABORT" Error reading file"
     SWAP #SRC ! 0 >IN !
-    SOURCE OVER + DUP INCLUDE-POINTER ! SWAP
-    BEGIN 2DUP - WHILE DUP C@ 9 = IF BL OVER C! THEN 1+ REPEAT 2DROP
-    \ Change tabs to space.
+    SOURCE 2DUP + INCLUDE-POINTER !
+    BEGIN 9 SCAN DUP WHILE BL 2 PICK C! REPEAT 2DROP    \ tabs to spaces
     \ flag from READ-LINE is returned (no success at EOF)
    ELSE
     QUERY #TIB @ #SRC ! 0 >IN ! -1 \ Always successful from terminal.
@@ -1063,7 +1062,7 @@ VARIABLE RL-NEWLINE?   \ did the line just read end at a newline
 : PLACE ( addr len c-addr --- )
 \ Place the string starting at addr with length len at c-addr as
 \ a counted string.
-  2DUP C! CHAR+ SWAP CMOVE ;
+  2DUP C! CHAR+ SWAP MOVE ;
 
 : WORD ( c --- addr )
 \ Skip leading c, parse to the next c, and leave the result as a
@@ -1264,28 +1263,22 @@ VARIABLE CURRENT ( --- addr)
     OVER NAME-OUT + C!  1+
   REPEAT NAME-OUT SWAP ;
 
-: NAME=? ( a1 a2 u --- f )
-\ Are the u bytes at a1 and a2 equal?
-  BEGIN DUP WHILE
-    >R OVER C@ OVER C@ = 0= IF R> DROP 2DROP 0 EXIT THEN
-    1+ SWAP 1+ SWAP R> 1-
-  REPEAT DROP 2DROP -1 ;
-
 : SEARCH-NAMEBUF ( wid --- 0 | xt 1 xt -1)
 \ Search the wordlist with address wid for the name in NAMEBUF.
 \ Return 0 if not found, the execution token xt and -1 for non-immediate
 \ words and xt and 1 for immediate words. Only the thread the name
 \ hashes to is walked.
-  DUP @ NAMEBUF 1+ NAMEBUF C@ 31 AND ROT HASH 1+ CELLS + @   ( nfa | 0 )
+  DUP @ NAMEBUF 1+ NAMEBUF C@ DUP >R 31 AND ROT HASH 1+ CELLS + @   ( nfa | 0 )
   BEGIN DUP WHILE
     \ Bits 5 and 6 of the count byte are flags; bit 7 is the form's.
-    DUP C@ 159 AND NAMEBUF C@ = IF
-      DUP NAME-BYTES NAMEBUF 1+ SWAP NAME=? IF
-        DUP NAME> SWAP C@ 64 AND IF 1 ELSE -1 THEN EXIT
+    DUP C@ 159 AND R@ = IF
+      DUP NAME-BYTES NAMEBUF 1+ OVER COMPARE 0= IF
+        R> DROP  DUP NAME> SWAP C@ 64 AND IF 1 ELSE -1 THEN EXIT
       THEN
     THEN
-    PREV-NFA
-  REPEAT ;
+    \ PREV-NFA, its two-byte case, most links', in place
+    DUP 1- C@ 128 - DUP 64 U< IF 8 LSHIFT OVER 2 - C@ OR - ELSE DROP PREV-NFA THEN
+  REPEAT R> DROP ;
 
 : SEARCH-WORDLIST ( c-addr u wid --- 0 | xt 1 xt -1)
 \ Search the wordlist with address wid for the name c-addr u, as

@@ -30,8 +30,8 @@ ext:4byte 1
 ext:8byte 1
 forthfuzz:failures 0
 i386:utf8:failed 0
-image-sum:kernel32-shell.img 215875502/91475
-image-sum:kernel64-shell.img 952656104/98227
+image-sum:kernel32-shell.img 667124562/91467
+image-sum:kernel64-shell.img 799973026/98219
 image:4byte-fixpoint reproduces
 image:8byte-fixpoint reproduces
 image:narrow-host reproduces
@@ -111,14 +111,14 @@ shell:files 96
 shell:host-sh-tests 0
 shell:strange-env 19 probes, 0 crashes, 1 differ from dash
 size:asm-engine 18720
-size:asm-shell 116963
+size:asm-shell 116955
 size:engine-code-i386 31713
 size:engine-code-x86_64 29458
-size:i386 123703
-size:image-i386 91475
-size:image-rill3 89493
-size:image-x86_64 98227
-size:x86_64 130427
+size:i386 123695
+size:image-i386 91467
+size:image-rill3 89477
+size:image-x86_64 98219
+size:x86_64 130419
 toolchain:cc cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
 toolchain:cflags <unset>
 verify:skip-rows complete

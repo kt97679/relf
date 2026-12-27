@@ -1034,3 +1034,13 @@ Rill and Rill 2 the command model is smaller and slower, by design not syntax. S
 *Decided (867)*, the owner having handed it over with the criteria - smallest binary and image, good speed,
 short scripts, consistent and friendly syntax, exactly one way to do each thing: the command model (C.2).
 docs/COMMAND-MODEL.md, "One way".
+
+**A58. The generic Forth of 1003, its steps B and C (1016).** B was to move the text interpreter's work - the chain walk with
+its compare, the names' packing, line input, numbers - into the engines, for source read three to four times as fast. The owner:
+"I don't want to move complicated logic to the engine. I think source parsing should be done in forth, engine should hold
+primitives" and reading Forth source is no bottleneck. So it is: all of relfsh's sources, 9,700 lines, are read and compiled in 0.1 s,
+once a build; a finished program is an image. **B is dropped, and the rule stands for what comes: a primitive is one simple act, and
+what is made of several is Forth.** What the profile showed to be had in Forth is taken (1016). A stays an idea: 64 chains
+are 504 bytes in every image for a tenth of that time. C - new words compiled to x86-64 on relfasm64 - is the owner's to
+say; if built, a saved image stays bytecode and runs on every engine as now (NATIVE.md 18.8, rule 2), the compiler is a
+Forth file loaded by who wants it, and the engine gets only the crossing (952: 280 bytes).
