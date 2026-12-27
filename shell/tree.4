@@ -870,7 +870,7 @@ VARIABLE PIPE-FIRST-OWED?  \ PARSE-PIPELINE's first command follows && or ||
   DUP 0< IF DROP 0 EXIT THEN
   DUP AL-ACTIVE? IF DROP 0 EXIT THEN
   AL-ACTIVE# @ MAX-ALIAS-NEST < 0= IF DROP 0 EXIT THEN
-  DUP ALIAS-VALUE-SLOT DUP CSTRLEN          ( i a u )
+  DUP ALIAS-VALUE DUP CSTRLEN          ( i a u )
   2DUP + 1- C@ BLANK? OVER 0<> AND AL-NEW-BLANK? !
   \ A value that is empty or all blanks leaves no command behind, which
   \ PARSE-SIMPLE has to be told about (Iteration 382).
@@ -1624,8 +1624,8 @@ CREATE AT-ALONE  ENC-CTL C, ENC-VAR C, EV-PLAIN C, 64 C, 0 C, ENC-CTL C, ENC-END
   DUP IF S" command" ARGV @ STR0= 0= AND THEN                       \ which runs others
   EARLY-REDIRECT IF                                                 ( undo )
     0 VALUE-FAILED? !
-    CMD-FUNC @ 0< CMD-BUILTIN @ BI-SPECIAL? AND IF 0 TA-REC ! ELSE R@ XV# TEMP-RECORD THEN   \ a special builtin's stay
-    R@ -1 ASSIGN-ALL  TA-REC @                                      ( undo record )
+    CMD-FUNC @ 0< CMD-BUILTIN @ BI-SPECIAL? AND IF 0 TEMPS ! ELSE R@ XV# TEMP-RECORD THEN   \ a special builtin's stay
+    R@ -1 ASSIGN-ALL  TEMPS @                                      ( undo record )
     EXPANSION-OK? VALUE-FAILED? @ 0= AND IF                         \ one that could not be made: it does not run (383)
       XTRACE-ARGV  R> R@ EXEC-LAST? ! >R  RUN-RESOLVED THEN
     ?DUP IF TEMP-RESTORE THEN
@@ -2296,9 +2296,16 @@ CREATE OPTIND-ONE   CSTR," 1"
 
 CREATE DASH-PATH  CSTR," /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+: IMPORT-ENV ( --- )   \ the environment's names, exported, each value left where it is
+  0 VARS# !  0 VAR-INDEX-OK? !  V-FORGET
+  0 BEGIN DUP ENV-AT ?DUP WHILE                               ( i entry )
+    DUP DUP FIND-EQ-OR-END + DUP C@ IF                        ( i name eq )
+      0 OVER C!  OVER ADD-VAR  OVER 1+ OVER !  V-EXPORT V-IN-ENV OR SWAP V-FLAGS !  61 OVER C!
+    THEN 2DROP
+  1+ REPEAT DROP ;
+
 : MAIN ( --- )   \ the shell image's boot word
   ALLOC-BUFFERS
-  ENV-CHANGED     \ an image knows nothing of the environment it runs in (650)
   DEFAULT-SHELL-NAME SHELL-NAME !            \ $0 until a script names itself
   \ ... or the name the shell was invoked by, which only the wrapper
   \ knows: relfsh passes its own $0 as RELF_ARGV0, and it is taken out of
@@ -2310,6 +2317,7 @@ CREATE DASH-PATH  CSTR," /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin
     ARGV0-NM UNSETENV DROP
   THEN
   GETPID SHELL-PID !
+  IMPORT-ENV
   \ $PPID, which POSIX sets at startup and this shell never did
   GETPPID 0 <# #S #> PPID-BUF SWAP DUP >R MOVE  0 PPID-BUF R> + C!
   PPID-NM PPID-BUF SET-SHVAR
@@ -2334,8 +2342,6 @@ CREATE DASH-PATH  CSTR," /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin
   TIB SRC !  0 SID !
   INCLUDE-BUFFER INCLUDE-POINTER !
   HERE USER-XT-FLOOR !   \ 595: what is defined from here on is loaded
-  0 SHVAR-INDEX-OK? !
-     \ its buffer is new: build it on the first lookup
   RUN-SOURCES ;
 
 \ ==================================================================
@@ -2506,39 +2512,7 @@ VARIABLE CE-N
   0 RETURN-PENDING? !
   R> IF FUNC-DEPTH @ 1- FUNC-DEPTH !  FUNC-DEPTH @ RESTORE-POS-PARAMS THEN ;
 
-: KEYWORD? ( c-addr --- f )
-  >R
-  S" if" R@ STR0=  S" then" R@ STR0= OR  S" else" R@ STR0= OR
-  S" elif" R@ STR0= OR  S" fi" R@ STR0= OR  S" case" R@ STR0= OR
-  S" esac" R@ STR0= OR  S" for" R@ STR0= OR  S" while" R@ STR0= OR
-  S" until" R@ STR0= OR  S" do" R@ STR0= OR  S" done" R@ STR0= OR
-  S" in" R@ STR0= OR  S" {" R@ STR0= OR  S" }" R@ STR0= OR
-  S" !" R@ STR0= OR
-  R> DROP ;
-
-: TYPE-ONE ( c-addr --- found? )   \ dash's wording
-  DUP DUP CSTRLEN TYPE
-  DUP KEYWORD? IF DROP S"  is a shell keyword" TYPE CR -1 EXIT THEN
-  DUP FIND-ALIAS DUP 0< 0= IF
-    NIP S"  is an alias for " TYPE ALIAS-VALUE-SLOT DUP CSTRLEN TYPE CR -1 EXIT
-  THEN DROP
-  DUP FIND-FUNC -1 <> IF DROP S"  is a shell function" TYPE CR -1 EXIT THEN
-  DUP FIND-BUILTIN IF DROP S"  is a shell builtin" TYPE CR -1 EXIT THEN
-  DUP DUP CSTRLEN HAS-SLASH? IF
-    DUP 1 ACCESS 0= IF S"  is " TYPE DUP CSTRLEN TYPE CR -1 EXIT THEN
-    DROP S" : not found" TYPE CR 0 EXIT
-  THEN
-  LOCATE-COMMAND ?DUP IF S"  is " TYPE DUP CSTRLEN TYPE CR -1 EXIT THEN
-  S" : not found" TYPE CR 0 ;
-
-: DO-TYPE ( --- )
-  0 LAST-STATUS !
-  ARGC @ 1 ?DO
-    I ARGV@ TYPE-ONE 0= IF 127 LAST-STATUS ! THEN
-  LOOP ;
-
 ' DO-DOT S" ." BUILTIN SPECIAL
-' DO-TYPE S" type" BUILTIN
 
 \ ---- startup files (Iteration 504) ----
 CREATE STARTUP-DOT-NM   CSTR," ."
@@ -2572,8 +2546,3 @@ CREATE ENV-NM           CSTR," ENV"
 ' READ-PROFILES IS READ-PROFILES-CALL
 ' READ-ENV-FILE IS READ-ENV-FILE-CALL
 
-\ What the build learned of its own environment - an assignment run while
-\ loading notes a name as not there (SHVAR-NOENV, Iteration 650) - is
-\ forgotten before the image is saved: else the image's bytes follow the
-\ build's environment (verify: rebuild:kernel32-shell.img DIFFERS).
-ENV-CHANGED

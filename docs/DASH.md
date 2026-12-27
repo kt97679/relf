@@ -6,7 +6,7 @@ construct matrix and both corpora compare with it, alongside bash. This
 file is where the comparison stands (§1), how dash runs a script, read
 from its source (§2), and what was taken from it and what was not (§3).
 
-## 1. Where this shell stands (measured at Iteration 1009)
+## 1. Where this shell stands (measured at Iterations 1009 and 1011)
 
 ### Correctness
 
@@ -50,6 +50,12 @@ in GOALS.md with its reason:
   for a regular builtin (EXPANSION-ORDER.md).
 - `return` outside a function, in a loop, reports and carries on.
 
+Where it follows ksh93, mksh, yash and POSIX rather than either:
+`command -v ./x`, and a program found in a relative directory of PATH, are
+answered with an absolute path (1011). And `printf` has no `%f`, `%e` or
+`%g`, which POSIX leaves open and every other shell takes: 12 of 26,000
+scripts of 111 public projects use one (QUESTIONS.md, A57).
+
 And one where it follows dash rather than busybox's ash: a
 here-document line that joins to exactly the delimiter does not end the
 document.
@@ -62,43 +68,41 @@ operation, the empty loop subtracted from the rest.
 
 | operation | dash µs | bytecode (relfsh) µs | native (relfsh-native) µs |
 |---|---|---|---|
-| an empty loop iteration | 1.65 | 19.1 | 1.82 |
-| `x=abc` | 0.05 | 0.50 | - |
-| `y=$x$x`, x unset | 0.07 | 4.4 | 0.98 |
-| `y=$((i*3+7))` | 0.26 | 7.6 | 0.79 |
-| `y=${PWD#/}` | 0.16 | 5.2 | 0.44 |
-| a function call | 0.20 | 3.3 | 0.40 |
-| `true` | 1.64 | 0.72 | 0.69 |
-| `echo hello > /dev/null` | 5.9 | 9.4 | 5.6 |
-| `/usr/bin/true` | 1,159 | 1,253 | 1,250 |
-| `y=$(echo x)` | 288 | 250 | 209 |
-| `y=$(/bin/true)` | 1,350 | 1,331 | 1,274 |
-| `/bin/true \| /bin/true` | 2,677 | 2,594 | 2,525 |
+| an empty loop iteration | 1.10 | 14.6 | 1.16 |
+| `x=abc` | 0.02 | - | 0.06 |
+| `y=$x$x`, x unset | 0.06 | 2.0 | 0.26 |
+| `y=$((i*3+7))` | 0.21 | 6.0 | 0.53 |
+| `y=${PWD#/}` | 0.14 | 3.7 | 0.28 |
+| a function call | 0.14 | 2.7 | 0.20 |
+| `true` | 1.20 | 0.22 | 0.64 |
+| `echo hello > /dev/null` | 3.0 | 6.1 | 2.7 |
+| `/usr/bin/true` | 762 | 906 | 882 |
+| `y=$(echo x)` | 220 | 214 | 173 |
+| `y=$(/bin/true)` | 1,003 | 1,042 | 890 |
+| `/bin/true \| /bin/true` | 1,809 | 1,776 | 1,747 |
 
 ("-": too small for the subtraction to show.) `tests/bench-vm/realistic.sh`, a
 script of the ordinary kind - functions, `case`, parameters trimmed -
-takes dash 3.5 ms, relfsh 28 (68 at Iteration 1007), relfsh-native
-3.2, bash 11.8.
+takes dash 2.2 ms, relfsh 22 (55 at Iteration 1007), relfsh-native
+2.0-2.4, bash 6.3.
 
 On the bytecode engines, then, what a shell does itself takes 10 to 30
 times dash's time - 25 to 120 at Iteration 491, more than half of the
 difference made at 1008 and 1009 (PERFORMANCE.md); the native shell takes
 one to four times dash's, and whatever starts a process costs the same
-everywhere. Dearer than that: a name that is not set, looked for in the
-environment too every time, and an assignment before a builtin. Cheaper:
-`while read -r line` over a file of 100,000 lines takes dash 1.3 s, a
-call for each byte; relfsh 0.95 and relfsh-native 0.20, reading a block
-and seeking back to where the line ended (1010).
+everywhere. Cheaper: `while read -r line` over a file of 100,000 lines
+takes dash 0.63 s, a call for each byte; relfsh-native 0.14, reading a
+block and seeking back to where the line ended (1010).
 
 ### Size and startup
 
     dash                              129,648 bytes, with the C library outside it
-    relfshasm64, the assembly engine  119,571
-    relfsh64, the C engine            134,579
-    relfsh-native                     345,432
+    relfshasm64, the assembly engine  116,491
+    relfsh64, the C engine            131,499
+    relfsh-native                     336,808
 
-    startup, -c :     dash 1.43 ms   relfsh64 0.41   relfsh-native 0.32   bash 2.12
-    dirty memory, waiting in `read`:   152 KB         216                  108         388
+    startup, -c :     dash 0.87 ms   relfsh64 0.25   relfsh-native 0.20   bash 1.23
+    dirty memory, waiting in `read`:   120 KB         200                  88          260
 
 All three of this project's are static files that need nothing else.
 

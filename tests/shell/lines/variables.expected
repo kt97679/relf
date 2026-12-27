@@ -1,0 +1,179 @@
+> f() { export A=1; }; f; A=2; f; echo $A; unset A; f; echo "[$A]"
+1
+[1]
+status 0
+> for i in 1 2; do export A=x B=y$i; echo $A$B; A=0 B=0; done
+xy1
+xy2
+status 0
+> f() { readonly R=1; echo $R; }; f; (f); echo $?
+1
+shell: R: is read only
+2
+status 0
+> f() { alias a=1; alias a; }; f; alias a=2; f; unalias a; f
+a='1'
+a='1'
+a='1'
+status 0
+> f() { local L=5 M; echo $L$M; L=6 M=7; }; f; f; echo "[$L$M]"
+5
+5
+[]
+status 0
+> export a=1; g() { a=2; env | grep ^a=; }; a=3 g; echo $a; env | grep ^a=
+a=2
+1
+a=1
+status 0
+> b=1; g() { b=2; env | grep ^b=; }; b=2 g; echo $b; env | grep ^b=; echo $?
+b=2
+1
+1
+status 0
+> export u; env | grep ^u; u=5 env | grep ^u=; echo ${u-unset}; u=6; env | grep ^u=; unset u; u=7; env | grep ^u=; echo $?
+u=5
+unset
+u=6
+1
+status 0
+> export N; export -p | grep ' N'; N=; export -p | grep ' N'; unset N; export -p | grep ' N'; echo $?
+export N
+export N=''
+1
+status 0
+> readonly N2 N3='a b'; readonly -p; (N2=1; echo no); echo $?; unset N2; echo $?
+readonly N2
+readonly N3='a b'
+shell: N2: is read only
+2
+shell: unset: N2: is read only
+status 1
+> readonly N; export N; export -p | grep ' N'; readonly -p; (export N=1); echo $?; echo "[${N-unset}]"
+export N
+readonly N
+shell: N: is read only
+2
+[unset]
+status 0
+> a=1; readonly a; a=2 env | grep ^a=; echo $?; echo $a
+shell: a: is read only
+1
+1
+status 0
+> a=1 b=2; a=3 b=4 a=5 env | grep '^[ab]='; echo $a$b
+a=5
+b=4
+12
+status 0
+> a=1; a=2 eval 'echo $a'; echo $a; a=3 :; echo $a; a=4 true; echo $a; a=5 command :; echo $a
+2
+2
+3
+3
+3
+status 0
+> a=1; a=$a$a b=$a env | grep '^[ab]='; echo $a
+a=11
+b=11
+1
+status 0
+> f() { unset x; echo "[$x]"; x=9; }; x=1; x=2 f; echo $x; export x; x=2 f; env | grep ^x=
+[]
+1
+[]
+x=1
+status 0
+> f() { export x; x=9; }; x=1; x=2 f; echo $x; env | grep ^x=; echo $?
+1
+1
+status 0
+> f() { local x; env | grep ^x=; x=2; env | grep ^x=; unset x; echo "[$x]"; }; export x=1; f; echo $x; env | grep ^x=
+x=1
+x=2
+[]
+1
+x=1
+status 0
+> f() { local x=2; g; echo $x; }; g() { echo $x; x=3; }; x=1; f; echo $x; unset x; f; echo "${x-unset}"
+2
+3
+1
+2
+3
+unset
+status 0
+> f() { local PATH=/nonexistent; ls 2> /dev/null; echo $?; }; f; ls -d /; PATH=/nonexistent; ls 2> /dev/null; echo $?
+127
+/
+127
+status 0
+> f() { local IFS=:; v=a:b; echo $v; }; f; v=a:b; echo $v; IFS=: read x y < /dev/null; echo $? $v
+a b
+a:b
+1 a:b
+status 0
+> v=a:b; IFS=: eval 'echo $v'; echo $v; IFS=, read x y <<E¶1,2:3¶E¶echo "$x|$y"; for i in $v; do echo $i; done
+a b
+a b
+1|2:3
+a
+b
+status 0
+> PATH=/usr/bin:/bin:/zz; command -p env | grep ^PATH=; PATH=/nonexist; command -p env | /usr/bin/grep ^PATH=; echo $PATH; command -p command -p ls -d /; ls 2> /dev/null; echo $?
+PATH=/usr/bin:/bin:/zz
+PATH=/nonexist
+/nonexist
+/
+127
+status 0
+> unset PATH; command -p ls -d /; echo ${PATH-unset}; readonly PATH; command -p ls -d /; echo ${PATH-unset}
+/
+unset
+/
+unset
+status 0
+> set -a; a=1; for b in 2; do :; done; read c <<E¶3¶E¶: ${d:=4} $((e=5)); getopts x o -x; set +a; z=1; env | grep '^[a-eoz]=' | sort
+a=1
+b=2
+c=3
+d=4
+e=5
+o=x
+status 0
+> unset HOME; env | grep ^HOME; echo ${HOME-none}; HOME=/x; env | grep ^HOME; echo $?; export HOME; env | grep ^HOME
+none
+1
+HOME=/x
+status 0
+> exec env x=1 sh -c 'echo $x'; echo no
+1
+status 0
+> export x=1; (exec /nonexistent 2> /dev/null); x=2; env | grep ^x=; x=3 exec env | grep ^x=
+x=2
+x=3
+status 0
+> export x=1; x=2; (x=3; env | grep ^x=); env | grep ^x=; echo $(x=4; env | grep ^x=); x=5 sh -c 'echo $x'
+x=3
+x=2
+x=4
+5
+status 0
+> z=1 y=2 a='q'"'"'q'; set | grep '^[ayz]='; export y; export -p | grep ' [ayz]='
+a='q'"'"'q'
+y='2'
+z='1'
+export y='2'
+status 0
+> i=0; while [ $i -lt 300 ]; do export v$i=$i; i=$((i+1)); done; env | grep -c '^v[0-9]*='; i=0; while [ $i -lt 299 ]; do unset v$i; i=$((i+1)); done; env | grep '^v[0-9]*='; echo $v299 "[$v7]"; v7=x; echo $v7
+300
+v299=299
+299 []
+x
+status 0
+> i=0; while [ $i -lt 200 ]; do eval "n$i=$i"; i=$((i+1)); done; n150=x command env | grep ^n150=; echo $n150 $n199 $n0; f() { local n3=y; echo $n3; }; f; echo $n3
+n150=x
+150 199 0
+y
+3
+status 0

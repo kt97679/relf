@@ -67,6 +67,9 @@ status 0
 status 0
 > command -v if cd ls /bin/ls; echo $?
 if
+cd
+/usr/bin/ls
+/bin/ls
 0
 status 0
 > command -V nosuch; echo $?

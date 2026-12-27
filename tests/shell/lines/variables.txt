@@ -1,0 +1,33 @@
+## variables: set, exported, read-only, put aside for a command and brought back (1011)
+f() { export A=1; }; f; A=2; f; echo $A; unset A; f; echo "[$A]"
+for i in 1 2; do export A=x B=y$i; echo $A$B; A=0 B=0; done
+f() { readonly R=1; echo $R; }; f; (f); echo $?
+f() { alias a=1; alias a; }; f; alias a=2; f; unalias a; f
+f() { local L=5 M; echo $L$M; L=6 M=7; }; f; f; echo "[$L$M]"
+export a=1; g() { a=2; env | grep ^a=; }; a=3 g; echo $a; env | grep ^a=
+b=1; g() { b=2; env | grep ^b=; }; b=2 g; echo $b; env | grep ^b=; echo $?
+export u; env | grep ^u; u=5 env | grep ^u=; echo ${u-unset}; u=6; env | grep ^u=; unset u; u=7; env | grep ^u=; echo $?
+export N; export -p | grep ' N'; N=; export -p | grep ' N'; unset N; export -p | grep ' N'; echo $?
+readonly N2 N3='a b'; readonly -p; (N2=1; echo no); echo $?; unset N2; echo $?
+readonly N; export N; export -p | grep ' N'; readonly -p; (export N=1); echo $?; echo "[${N-unset}]"
+a=1; readonly a; a=2 env | grep ^a=; echo $?; echo $a
+a=1 b=2; a=3 b=4 a=5 env | grep '^[ab]='; echo $a$b
+a=1; a=2 eval 'echo $a'; echo $a; a=3 :; echo $a; a=4 true; echo $a; a=5 command :; echo $a
+a=1; a=$a$a b=$a env | grep '^[ab]='; echo $a
+f() { unset x; echo "[$x]"; x=9; }; x=1; x=2 f; echo $x; export x; x=2 f; env | grep ^x=
+f() { export x; x=9; }; x=1; x=2 f; echo $x; env | grep ^x=; echo $?
+f() { local x; env | grep ^x=; x=2; env | grep ^x=; unset x; echo "[$x]"; }; export x=1; f; echo $x; env | grep ^x=
+f() { local x=2; g; echo $x; }; g() { echo $x; x=3; }; x=1; f; echo $x; unset x; f; echo "${x-unset}"
+f() { local PATH=/nonexistent; ls 2> /dev/null; echo $?; }; f; ls -d /; PATH=/nonexistent; ls 2> /dev/null; echo $?
+f() { local IFS=:; v=a:b; echo $v; }; f; v=a:b; echo $v; IFS=: read x y < /dev/null; echo $? $v
+v=a:b; IFS=: eval 'echo $v'; echo $v; IFS=, read x y <<E¶1,2:3¶E¶echo "$x|$y"; for i in $v; do echo $i; done
+PATH=/usr/bin:/bin:/zz; command -p env | grep ^PATH=; PATH=/nonexist; command -p env | /usr/bin/grep ^PATH=; echo $PATH; command -p command -p ls -d /; ls 2> /dev/null; echo $?
+unset PATH; command -p ls -d /; echo ${PATH-unset}; readonly PATH; command -p ls -d /; echo ${PATH-unset}
+set -a; a=1; for b in 2; do :; done; read c <<E¶3¶E¶: ${d:=4} $((e=5)); getopts x o -x; set +a; z=1; env | grep '^[a-eoz]=' | sort
+unset HOME; env | grep ^HOME; echo ${HOME-none}; HOME=/x; env | grep ^HOME; echo $?; export HOME; env | grep ^HOME
+exec env x=1 sh -c 'echo $x'; echo no
+export x=1; (exec /nonexistent 2> /dev/null); x=2; env | grep ^x=; x=3 exec env | grep ^x=
+export x=1; x=2; (x=3; env | grep ^x=); env | grep ^x=; echo $(x=4; env | grep ^x=); x=5 sh -c 'echo $x'
+z=1 y=2 a='q'"'"'q'; set | grep '^[ayz]='; export y; export -p | grep ' [ayz]='
+i=0; while [ $i -lt 300 ]; do export v$i=$i; i=$((i+1)); done; env | grep -c '^v[0-9]*='; i=0; while [ $i -lt 299 ]; do unset v$i; i=$((i+1)); done; env | grep '^v[0-9]*='; echo $v299 "[$v7]"; v7=x; echo $v7
+i=0; while [ $i -lt 200 ]; do eval "n$i=$i"; i=$((i+1)); done; n150=x command env | grep ^n150=; echo $n150 $n199 $n0; f() { local n3=y; echo $n3; }; f; echo $n3

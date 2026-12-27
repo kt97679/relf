@@ -79,7 +79,9 @@ the targets that run each alone.
    says the generator's kind of script is right, not that all are: until
    1008 none of them wrote a bad option or a broken expression.
    `tools/metamorph.py` runs the differential cases rewritten in ways that
-   should change nothing - in a function, a loop, `eval`; and spelled
+   should change nothing - in a function, a loop, `eval`; twice in a
+   loop, beside twice written out (1011: `export A=1` in a function did it
+   once, and nothing had run a text of the script's twice); and spelled
    otherwise, a backslash-newline between any two characters where one may
    stand (1009: 38 differences in the shell of 1007, none since).
    `tools/scaling.py` runs each kind of work at two sizes and says what

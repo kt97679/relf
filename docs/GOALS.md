@@ -71,8 +71,8 @@ ordinary scripts hit, then edge cases and wording.
    (424). Behaves like bash; low priority.
 5b. **`return` outside a function, in a loop, repeats its error forever**
    (found by the fuzzer, 426). POSIX leaves it unspecified; bash reports
-   and carries on, as this shell does, and dash leaves the script. Only
-   worth changing if dash's reading is adopted as policy.
+   and carries on, as this shell does, and dash leaves the script. The
+   owner's choice, 1011 (QUESTIONS.md, A57): it stays.
    (5c, a script descriptor in the shell's spare range overwritten, is
    fixed in 486 with the DUP-FROM primitive: F_DUPFD_CLOEXEC.)
 

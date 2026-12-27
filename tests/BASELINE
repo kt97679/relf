@@ -28,8 +28,8 @@ ext:4byte 1
 ext:8byte 1
 forthfuzz:failures 0
 i386:utf8:failed 0
-image-sum:kernel32-shell.img 2887706391/93971
-image-sum:kernel64-shell.img 418332854/101003
+image-sum:kernel32-shell.img 3771784976/91195
+image-sum:kernel64-shell.img 3680436898/97923
 image:4byte-fixpoint reproduces
 image:8byte-fixpoint reproduces
 image:narrow-host reproduces
@@ -53,7 +53,7 @@ native:compiler same
 native:core same
 native:ctab same
 native:data same
-native:data-bytes 17752
+native:data-bytes 17320
 native:fold same
 native:forthfuzz:failures 0
 native:headers .NAME CUBE MAIN PREV SQUARE WALK
@@ -79,7 +79,7 @@ native:rill3 258/258
 native:rill3-bytes 302824
 native:self-built same
 native:shell 1
-native:shell-bytes 345432
+native:shell-bytes 336808
 native:shell-diff:failed 0
 native:shell-forth-errors:failed 0
 native:shell-run same
@@ -103,19 +103,19 @@ selfhost:relfsh 10_of_10
 selfhost:sh 10_of_10
 shell:4byte 1
 shell:8byte 1
-shell:assertions 2390
+shell:assertions 2422
 shell:dead-words 0
 shell:files 96
 shell:host-sh-tests 0
 size:asm-engine 18552
-size:asm-shell 119571
+size:asm-shell 116491
 size:engine-code-i386 31585
 size:engine-code-x86_64 30354
-size:i386 127171
-size:image-i386 93971
+size:i386 124395
+size:image-i386 91195
 size:image-rill3 89159
-size:image-x86_64 101003
-size:x86_64 134563
+size:image-x86_64 97923
+size:x86_64 131483
 toolchain:cc cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
 toolchain:cflags <unset>
 verify:skip-rows complete

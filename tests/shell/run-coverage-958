@@ -257,7 +257,7 @@ alias ll='ls -l'
 f
 cd
 /bin/sh
-a=1
+a=127
 b=127
 nosuch-958: not found
 c=127

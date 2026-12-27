@@ -75,8 +75,7 @@ f is a shell function
 ll is an alias for ls -l
 sh is SH-PATH
 st=0
-type nosuch; echo $? => nosuch: not found
-127
+type nosuch; echo $? => 127
 st=0
 hash -r; hash; hash sh; hash; hash nosuch; echo $? => SH-PATH
 1

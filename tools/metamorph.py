@@ -4,8 +4,8 @@
 Every script of the differential suite (tests/diff/cases) is run as it
 is, and rewritten in ways that should not change what it prints: its
 body in braces, a subshell, eval, `if :; then`, a function, a case arm,
-a loop run once, sourced with `.`, piped through cat; and, since 1009, in
-its spelling: a backslash and a newline put between any two characters
+a loop run once, sourced with `.`, piped through cat, twice in a loop and
+in a function beside twice written out; and, since 1009, in its spelling: a backslash and a newline put between any two characters
 where they count for nothing (XCU 2.2.1), tabs beside its blanks. The shell is
 compared with ITSELF - no expected output. TESTING-IDEAS.md 1; written
 in Iteration 557.
@@ -107,6 +107,8 @@ REWRITES = [
     ('loop-once', lambda s, f: 'for __mm in 1; do\n%s\ndone\n' % s, True),
     ('dot',      lambda s, f: '. %s\n' % f, True),
     ('pipe-cat', lambda s, f: '{\n%s\n} | cat\n' % s, False),   # the status is cat's
+    ('twice',    lambda s, f: 'for __mm in 1 2; do\n%s\ndone\n' % s, True, lambda s: '%s\n:\n%s\n:\n' % (s, s)),
+    ('called-twice', lambda s, f: '__mm() {\n%s\n}\n__mm "$@"\n:\n__mm "$@"\n:\n' % s, True, lambda s: '%s\n:\n%s\n:\n' % (s, s)),
     ('joined-a', lambda s, f: spelled(s, 1, 0.05), True),        # these the reference has no say in
     ('joined-b', lambda s, f: spelled(s, 2, 0.3), True),
     ('joined-c', lambda s, f: spelled(s, 3, 1.0), True),
@@ -140,7 +142,11 @@ for name in names:
             unstable += 1
             continue
         rbase = run(REF, src, work) if REF else None
-        for label, rw, keep_status in REWRITES:
+        once, ronce = base, rbase
+        for label, rw, keep_status, *other in REWRITES:
+            # `twice`: a text run again must do what the same text read again does (1011: `export A=1` in a function
+            # did it once, the word split for good) - so what it is compared with is the script written out twice
+            base, rbase = (run(SH, other[0](src), work), run(REF, other[0](src), work) if REF else None) if other else (once, ronce)
             try: text = rw(src, orig)
             except Lost: lost += 1; continue
             got = run(SH, text, work)

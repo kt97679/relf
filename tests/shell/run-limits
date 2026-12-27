@@ -35,20 +35,21 @@ st=1 n=1000" "$out"
 out=$(timeout 15 "$THIS_SH" "$t/c.sh" 2>&1)
 assert_output_equals "the variable table grows past 32" "done 0 32 39" "$out"
 assert_output_contains "and execution continues"           "done" "$out"
-# A variable name that does not fit (64 bytes) is refused with status
-# 2. Until Iteration 252 its copy failed silently and the assignment
-# went to the PREVIOUS assignment's variable: here, x.
+# A name longer than the table's rows, 64 characters, has them made wider (1011). Until 252 its assignment went to the
+# PREVIOUS one's variable, here x; until 1011 it was refused. And one that long in the environment is read, and passed on.
 long=$(head -c 70 /dev/zero | tr '\0' n)
-printf 'x=5\n%s=1\necho "st=$? x=$x"\n' "$long" > "$t/name.sh"
-out=$(timeout 10 "$THIS_SH" "$t/name.sh" 2>/dev/null)
-assert_output_equals "a too-long name is refused and touches nothing else" "st=2 x=5" "$out"
-err=$(timeout 10 "$THIS_SH" "$t/name.sh" 2>&1 >/dev/null)
-assert_output_equals "a too-long name is reported" "shell: variable name too long" "$err"
+printf 'x=5\n%s=1\necho "$x $%s"; export %s; env | grep nnnn; unset %s; echo "$x [$%s]"; for i in 1 2 3; do export v${i}%s=$i; done; env | grep -c nnnn\n' \
+    "$long" "$long" "$long" "$long" "$long" "$long$long$long" > "$t/name.sh"
+assert_output_equals "a name of any length" "5 1
+$long=1
+5 []
+3" "$(timeout 10 "$THIS_SH" "$t/name.sh" 2>&1)"
+assert_output_equals "a name of any length, from the environment" "2
+$long=2" "$(env "$long=2" "$THIS_SH" -c "echo \$$long; env | grep nnnn")"
 
-# An alias value is still 255 characters: reported, never left stale.
-printf 'alias a1=first\nalias a1="%s"\necho "st=$?"\n' "$(head -c 300 /dev/zero | tr '\0' q)" > "$t/alias.sh"
-out=$(timeout 10 "$THIS_SH" "$t/alias.sh" 2>&1)
-assert_output_contains "a too-long alias value is reported" "value too long" "$out"
+# An alias's value was 255 characters at most, and a longer one refused (1011).
+printf 'alias a1=first\nalias a1="echo %s"\na1 | wc -c\n' "$(head -c 3000 /dev/zero | tr '\0' q)" > "$t/alias.sh"
+assert_output_equals "an alias value of any length" 3001 "$(timeout 10 "$THIS_SH" "$t/alias.sh" 2>&1 | tr -d ' ')"
 
 # `set` alone with almost no shell variables (Iteration 272: its sort loop
 # ran `0 1 ?DO` and crashed). Since Iteration 318 the shell sets PPID at

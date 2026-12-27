@@ -386,80 +386,47 @@ VARIABLE SCC-MAX
   SHADOW{ SCC-SRC SCC-DEST SCC-MAX }
   SCC-SRC @ SCC-SRC @ CSTRLEN SCC-DEST @ SCC-MAX @ SAFE-COPY-NUL ;
 
-\ A variable's value is still limited to SHVAR-VALUE-MAX - 1 characters.
-\ Until Iteration 249 an over-long one was silently not copied, so the
-\ destination kept whatever it held: `a=first; b=<300 characters>` set
-\ b to "first", and `read` did the same. Now it is reported, the value
-\ is EMPTY, and the command's status is 2. VALUE-FAILED? tells the
-\ callers that would otherwise overwrite that status.
-VARIABLE VALUE-FAILED?
-
-: VALUE-TOO-LONG ( --- )
-  S" shell: value too long" ERR-TYPE ERR-NL
-  2 LAST-STATUS !  -1 VALUE-FAILED? ! ;
-
-: VALUE-COPY ( src u dest max --- )
-\ SAFE-COPY-NUL for a value: never leaves a stale one behind.
-  OVER >R SAFE-COPY-NUL R> SWAP IF DROP ELSE 0 SWAP C! VALUE-TOO-LONG THEN ;
+VARIABLE VALUE-FAILED?   \ an assignment could not be made: the status is 2, whatever the command's own is
 
 \ ==================================================================
-\ Shell variables: NAME=value sets one, and a child sees only those exported, which are in the environment too
-\ (SETENV). LOOKUP-VAR reads them.
+\ Shell variables (252, 272; written again in 1011)
 \ ==================================================================
-
-\ Since Iteration 252 the table and its values grow. It held 32
-\ variables, and every value was a 256-byte slot: the 33rd variable was
-\ refused, and a longer value was dropped (and, until 249, left the
-\ PREVIOUS value in place). Now the table doubles as it fills - names,
-\ value pointers, capacities and readonly flags together - and each
-\ value is a heap block of its own. A value that fits its block is
-\ copied in place, as the slots were; a larger one gets a new block of
-\ at least twice the size, and the old block is RETIRED rather than
-\ freed (pool.4), which only growth does, so a loop assigning a million
-\ times keeps no more than a few. `unset` frees its block.
-32  CONSTANT MAX-SHVARS          \ the table's starting size
-64  CONSTANT SHVAR-NAME-MAX
-256 CONSTANT SHVAR-VALUE-MAX     \ the staging buffers' starting size
-65536 CONSTANT SHVARS-HARD-MAX
-VARIABLE SHVAR-CAP   MAX-SHVARS SHVAR-CAP !
-MAX-SHVARS SHVAR-NAME-MAX * BUFFER: SHVAR-NAMES
-MAX-SHVARS CELLS BUFFER: SHVAR-VALS    \ each value's block; 0 before it is set
-MAX-SHVARS CELLS BUFFER: SHVAR-VCAPS   \ that block's size
-MAX-SHVARS BUFFER: SHVAR-RO   \ readonly flag per slot
-MAX-SHVARS CELLS BUFFER: SHVAR-HASHES   \ each name's hash (Iteration 272)
-\ Known not to be in the environment (Iteration 650): an assignment looked
-\ for its name there every time - GETENV, a search of the whole
-\ environment - to keep an inherited or exported variable's copy current;
-\ a loop's variables are almost never there. Set when that search finds
-\ nothing; forgotten for every variable when the shell changes its
-\ environment, which it does only through these two words - each
-\ redefined here, before any use.
-MAX-SHVARS BUFFER: SHVAR-NOENV
-: ENV-CHANGED ( --- )   SHVAR-NOENV SHVAR-CAP @ 0 FILL ;
-: SETENV ( value-addr name-addr --- ior )   SETENV ENV-CHANGED ;
-: UNSETENV ( c-addr --- ior )   UNSETENV ENV-CHANGED ;
-VARIABLE SHVAR-COUNT
-0 SHVAR-COUNT !
-CREATE EMPTY-CSTR CSTR," "
-: SHVAR-NAME-SLOT ( i --- addr )   SHVAR-NAME-MAX * SHVAR-NAMES + ;
-: SHVAR-VALUE-SLOT ( i --- addr )
-  CELLS SHVAR-VALS + @ ?DUP 0= IF EMPTY-CSTR THEN ;
+\ A row for each: its value's address, 0 while it has none; how much room there is, 0 when the value is not the table's
+\ own block but still the environment's text; flags; its name's hash, once there is an index; its name. `export X` and
+\ `readonly X` make a row for a name that has no value yet.
+\
+\ The environment is read into the table once, at the start (IMPORT-ENV), and a program is given what is exported in it
+\ just before it is run (ENV-SYNC, in the child). Until 1011 "exported" was "in the process's environment": every
+\ assignment kept two copies in step, a name not in the table was looked for there, `set` and `export -p` read both,
+\ and lists beside the table held the names exported or made read-only without a value. An assignment in front of a
+\ command cost four searches of the whole environment.
+32 CONSTANT VARS-START
+4 CELLS 64 + CONSTANT VAR-ROW-START
+VARIABLE VAR-ROW-SIZE   VAR-ROW-START VAR-ROW-SIZE !     \ wider once there is a name of 64 characters
+VARIABLE VARS-CAP       VARS-START VARS-CAP !
+VARIABLE VARS#          0 VARS# !
+VARS-START VAR-ROW-START * BUFFER: VARS
+: V-ROW ( i --- v )   VAR-ROW-SIZE @ * VARS + ;
+: V-I ( v --- i )   VARS - VAR-ROW-SIZE @ / ;
+: V-ROOM ( v --- a )   CELL+ ;
+: V-FLAGS ( v --- a )   2 CELLS + ;
+: V-HASH ( v --- a )   3 CELLS + ;
+: V-NAME ( v --- c-addr )   4 CELLS + ;
+1 CONSTANT V-READONLY
+2 CONSTANT V-EXPORT
+4 CONSTANT V-IN-ENV      \ the process's environment has the name, or had
+8 CONSTANT V-NEW         \ set or marked since ENV-SYNC last saw it
+: V-FLAG? ( v flag --- f )   SWAP V-FLAGS @ AND ;
 
 \ ---- the index (Iteration 272) ----
-\ FIND-SHVAR searched every variable, comparing names: 25 microseconds a
-\ lookup with 500 variables, and every $HOME or $PATH - which live in the
-\ environment, not the table - paid the whole scan before getenv. dash
-\ hashes (DASH.md). SHVAR-INDEX is open addressing over the
-\ table: each slot holds a variable's number plus one, or 0; it is at
-\ least twice the table's capacity, so never more than half full. An
-\ added variable is inserted, a removed one taken out - until 1008 a
-\ removal, which every function's `local` is, had the next lookup build
-\ all of it again; a growing table still does. SHVAR-HASHES keeps each name's hash, so most slots are rejected
-\ without comparing names.
+\ Up to a hundred or so the engines' own scan of the names is cheaper than hashing one in Forth (676, 1008). Past
+\ that, open addressing: each slot holds a variable's number plus one, or 0; at least twice the table's room, so never
+\ more than half full. An added variable is put in, a removed one taken out; a table that grew has it built again.
+128 CONSTANT SCAN-MOST
 256 CONSTANT INDEX-START
-INDEX-START CELLS BUFFER: SHVAR-INDEX
-VARIABLE SHVAR-INDEX-SIZE   INDEX-START SHVAR-INDEX-SIZE !
-VARIABLE SHVAR-INDEX-OK?    0 SHVAR-INDEX-OK? !
+INDEX-START CELLS BUFFER: VAR-INDEX
+VARIABLE VAR-INDEX-SIZE   INDEX-START VAR-INDEX-SIZE !
+VARIABLE VAR-INDEX-OK?    0 VAR-INDEX-OK? !
 
 : NAME-HASH ( c-addr --- h )
   \ FNV-1a with a final mix. The first version, h*31+c, gave var_0 ..
@@ -468,91 +435,80 @@ VARIABLE SHVAR-INDEX-OK?    0 SHVAR-INDEX-OK? !
   2166136261 SWAP
   BEGIN DUP C@ ?DUP WHILE ROT XOR 16777619 * SWAP 1+ REPEAT DROP
   DUP 16 RSHIFT XOR  73244475 *  DUP 16 RSHIFT XOR ;
-: IDX-MASK ( --- m )   SHVAR-INDEX-SIZE @ 1- ;
-: IDX-SLOT ( k --- addr )   CELLS SHVAR-INDEX + ;
+: IDX-MASK ( --- m )   VAR-INDEX-SIZE @ 1- ;
+: IDX-SLOT ( k --- addr )   CELLS VAR-INDEX + ;
 : INDEX-INSERT ( i --- )
-  DUP CELLS SHVAR-HASHES + @ IDX-MASK AND
+  DUP V-ROW V-HASH @ IDX-MASK AND
   BEGIN DUP IDX-SLOT @ WHILE 1+ IDX-MASK AND REPEAT
   IDX-SLOT SWAP 1+ SWAP ! ;
 : INDEX-FIND ( i --- k )   \ the slot variable i is in
-  DUP CELLS SHVAR-HASHES + @ IDX-MASK AND
+  DUP V-ROW V-HASH @ IDX-MASK AND
   BEGIN DUP IDX-SLOT @ 2 PICK 1+ <> WHILE 1+ IDX-MASK AND REPEAT NIP ;
 : INDEX-REMOVE ( i --- )   \ out of its slot; those after it, up to an empty one, put in again
   INDEX-FIND  0 OVER IDX-SLOT !
   BEGIN 1+ IDX-MASK AND DUP IDX-SLOT @ ?DUP WHILE 0 2 PICK IDX-SLOT !  1- INDEX-INSERT REPEAT DROP ;
 : INDEX-REBUILD ( --- )
-  INDEX-START BEGIN DUP SHVAR-CAP @ 2* < WHILE 2* REPEAT
-  DUP CELLS ENSURE-BUFFER SHVAR-INDEX
-  DUP SHVAR-INDEX-SIZE !
-  SHVAR-INDEX SWAP CELLS 0 FILL
-  SHVAR-COUNT @ 0 ?DO I INDEX-INSERT LOOP
-  -1 SHVAR-INDEX-OK? ! ;
-
-: GROW-SHVARS ( --- f )
-\ Room for one more variable? Doubles the table if it can.
-  SHVAR-COUNT @ SHVAR-CAP @ < IF -1 EXIT THEN
-  SHVAR-CAP @ SHVARS-HARD-MAX < 0= IF 0 EXIT THEN
-  SHVAR-CAP @ 2*
-  DUP SHVAR-NAME-MAX * ENSURE-BUFFER SHVAR-NAMES
-  DUP CELLS ENSURE-BUFFER SHVAR-VALS
-  DUP CELLS ENSURE-BUFFER SHVAR-VCAPS
-  DUP ENSURE-BUFFER SHVAR-RO
-  DUP ENSURE-BUFFER SHVAR-NOENV
-  DUP CELLS ENSURE-BUFFER SHVAR-HASHES
-  SHVAR-CAP !  0 SHVAR-INDEX-OK? !  -1 ;
-
-VARIABLE SVV-SRC
-VARIABLE SVV-I
-VARIABLE SVV-LEN
-VARIABLE SVV-NEW
-
-: SET-SHVAR-VALUE ( value-addr i --- )
-\ Store a NUL-terminated value in variable i. The new block is filled
-\ before the old one is retired, so the value may come from the old one.
-  SHADOW{ SVV-SRC SVV-I | SVV-LEN SVV-NEW }
-  SVV-SRC @ CSTRLEN SVV-LEN !
-  SVV-LEN @ 1+ SVV-I @ CELLS SHVAR-VCAPS + @ > IF
-    SVV-LEN @ 1+ 32 MAX  SVV-I @ CELLS SHVAR-VCAPS + @ 2* MAX
-    DUP ALLOCATE ABORT" shell: out of memory" SVV-NEW !
-    SVV-I @ CELLS SHVAR-VCAPS + !
-    SVV-SRC @ SVV-NEW @ SVV-LEN @ 1+ MOVE
-    SVV-I @ CELLS SHVAR-VALS + @ ?DUP IF BUF-RETIRE THEN
-    SVV-NEW @ SVV-I @ CELLS SHVAR-VALS + !
-  ELSE
-    SVV-SRC @ SVV-I @ CELLS SHVAR-VALS + @ SVV-LEN @ 1+ MOVE
-  THEN ;
-
-
-: FIND-SHVAR-SCAN ( name-addr --- i | -1 )   \ a small table: every entry
-  \ (676) The engines' primitive since 676 - a Forth loop until then, a
-  \ variable for its index ("not DO and I - I is a colon word"): 5-14 %
-  \ of the native shell's time, 3-6 % of CV8's, priced at 660 by doing
-  \ it twice. The first name equal to name-addr's, as the loop's was.
-  SHVAR-NAMES SHVAR-COUNT @ SHVAR-NAME-MAX CTABLE-FIND ;
-
-: FIND-SHVAR ( name-addr --- i | -1 )   \ through the index
-  \ Up to a hundred or so the primitive's scan is cheaper than hashing
-  \ the name in Forth (1008; it was eight, measured when both were).
-  SHVAR-COUNT @ 128 > 0= IF FIND-SHVAR-SCAN EXIT THEN
-  SHVAR-INDEX-OK? @ 0= IF INDEX-REBUILD THEN
-  DUP NAME-HASH                             ( name h )
-  DUP IDX-MASK AND                          ( name h k )
+  INDEX-START BEGIN DUP VARS-CAP @ 2* < WHILE 2* REPEAT
+  DUP CELLS ENSURE-BUFFER VAR-INDEX
+  DUP VAR-INDEX-SIZE !
+  VAR-INDEX SWAP CELLS 0 FILL
+  VARS# @ 0 ?DO  I V-ROW DUP V-NAME NAME-HASH SWAP V-HASH !  I INDEX-INSERT  LOOP
+  -1 VAR-INDEX-OK? ! ;
+: INDEX-LOOKUP ( name --- v | 0 )
+  VAR-INDEX-OK? @ 0= IF INDEX-REBUILD THEN
+  DUP NAME-HASH DUP IDX-MASK AND            ( name h k )
   BEGIN DUP IDX-SLOT @ ?DUP WHILE           ( name h k i+1 )
-    1- DUP CELLS SHVAR-HASHES + @ 3 PICK = IF
-      DUP SHVAR-NAME-SLOT 4 PICK CSTR= IF NIP NIP NIP EXIT THEN
+    1- V-ROW DUP V-HASH @ 3 PICK = IF
+      DUP V-NAME 4 PICK CSTR= IF NIP NIP NIP EXIT THEN
     THEN DROP
     1+ IDX-MASK AND
-  REPEAT
-  DROP 2DROP -1 ;
+  REPEAT 2DROP DROP 0 ;
 
-: GET-SHVAR ( name-addr --- value-addr | 0 )
-  FIND-SHVAR
-  DUP -1 = IF DROP 0 EXIT THEN
-  SHVAR-VALUE-SLOT ;
+: FIND-ROW ( name --- v | 0 )
+  VARS# @ SCAN-MOST > IF INDEX-LOOKUP EXIT THEN
+  VARS 4 CELLS + VARS# @ VAR-ROW-SIZE @ CTABLE-FIND  DUP 0< IF DROP 0 ELSE V-ROW THEN ;
+\ The rows last found, by a name's first two characters: a script goes round with a few names, and they come after all
+\ the environment's (1011). Any row that moves empties it.
+64 CELLS BUFFER: V-FOUND
+: V-FORGET ( --- )   V-FOUND 64 CELLS 0 FILL ;
+: FIND-VAR ( name --- v | 0 )
+  DUP C@ OVER 1+ C@ 3 LSHIFT XOR 63 AND CELLS V-FOUND +      ( name slot )
+  DUP @ ?DUP IF  2 PICK OVER V-NAME 1 1 CTABLE-FIND 0= IF NIP NIP EXIT THEN DROP THEN     \ the engines' compare: a table of one
+  OVER FIND-ROW DUP IF DUP ROT ! ELSE NIP THEN NIP ;
+: GET-SHVAR ( name --- value | 0 )   FIND-VAR DUP IF @ THEN ;
 
-VARIABLE SV-NAME
-VARIABLE SV-VALUE
-VARIABLE SV-IDX
+: WIDEN-ROWS ( size --- )   \ each row made that long, the last first
+  V-FORGET  DUP VARS-CAP @ * ENSURE-BUFFER VARS
+  VAR-ROW-SIZE @ OVER VAR-ROW-SIZE !                          ( new old )
+  VARS# @ BEGIN DUP WHILE  1-                                 ( new old i )
+    2DUP * VARS +  OVER V-ROW  3 PICK MOVE  REPEAT 2DROP DROP ;
+: ADD-VAR ( name --- v )   \ a row for it, with no value and no flags
+  VAR-ROW-SIZE @ BEGIN OVER CSTRLEN 5 CELLS + OVER > WHILE 2* REPEAT
+  DUP VAR-ROW-SIZE @ = IF DROP ELSE WIDEN-ROWS THEN
+  VARS# @ VARS-CAP @ = IF  V-FORGET
+    VARS-CAP @ 2* DUP VARS-CAP !  VAR-ROW-SIZE @ * ENSURE-BUFFER VARS  0 VAR-INDEX-OK? ! THEN
+  VARS# @ V-ROW  1 VARS# +!                                   ( name v )
+  DUP 4 CELLS 0 FILL  2DUP V-NAME OVER CSTRLEN 1+ MOVE
+  VAR-INDEX-OK? @ IF  OVER NAME-HASH OVER V-HASH !  DUP V-I INDEX-INSERT  THEN  NIP ;
+: VAR-ROW ( name --- v )   DUP FIND-VAR ?DUP IF NIP ELSE ADD-VAR THEN ;
+
+VARIABLE IFS-CACHED?     \ IFS$ has it; any variable set or removed may have been it
+VARIABLE PATH-ASSIGNED?  \ PATH was: the remembered commands are forgotten, even when it is the same (XCU 2.9.1.1; 437)
+: V-TOUCHED ( name --- )
+  0 IFS-CACHED? !  DUP C@ 80 = IF S" PATH" ROT STR0= IF -1 PATH-ASSIGNED? ! THEN ELSE DROP THEN ;
+
+\ A value that fits its block is copied into it; a longer one has a block
+\ of at least twice the size, and the old one is retired, not freed -
+\ something of this command's may point into it - which only growth does,
+\ so a loop assigning a million times keeps no more than a few (252).
+: V-SET ( c-addr v --- )
+  OVER CSTRLEN 1+  2DUP SWAP V-ROOM @ > IF                    ( c-addr v n )
+    DUP 32 MAX  2 PICK V-ROOM @ 2* MAX  DUP ALLOCATE ABORT" shell: out of memory"     ( c-addr v n room new )
+    4 PICK OVER 4 PICK MOVE                                   \ filled first: the text may be the old block's
+    3 PICK V-ROOM @ IF 3 PICK @ BUF-RETIRE THEN
+    3 PICK !  2 PICK V-ROOM !  2DROP DROP
+  ELSE >R @ R> MOVE THEN ;
+: V-FREE ( v --- )   DUP V-ROOM @ IF DUP @ FREE DROP THEN  0 OVER !  0 SWAP V-ROOM ! ;
 
 VARIABLE INTERACTIVE?   \ standard input is a terminal: prompts, no exit on errors
 
@@ -570,217 +526,75 @@ VARIABLE INTERACTIVE?   \ standard input is a terminal: prompts, no exit on erro
 \ Deferred because SHELL-EXIT is defined further down.
 DEFER SPECIAL-ERROR   ( status --- )
 
-VARIABLE PATH-ASSIGNED?   \ PATH was assigned: forget remembered commands
-
-\ Names exported while they have no value (Iteration 469). This shell's
-\ "exported" is "in the process environment", and a name with no value
-\ cannot go there - `export FOO` then `FOO=bar` left FOO out of every
-\ child's environment, where POSIX gives the name the export attribute
-\ at once and dash and bash pass bar on. Kept here until the name is
-\ assigned, which moves it into the environment, or unset, which drops
-\ the attribute. NUL after each name.
-256 BUFFER: XP-BUF
-VARIABLE XP#
-VARIABLE XPR-OFF
-VARIABLE XPR-N
-
-: XP-FIND ( name --- offset | -1 )
-  0
-  BEGIN DUP XP# @ < WHILE
-    2DUP XP-BUF + CSTR= IF NIP EXIT THEN
-    XP-BUF OVER + CSTRLEN 1+ +
-  REPEAT 2DROP -1 ;
-
-: XP-ADD ( name --- )
-  DUP XP-FIND 0< 0= IF DROP EXIT THEN
-  DUP CSTRLEN 1+
-  XP# @ OVER + ENSURE-BUFFER XP-BUF
-  XP-BUF XP# @ +  SWAP
-  DUP XP# +!
-  MOVE ;
-
-: XP-REMOVE ( name --- )
-  XP-FIND DUP 0< IF DROP EXIT THEN  XPR-OFF !
-  XP-BUF XPR-OFF @ + CSTRLEN 1+ XPR-N !
-  XP-BUF XPR-OFF @ + XPR-N @ +
-  XP-BUF XPR-OFF @ +
-  XP# @ XPR-OFF @ - XPR-N @ -
-  MOVE
-  XPR-N @ NEGATE XP# +! ;
-
-\ Names made read-only while unset (Iteration 603): `readonly Y` with Y
-\ unset marks the name, POSIX says, and Y=1 must then fail - dash and
-\ bash refuse it. The table keeps the flag per slot and a slot exists
-\ only for a set variable, so the mark was lost and Y=1 went through.
-\ Kept here, as XP-BUF keeps names exported while unset - and never
-\ removed, as such a name can be neither assigned nor unset. NUL after
-\ each name.
-256 BUFFER: RU-BUF
-VARIABLE RU#
-
-: RU-FIND ( name --- offset | -1 )
-  0
-  BEGIN DUP RU# @ < WHILE
-    2DUP RU-BUF + CSTR= IF NIP EXIT THEN
-    RU-BUF OVER + CSTRLEN 1+ +
-  REPEAT 2DROP -1 ;
-
-: RU-ADD ( name --- )
-  DUP RU-FIND 0< 0= IF DROP EXIT THEN
-  DUP CSTRLEN 1+
-  RU# @ OVER + ENSURE-BUFFER RU-BUF
-  RU-BUF RU# @ +  SWAP
-  DUP RU# +!
-  MOVE ;
-
-VARIABLE IFS-CACHED?   \ IFS$ has it; any variable set or removed may have been it
-
-: SET-SHVAR ( name-addr value-addr --- )  \ both NUL-terminated C
-                                            \ strings. Updates an
-                                            \ existing slot if the
-                                            \ name is already present,
-                                            \ otherwise appends a new
-                                            \ one - silently does
-                                            \ nothing if the table is
-                                            \ full, or if either
-                                            \ string doesn't fit its
-                                            \ slot (SAFE-CSTR-COPY's
-                                            \ own bounds check),
-                                            \ matching this shell's
-                                            \ sparse error handling
-                                            \ elsewhere. Captures both
-                                            \ arguments into variables
-                                            \ immediately, rather than
-                                            \ carrying them through the
-                                            \ FIND-SHVAR/SHVAR-COUNT
-                                            \ stack logic below them -
-                                            \ the first version of this
-                                            \ word didn't, and ended up
-                                            \ feeding SAFE-CSTR-COPY
-                                            \ the wrong address (found
-                                            \ by testing directly: the
-                                            \ name and value slots came
-                                            \ out swapped).
-  0 IFS-CACHED? !
-  \ Any assignment to PATH, even of the value it has, forgets the
-  \ remembered command paths (XCU 2.9.1.1, like `hash -r`); CC-CHECK sees
-  \ this flag. It compared values only, so `PATH="$PATH"` after a new
-  \ command appeared earlier on the path still ran the old one
-  \ (Iteration 437, yash simple-p.tst:237). One compare per assignment.
-  OVER DUP C@ 80 = IF S" PATH" ROT STR0= IF -1 PATH-ASSIGNED? ! THEN ELSE DROP THEN
-  SHADOW{ SV-NAME SV-VALUE | SV-IDX }
-  \ A name that does not fit is refused before an entry is made: the
-  \ copy below used to fail silently, and a new entry kept whatever
-  \ name its slot last held (Iteration 252).
-  SV-NAME @ CSTRLEN SHVAR-NAME-MAX < 0= IF
-    S" shell: variable name too long" ERR-TYPE ERR-NL  2 LAST-STATUS !
-    -1 VALUE-FAILED? !
-    EXIT
+: SET-VAR ( name value flags --- )   \ every assignment there is: the value, and the flags besides those it has
+  >R  OVER V-TOUCHED  OVER VAR-ROW                            ( name value v )
+  DUP V-READONLY V-FLAG? IF
+    R> 2DROP DROP  S" shell: " ERR-TYPE ERR-CSTR S" : is read only" ERR-TYPE ERR-NL     \ on stderr, status 2 (357)
+    -1 VALUE-FAILED? !  2 SPECIAL-ERROR  EXIT                 \ the caller's to report; XCU 2.8.1 (376)
   THEN
-  \ A name made read-only while unset refuses before a slot is made for
-  \ it - a slot would itself set it, to the empty string (603)
-  SV-NAME @ RU-FIND 0< 0= IF
-    S" shell: " ERR-TYPE SV-NAME @ ERR-CSTR
-    S" : is read only" ERR-TYPE ERR-NL
-    -1 VALUE-FAILED? !  2 SPECIAL-ERROR  EXIT
-  THEN
-  SV-NAME @ FIND-SHVAR
-  DUP -1 = IF
-    DROP
-    GROW-SHVARS 0= IF
-      \ FORTH-STYLE.md's memory policy (16): a full fixed table must never fail
-      \ silently. This used to just EXIT, so the 33rd variable was
-      \ never set and every later use of it expanded to empty -
-      \ wrong output rather than an error (found in Iteration 44,
-      \ diagnosed only now).
-      ." shell: too many shell variables" CR
-      EXIT
-    THEN
-    SHVAR-COUNT @ DUP 1+ SHVAR-COUNT !
-    SV-NAME @ NAME-HASH OVER CELLS SHVAR-HASHES + !
-    SHVAR-INDEX-OK? @ IF DUP INDEX-INSERT THEN
-    DUP SHVAR-RO + 0 SWAP C!        \ new slots start writable
-    DUP SHVAR-NOENV + 0 SWAP C!     \ and not known absent from the environment
-  THEN
-  SV-IDX !
-  \ A readonly variable refuses assignment, per POSIX. Checked here
-  \ rather than in each caller, so every path that can set a variable
-  \ (plain assignment, export, ${VAR:=word}, a for loop's own control
-  \ variable) is covered by one test.
-  SV-IDX @ SHVAR-RO + C@ IF
-    \ A readonly variable cannot be assigned to: the message goes to
-    \ standard error, as every other diagnostic does, and the status is
-    \ 2 (Iteration 357). This wrote to standard OUTPUT and left the
-    \ status at 0, so a script could not tell it had failed.
-    S" shell: " ERR-TYPE SV-NAME @ ERR-CSTR
-    S" : is read only" ERR-TYPE ERR-NL
-    -1 VALUE-FAILED? !                       \ the status the caller reports
-    2 SPECIAL-ERROR                          \ XCU 2.8.1 (Iteration 376)
-    EXIT
-  THEN
-  SV-NAME @ SV-IDX @ SHVAR-NAME-SLOT SHVAR-NAME-MAX SAFE-CSTR-COPY DROP
-  SV-VALUE @ SV-IDX @ SET-SHVAR-VALUE
-  \ A variable in the environment - inherited, or exported - is exported
-  \ with its new value (XCU 2.5.3, 2.9.1): `PATH=/x` changed only the
-  \ shell's copy, so commands kept being found along the old PATH
-  \ (Iteration 269).
-  \ Searched once while the environment stays as it is (Iteration 650).
-  SV-IDX @ SHVAR-NOENV + C@ 0= IF
-    SV-NAME @ GETENV IF SV-VALUE @ SV-NAME @ SETENV DROP EXIT THEN
-    -1 SV-IDX @ SHVAR-NOENV + C!
-  THEN
-  \ ... or exported earlier while it had no value
-  XP# @ IF
-    SV-NAME @ XP-FIND 0< 0= IF
-      SV-VALUE @ SV-NAME @ SETENV DROP  SV-NAME @ XP-REMOVE
-    THEN
-  THEN ;
+  TUCK V-SET  V-FLAGS DUP @ R> OR V-NEW OR SWAP !  DROP ;
+: SET-SHVAR ( name value --- )   0 SET-VAR ;
+: V-MARK ( name flag --- )   \ exported, or read-only: with a value or before it has one (469, 603)
+  SWAP VAR-ROW V-FLAGS  TUCK @ OR V-NEW OR SWAP ! ;
 
-: REMOVE-SHVAR ( name-addr --- )  \ shifts the last entry into the
-                                    \ removed slot rather than
-                                    \ shifting every following entry
-                                    \ down - order doesn't matter for
-                                    \ a lookup-only table. A no-op if
-                                    \ the name isn't present.
-  FIND-SHVAR
-  DUP -1 = IF DROP EXIT THEN
-  0 IFS-CACHED? !
-  DUP CELLS SHVAR-VALS + @ ?DUP IF FREE DROP THEN
-  SHVAR-INDEX-OK? @ IF DUP INDEX-REMOVE THEN
-  SHVAR-COUNT @ 1- 2DUP <> IF              ( i last )
-    SHVAR-INDEX-OK? @ IF OVER 1+ OVER INDEX-FIND IDX-SLOT ! THEN
-    \ The last entry moves into the hole - its readonly flag too,
-    \ which until Iteration 252 stayed behind.
-    DUP SHVAR-NAME-SLOT 2 PICK SHVAR-NAME-SLOT SHVAR-NAME-MAX MOVE
-    DUP CELLS SHVAR-VALS + @   2 PICK CELLS SHVAR-VALS + !
-    DUP CELLS SHVAR-VCAPS + @  2 PICK CELLS SHVAR-VCAPS + !
-    DUP SHVAR-RO + C@          2 PICK SHVAR-RO + C!
-    DUP SHVAR-NOENV + C@       2 PICK SHVAR-NOENV + C!
-    DUP CELLS SHVAR-HASHES + @ 2 PICK CELLS SHVAR-HASHES + !
-  THEN
-  \ The last slot is free now: no block, so the next variable to take
-  \ it allocates its own instead of freeing one it does not own.
-  0 OVER CELLS SHVAR-VALS + !  0 OVER CELLS SHVAR-VCAPS + !
-  0 OVER SHVAR-RO + C!  0 OVER SHVAR-NOENV + C!
-  SHVAR-COUNT !  DROP ;
+: REMOVE-VAR ( v --- )   \ the last row takes its place
+  V-FORGET
+  DUP V-IN-ENV V-FLAG? IF DUP V-NAME UNSETENV DROP THEN
+  DUP V-FREE
+  VAR-INDEX-OK? @ IF DUP V-I INDEX-REMOVE THEN
+  -1 VARS# +!  VARS# @ V-ROW  2DUP <> IF                      ( v last )
+    VAR-INDEX-OK? @ IF OVER V-I 1+ OVER V-I INDEX-FIND IDX-SLOT ! THEN
+    2DUP SWAP VAR-ROW-SIZE @ MOVE
+  THEN 2DROP ;
+: REMOVE-SHVAR ( name --- )   \ unset, its flags with it - and any other of the name, which an environment may have twice
+  DUP V-TOUCHED  BEGIN DUP FIND-VAR ?DUP WHILE REMOVE-VAR REPEAT DROP ;
+
+\ ---- a variable put aside and brought back (256, 271): an assignment's in front of a command, a function's `local` ----
+\ Four cells: a copy of its name; its value, the block itself; that block's room; its flags, -1 when there was no such
+\ variable.
+4 CELLS CONSTANT V-ASIDE
+: STRDUP ( c-addr --- a )   \ a heap copy of a NUL-terminated string
+  DUP CSTRLEN 1+ DUP ALLOCATE ABORT" shell: out of memory"
+  DUP >R SWAP MOVE R> ;
+: V-KEEP ( name a --- )   \ the variable has no value now, and its flags still
+  OVER STRDUP OVER !  SWAP FIND-VAR ?DUP 0= IF -1 SWAP 3 CELLS + ! EXIT THEN            ( a v )
+  2DUP @ SWAP CELL+ !  2DUP V-ROOM @ SWAP 2 CELLS + !  2DUP V-FLAGS @ SWAP 3 CELLS + !
+  0 OVER !  0 SWAP V-ROOM !  DROP ;
+: V-BACK ( a --- )
+  DUP @ V-TOUCHED
+  DUP 3 CELLS + @ 0< IF DUP @ REMOVE-SHVAR ELSE
+    DUP @ VAR-ROW                                             ( a v )
+    DUP V-FREE  OVER CELL+ @ OVER !  OVER 2 CELLS + @ OVER V-ROOM !
+    V-FLAGS DUP @ V-IN-ENV AND  2 PICK 3 CELLS + @ OR V-NEW OR SWAP !
+  THEN  @ FREE DROP ;
+VARIABLE TEMPS      \ the record of the assignments being made: how many, then four cells each; 0: they are to stay
+: TEMP-RECORD ( n --- )   \ an empty one, room in it for n
+  V-ASIDE * CELL+ ALLOCATE ABORT" shell: out of memory"  DUP TEMPS !  0 SWAP ! ;
+: TEMP-KEEP ( name --- )   TEMPS @ DUP @ V-ASIDE * CELL+ +  1 TEMPS @ +!  V-KEEP ;
+: TEMP-RESTORE ( record --- )   \ the last first
+  DUP @ BEGIN DUP WHILE  1-  2DUP V-ASIDE * CELL+ + V-BACK  REPEAT DROP  FREE DROP ;
+
+\ ---- the environment ----
+: ENV-SYNC ( --- )   \ made what a program is to be given: the exported variables that have a value
+  VARS# @ 0 ?DO  I V-ROW                                      ( v )
+    DUP V-EXPORT V-FLAG? OVER @ 0<> AND IF
+      DUP V-NEW V-FLAG? IF  DUP @ OVER V-NAME SETENV DROP  DUP V-FLAGS DUP @ V-NEW INVERT AND V-IN-ENV OR SWAP !  THEN
+    ELSE
+      DUP V-IN-ENV V-FLAG? IF  DUP V-NAME UNSETENV DROP  DUP V-FLAGS DUP @ V-IN-ENV INVERT AND SWAP !  THEN
+    THEN DROP
+  LOOP ;
 
 DEFER POS-DIGIT-CALL   \ patched once POS-PARAM-SLOT exists, below
 
 VARIABLE CUR-LINENO   \ the line the running command began on, 0 if none
 DEFER LINENO>STR ( n --- c-addr )   \ N>STR, defined below
 
-: LOOKUP-VAR ( name-addr --- value-addr | 0 )
-  \ A positional parameter, if it is a number; a variable; or what the environment has under that name
+: LOOKUP-VAR ( name --- value | 0 )   \ of a positional parameter, if it is a number; of a variable
   DUP C@ 48 - 10 U< IF POS-DIGIT-CALL EXIT THEN
-  DUP GET-SHVAR DUP 0= IF
-    DROP DUP GETENV ?DUP IF NIP EXIT THEN
-    \ LINENO, while no variable of that name exists: the line the
-    \ running command began on (XCU 2.5.3; Iteration 475). Answered
-    \ here, where a lookup has already failed, so no other name pays
-    \ for it; an assignment to LINENO makes it an ordinary variable,
-    \ which POSIX allows.
-    S" LINENO" ROT STR0= IF CUR-LINENO @ ?DUP IF LINENO>STR EXIT THEN THEN 0
-  ELSE SWAP DROP THEN ;
+  DUP GET-SHVAR DUP IF NIP EXIT THEN DROP
+  \ LINENO, while no variable of that name has a value: the line the running command began on (XCU 2.5.3; 475).
+  \ Here, where a lookup has already failed, so no other name pays for it; an assignment makes it an ordinary variable
+  S" LINENO" ROT STR0= IF CUR-LINENO @ ?DUP IF LINENO>STR EXIT THEN THEN 0 ;
 
 \ ==================================================================
 \ Positional parameters: a script's arguments, or within a function its own
@@ -1039,10 +853,9 @@ VARIABLE OPT-PIPEFAIL  \ set -o pipefail: a pipeline fails if any command in it 
                        \ non-zero one, and 0 only if every command succeeded
 VARIABLE OPT-ALLEXPORT \ set -a: every assignment is exported too
 
-: SET-SHVAR-A ( name-addr value-addr --- )   \ an assignment the shell makes
+: SET-SHVAR-A ( name value --- )   \ an assignment the script makes
   \ ... exported under `set -a`, as `read`'s, `for`'s and `getopts`'s are (432), ${x:=y}'s and $((x=1))'s (1009)
-  2DUP SET-SHVAR
-  OPT-ALLEXPORT @ IF SWAP SETENV DROP ELSE 2DROP THEN ;
+  OPT-ALLEXPORT @ V-EXPORT AND SET-VAR ;
 VARIABLE OPT-VERBOSE   \ set -v: each line of input is echoed as it is read
 VARIABLE OPT-MONITOR   \ set -m: accepted and reported; jobs run as before
 VARIABLE OPT-STDIN     \ commands read from standard input: `s` in $- (713)
@@ -1658,8 +1471,7 @@ VARIABLE HD-RD   VARIABLE HD-WR
 
 : HAS-SLASH? ( c-addr u --- f )   47 SCAN NIP 0<> ;
 
-VARIABLE PATH-CUR
-VARIABLE PATH-END2
+
 
 \ Try one PATH directory (c-addr u, no trailing slash) against ARGV[0].
 \ Builds "dir/cmd" into PATHBUF and attempts EXECVE. Only returns if
@@ -1793,7 +1605,7 @@ DEFER EXEC-AS-SCRIPT   ( path --- )   \ tree.4: returns only if it could not
   DUP -8 = IF DROP EXEC-AS-SCRIPT ELSE NIP NOTE-EXEC-ERR THEN ;
 
 : RUN-CHILD ( --- )  \ resolve ARGV[0] and exec it; exits 126 or 127 if it cannot
-  CLOSE-SAVED-FDS
+  ENV-SYNC  CLOSE-SAVED-FDS
   0 EXEC-ERR !
   CMD-RESOLVED @ ?DUP IF TRY-EXEC THEN
   ARGV @ DUP CSTRLEN HAS-SLASH? IF
@@ -1931,7 +1743,6 @@ VARIABLE BI#
   BUILTINS-CHANGED? @ IF LIST-BUILTINS THEN
   BI-NAMES BI# @ BI-WIDTH CTABLE-FIND DUP 0< IF DROP 0 ELSE CELLS BI-ENTRIES + @ THEN ;
 : BI-XT ( entry --- xt )   CELL+ @ START @ + ;
-: FIND-BUILTIN ( c-addr --- xt | 0 )   BUILTIN-ENTRY DUP IF BI-XT THEN ;
 : BI-SPECIAL? ( entry | 0 --- f )   DUP IF 2 CELLS + @ BI-SPECIAL AND THEN ;
 
 : SPECIAL-BUILTIN? ( c-addr --- f )
@@ -2108,8 +1919,7 @@ CREATE DOT-CSTR  46 C, 0 C,   \ ".", NUL-terminated, for FILE-MODE
   THEN
   CWDBUF PATH-MAX GETCWD IF DROP EXIT THEN   \ no current directory to name
   0 CWDBUF ROT + C!
-  PWD-NM CWDBUF SET-SHVAR
-  CWDBUF PWD-NM SETENV DROP ;
+  PWD-NM CWDBUF V-EXPORT SET-VAR ;
 
 : CD-TO ( c-addr --- f )   \ try it; -1 if the shell moved
   CD-PHYS? @ IF
@@ -2196,68 +2006,30 @@ CREATE DOT-CSTR  46 C, 0 C,   \ ".", NUL-terminated, for FILE-MODE
     DUP CD-TO IF DROP 0 LAST-STATUS ! ELSE CD-FAILED THEN
   THEN ;
 
+: PHYSICAL-DIR ( --- c-addr u )   CWDBUF PATH-MAX GETCWD DROP CWDBUF SWAP ;
+: LOGICAL-DIR ( --- c-addr u )   \ $PWD, if that is a path from the root
+  PWD-NM LOOKUP-VAR ?DUP IF DUP C@ 47 = IF DUP CSTRLEN EXIT THEN DROP THEN PHYSICAL-DIR ;
 : DO-PWD ( --- )
   \ `pwd` prints the LOGICAL path - $PWD - unless -P asks for the
   \ resolved one (XCU pwd). It always resolved until Iteration 319.
   S" LP" OPTIONS 0= IF EXIT THEN
-  80 OPT? 76 OPT? > 0= IF
-    PWD-NM LOOKUP-VAR ?DUP IF
-      DUP C@ 47 = IF DUP CSTRLEN TYPE CR 0 LAST-STATUS ! EXIT THEN
-      DROP
-    THEN
-  THEN
-  CWDBUF PATH-MAX GETCWD DROP CWDBUF SWAP TYPE CR
-  0 LAST-STATUS ! ;
+  80 OPT? 76 OPT? > IF PHYSICAL-DIR ELSE LOGICAL-DIR THEN TYPE CR  0 LAST-STATUS ! ;
 
-VARIABLE EX-I
-
-: .EXPORT-LINE ( c-addr --- )   \ NAME=VALUE printed as `export NAME='VALUE'`
-  S" export " TYPE
-  BEGIN DUP C@ DUP 0<> SWAP 61 <> AND WHILE DUP C@ EMIT 1+ REPEAT
-  DUP C@ 61 = IF
-    1+ [CHAR] = EMIT [CHAR] ' EMIT
-    BEGIN DUP C@ ?DUP WHILE
-      \ a quote inside the value, closed and reopened as dash does it
-      DUP 39 = IF DROP S" '" TYPE 34 EMIT 39 EMIT 34 EMIT S" '" TYPE ELSE EMIT THEN  1+
-    REPEAT
-    [CHAR] ' EMIT
-  THEN
-  DROP CR ;
-
-: EXPORT-LIST ( --- )   \ everything in the environment, as the shell reads it
-  0 EX-I !
-  BEGIN EX-I @ ENV-AT ?DUP WHILE
-    .EXPORT-LINE
-    EX-I @ 1+ EX-I !
-  REPEAT
-  \ ... and the names exported with no value yet, as `export NAME`, which
-  \ is how dash lists them and how the list reads back in (Iteration 469).
-  0
-  BEGIN DUP XP# @ < WHILE
-    S" export " TYPE  XP-BUF OVER + DUP CSTRLEN TYPE CR
-    XP-BUF OVER + CSTRLEN 1+ +
-  REPEAT DROP
-  0 LAST-STATUS ! ;
-
-: EXPORT-ONE ( c-addr --- )   \ one operand: NAME=value, or NAME
-  DUP FIND-EQ-OR-END 2DUP NAME-ARG 0= IF 2DROP EXIT THEN  OVER +     ( name end )
-  DUP C@ IF                                  \ NAME=value: split at the '=' in place
-    0 OVER C!  1+  2DUP SET-SHVAR  SWAP SETENV DROP EXIT
-  THEN DROP
-  \ A bare NAME exports the value it has; one with none is remembered
-  \ until it gets one (XP-ADD, Iteration 469). A name that is only in the
-  \ environment already is exported already.
-  DUP GET-SHVAR ?DUP IF SWAP SETENV DROP ELSE
-    DUP GETENV IF DROP ELSE XP-ADD THEN
-  THEN ;
-
+DEFER LIST-VARS   ( flag c-addr u --- )   \ `set`'s listing, or export's, or readonly's (defined further on)
+: MARK-ARGS ( flag --- )   \ export's operands, or readonly's: NAME=value or NAME, any number of them (422)
+  0 LAST-STATUS !  ARGC @ 1 ?DO                               ( flag )
+    I ARGV@ DUP FIND-EQ-OR-END  2DUP NAME-ARG IF              ( flag name u )
+      OVER + DUP C@ IF
+        0 OVER C!  2DUP 1+ 4 PICK SET-VAR  61 SWAP C!  DROP   \ split where it stands, and put back: it may be the
+      ELSE DROP OVER V-MARK THEN                              \ function's own text, which runs again (1011)
+    ELSE 2DROP THEN
+  LOOP DROP ;
 : DO-EXPORT ( --- )
-  \ EVERY operand. This handled ARGV[1] and ignored the rest, so
-  \ `export a=A b c=C` set a and left b unexported and c unassigned -
-  \ found by yash's export-p.tst (Iteration 422).
   S" p" OPTIONS 0= IF EXIT THEN
-  ARGC @ 1 = IF EXPORT-LIST EXIT THEN
-  0 LAST-STATUS !  ARGC @ 1 ?DO I ARGV@ EXPORT-ONE LOOP ;
+  ARGC @ 1 = IF V-EXPORT S" export " LIST-VARS EXIT THEN  V-EXPORT MARK-ARGS ;
+: DO-READONLY ( --- )
+  S" p" OPTIONS 0= IF EXIT THEN
+  ARGC @ 1 = IF V-READONLY S" readonly " LIST-VARS EXIT THEN  V-READONLY MARK-ARGS ;
 
 VARIABLE UN-I
 VARIABLE UN-FUNCS?
@@ -2277,10 +2049,10 @@ DEFER REMOVE-FUNC-CALL   ( name-addr --- )   \ tree.4's
   1 UN-I !  102 OPT? 118 OPT? > UN-FUNCS? !
   BEGIN UN-I @ ARGC @ < WHILE
     UN-I @ ARGV@  UN-FUNCS? @ IF REMOVE-FUNC-CALL ELSE         ( name )
-      DUP FIND-SHVAR DUP 0< IF DROP DUP RU-FIND 0< 0= ELSE SHVAR-RO + C@ THEN IF   \ RU-FIND: read-only while unset (603)
+      DUP FIND-VAR DUP IF V-READONLY V-FLAG? THEN IF
         S" shell: unset: " ERR-TYPE ERR-CSTR  S" : is read only" ERR-TYPE ERR-NL  1 SPECIAL-ERROR
       ELSE
-        DUP REMOVE-SHVAR  DUP UNSETENV DROP  XP-REMOVE           \ and the attribute
+        REMOVE-SHVAR
       THEN
     THEN
     1 UN-I +!
@@ -2574,91 +2346,25 @@ DEFER TP-EXPR-CALL   ( --- f )
   THEN
   ARGC @ 1- RUN-TEST ;
 
-\ ==================================================================
-\ Assignment machinery, moved ahead of DISPATCH so `readonly NAME=value`
-\ can reuse it instead of reimplementing the split (Iteration 51).
-\ ==================================================================
-
-
-: ASSIGNMENT-EQPOS ( c-addr --- eqpos | -1 )  \ c-addr: a NUL-
-                                                \ terminated string
-                                                \ (ARGV[0]). The offset
-                                                \ of its first '=' if
-                                                \ everything before it
-                                                \ forms a valid,
-                                                \ non-empty POSIX name
-                                                \ - else -1 (not an
-                                                \ assignment word at
-                                                \ all).
-  DUP FIND-EQ-OR-END
-  2DUP + C@ 61 <> IF 2DROP -1 EXIT THEN
-  2DUP VALID-NAME? 0= IF 2DROP -1 EXIT THEN
-  SWAP DROP ;
-
-SHVAR-NAME-MAX BUFFER: ASSIGN-NAME-BUF
-SHVAR-VALUE-MAX BUFFER: ASSIGN-VALUE-BUF
-
-VARIABLE DA-ADDR
-VARIABLE DA-EQ
-
-: SPLIT-ASSIGN-AT ( c-addr eqpos --- )
-  \ Split a validated "NAME=value" word into ASSIGN-NAME-BUF and
-  \ ASSIGN-VALUE-BUF: `readonly`'s, `export`'s and `alias`'s arguments
-  SHADOW{ DA-ADDR DA-EQ }
-  \ The whole name, however long: SET-SHVAR refuses one that does not
-  \ fit the table. This copy used to fail silently for a name over 63
-  \ characters and leave the PREVIOUS assignment's name in the buffer,
-  \ so `x=5; <70-character name>=1` set x (Iteration 252).
-  DA-EQ @ 1+ ENSURE-BUFFER ASSIGN-NAME-BUF
-  DA-ADDR @ DA-EQ @ ASSIGN-NAME-BUF BUFFER-SIZE ASSIGN-NAME-BUF SAFE-COPY-NUL DROP
-  DA-ADDR @ DA-EQ @ + 1+
-  DA-ADDR @ CSTRLEN DA-EQ @ - 1-
-  DUP 1+ ENSURE-BUFFER ASSIGN-VALUE-BUF
-  ASSIGN-VALUE-BUF BUFFER-SIZE ASSIGN-VALUE-BUF VALUE-COPY ;
-
-: DO-ASSIGN-AT ( c-addr eqpos --- )
-  SPLIT-ASSIGN-AT
-  ASSIGN-NAME-BUF ASSIGN-VALUE-BUF SET-SHVAR
-  \ set -a: an assignment exports as well (XCU 2.14 `set`, Iteration 305)
-  OPT-ALLEXPORT @ IF ASSIGN-VALUE-BUF ASSIGN-NAME-BUF SETENV DROP THEN ;
-
 \ Aliases; the parser puts their values into the source (tree.4)
-64  CONSTANT ALIAS-NAME-MAX
-256 CONSTANT ALIAS-VALUE-MAX
-ALIAS-NAME-MAX ALIAS-VALUE-MAX + CONSTANT ALIAS-ROW   \ the name, then the value
+64 CONSTANT ALIAS-NAME-MAX
+ALIAS-NAME-MAX CELL+ CONSTANT ALIAS-ROW               \ the name, then where the value is: a block of its own (1011)
 32 ALIAS-ROW * BUFFER: ALIASES                        \ grown when full (419)
 VARIABLE ALIAS-COUNT
-VARIABLE AL-I
-
-: ALIAS-NAME-SLOT  ( i --- addr )  ALIAS-ROW * ALIASES + ;
-: ALIAS-VALUE-SLOT ( i --- addr )  ALIAS-NAME-SLOT ALIAS-NAME-MAX + ;
-: FIND-ALIAS ( name-addr --- i | -1 )   ALIASES ALIAS-COUNT @ ALIAS-ROW CTABLE-FIND ;
-
-: SET-ALIAS ( name-addr value-addr --- )
+: ALIAS-NAME-SLOT ( i --- addr )   ALIAS-ROW * ALIASES + ;
+: ALIAS-VALUE ( i --- c-addr )   ALIAS-NAME-SLOT ALIAS-NAME-MAX + @ ;
+: FIND-ALIAS ( name --- i | -1 )   ALIASES ALIAS-COUNT @ ALIAS-ROW CTABLE-FIND ;
+: SET-ALIAS ( name value --- )
   OVER CSTRLEN ALIAS-NAME-MAX < 0= IF
     2DROP  S" alias: name too long" ERR-TYPE ERR-NL  2 LAST-STATUS ! EXIT
   THEN
   OVER FIND-ALIAS DUP 0< IF DROP
     ALIAS-COUNT @  1 ALIAS-COUNT +!  ALIAS-COUNT @ ALIAS-ROW * ENSURE-BUFFER ALIASES
-  THEN                                                ( name value i )
-  ROT OVER ALIAS-NAME-SLOT ALIAS-NAME-MAX SAFE-CSTR-COPY DROP
-  \ Reported when too long, never left stale (Iteration 252).
-  >R DUP CSTRLEN R> ALIAS-VALUE-SLOT ALIAS-VALUE-MAX VALUE-COPY ;
-
-VARIABLE DO-I
-
-: MARK-READONLY ( name-addr --- )
-  \ A variable inherited and never assigned lives in the environment
-  \ only, where there is no flag to set: `readonly HOME` recorded
-  \ nothing and HOME=/x went through - POSIX's own readonly example,
-  \ found by run-posix-builtin-examples (Iteration 569), the same root as
-  \ 562's `set`. Such a one is taken into the shell's storage first,
-  \ with its value; its environment entry stays, so it stays exported.
-  DUP FIND-SHVAR -1 = IF
-    DUP LOOKUP-VAR ?DUP IF OVER SWAP SET-SHVAR THEN
-  THEN
-  DUP FIND-SHVAR DUP -1 = IF DROP RU-ADD EXIT THEN   \ unset: the name (603)
-  NIP SHVAR-RO + -1 SWAP C! ;
+  ELSE DUP ALIAS-VALUE BUF-RETIRE THEN                ( name value i )
+  ALIAS-NAME-SLOT  SWAP STRDUP OVER ALIAS-NAME-MAX + !  ALIAS-NAME-MAX SAFE-CSTR-COPY DROP ;
+: REMOVE-ALIAS ( i --- )   \ the last one takes its place
+  DUP ALIAS-VALUE BUF-RETIRE
+  -1 ALIAS-COUNT +!  ALIAS-COUNT @ ALIAS-NAME-SLOT  SWAP ALIAS-NAME-SLOT  ALIAS-ROW MOVE ;
 
 : SQUOTED. ( c-addr --- )   \ as a single-quoted shell word
   39 EMIT
@@ -2667,52 +2373,6 @@ VARIABLE DO-I
     1+
   REPEAT DROP
   39 EMIT ;
-
-: PRINT-READONLY ( --- )
-  \ "readonly -p", and "readonly" with no operands: list the read-only
-  \ variables in a form that could be re-read as input, per POSIX.
-  0 DO-I !
-  BEGIN DO-I @ SHVAR-COUNT @ < WHILE
-    DO-I @ SHVAR-RO + C@ IF
-      ." readonly "
-      DO-I @ SHVAR-NAME-SLOT DUP CSTRLEN TYPE
-      [CHAR] = EMIT
-      \ quoted, as `set` and `export -p` do: unquoted, a value with a
-      \ blank did not read back in (Iteration 569)
-      DO-I @ SHVAR-VALUE-SLOT SQUOTED.
-      CR
-    THEN
-    DO-I @ 1+ DO-I !
-  REPEAT
-  \ and the names made read-only while unset, with no value, as dash
-  \ lists them (603)
-  0 DO-I !
-  BEGIN DO-I @ RU# @ < WHILE
-    ." readonly "  RU-BUF DO-I @ + DUP CSTRLEN TYPE CR
-    RU-BUF DO-I @ + CSTRLEN 1+ DO-I +!
-  REPEAT ;
-
-: DO-READONLY ( --- )
-  \ readonly NAME | readonly NAME=value | readonly -p. With a value it
-  \ assigns first, then marks; the mark must come second or the
-  \ assignment would be refused by its own flag.
-  S" p" OPTIONS 0= IF EXIT THEN
-  0 LAST-STATUS !
-  ARGC @ 1 = IF PRINT-READONLY EXIT THEN
-  1 DO-I !
-  BEGIN DO-I @ ARGC @ < WHILE
-    DO-I @ ARGV@ DUP FIND-EQ-OR-END NAME-ARG 0= IF EXIT THEN
-    DO-I @ ARGV@ ASSIGNMENT-EQPOS
-    DUP -1 = IF
-      DROP
-      DO-I @ ARGV@ MARK-READONLY
-    ELSE
-      DO-I @ ARGV@ SWAP DO-ASSIGN-AT
-      ASSIGN-NAME-BUF MARK-READONLY
-    THEN
-    DO-I @ 1+ DO-I !
-  REPEAT ;
-
 
 VARIABLE VIA-COMMAND?   \ `command` is running this: no special properties
 
@@ -2740,49 +2400,6 @@ VARIABLE VIA-COMMAND?   \ `command` is running this: no special properties
   POS-BLOCK @ ROT CELLS MOVE  POS-PARAM-COUNT !
   0 LAST-STATUS ! ;
 
-VARIABLE CMD-VERBOSE?   \ `command -V`: a sentence, not just the word
-VARIABLE CMD-KIND       \ 0 builtin, 1 keyword, 2 function, 3 a path
-
-: CMD-V-FOUND ( c-addr u --- )   \ report a hit and exit 0
-  \ `-v` prints the word or path; `-V` says what it is, as dash words it
-  CMD-VERBOSE? @ IF
-    1 ARGV@ DUP CSTRLEN TYPE S"  is " TYPE
-    CMD-KIND @ 3 = IF TYPE ELSE
-      2DROP
-      CMD-KIND @ 1 = IF S" a shell keyword" TYPE ELSE
-      CMD-KIND @ 2 = IF S" a shell function" TYPE ELSE
-                        S" a shell builtin" TYPE THEN THEN
-    THEN
-  ELSE
-    TYPE
-  THEN
-  CR 0 LAST-STATUS ! ;
-
-: PATH-LOOKUP? ( --- f )
-  \ Is ARGV[1] findable in PATH? Prints the full path if so. Same
-  \ PATH walk as SEARCH-PATH, but testing for existence instead of
-  \ exec'ing - deliberately a separate word rather than a flag on
-  \ SEARCH-PATH, whose whole contract is "only returns on failure".
-  SEARCH-PATH-NM LOOKUP-VAR          \ exported or not (561)
-  DUP 0= IF DROP 0 EXIT THEN
-  DUP CSTRLEN OVER + PATH-END2 !
-  PATH-CUR !
-  BEGIN PATH-CUR @ PATH-END2 @ < WHILE
-    PATH-CUR @
-    BEGIN
-      PATH-CUR @ PATH-END2 @ < IF PATH-CUR @ C@ 58 <> ELSE 0 THEN
-    WHILE PATH-CUR @ 1+ PATH-CUR ! REPEAT
-    PATH-CUR @ OVER -
-    ARGV 1 CELLS + @ CSTRLEN OVER + 2 + ENSURE-BUFFER PATHBUF   \ grown to fit (421)
-    PATHBUF B-RESET B-STR 47 B-CHAR ARGV 1 CELLS + @ B-CSTR B-FINISH
-    PATHBUF TEST-FILE-EXISTS? IF
-      3 CMD-KIND !  PATHBUF DUP CSTRLEN CMD-V-FOUND   \ a path, so print it
-      -1 EXIT
-    THEN
-    PATH-CUR @ PATH-END2 @ < IF PATH-CUR @ 1+ PATH-CUR ! THEN
-  REPEAT
-  0 ;
-
 \ The reserved words, six bytes each: those that begin a compound command, those that end a list, and `in` and `!`
 : KEYWORD, ( "name" --- )   HERE 6 ALLOT  DUP 6 0 FILL  BL WORD COUNT ROT SWAP MOVE ;
 CREATE KEYWORDS  KEYWORD, {  KEYWORD, if  KEYWORD, while  KEYWORD, until  KEYWORD, for  KEYWORD, case
@@ -2802,7 +2419,6 @@ CREATE PATH-NM  CSTR," PATH"
 CREATE DEFAULT-PATH                          \ what `command -p` looks in
   47 C, 98 C, 105 C, 110 C, 58 C,
   47 C, 117 C, 115 C, 114 C, 47 C, 98 C, 105 C, 110 C, 0 C,
-1024 BUFFER: CMD-SAVED-PATH
 VARIABLE NO-FUNCTIONS?   \ `command` looks past the function table
 
 VARIABLE KEEP-REDIRECTS?   \ exec with no command: its redirections stay (END-REDIRECT)
@@ -2826,57 +2442,48 @@ VARIABLE KEEP-REDIRECTS?   \ exec with no command: its redirections stay (END-RE
   RUN-COMMAND-CALL
   R> VIA-COMMAND? !  0 NO-FUNCTIONS? ! ;
 
-: CMD-REST ( --- )   \ describe the word after the options, or run the rest
-  0 CMD-KIND !  86 OPT? CMD-VERBOSE? !
-  118 OPT? CMD-VERBOSE? @ OR 0= IF COMMAND-RUN EXIT THEN
-  ARGC @ 2 < IF 1 LAST-STATUS ! EXIT THEN
-  \ POSIX: command -v reports reserved words and aliases too, not just
-  \ functions, builtins and PATH entries. Order matters - an alias
-  \ shadows a command of the same name, and a reserved word is not a
-  \ command at all.
-  \ a path operand answers for itself, if it can be run (XCU `command`)
-  1 ARGV@ DUP CSTRLEN HAS-SLASH? IF
-    1 ARGV@ 1 ACCESS 0= IF
-      3 CMD-KIND !  1 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
-    ELSE 1 LAST-STATUS ! EXIT THEN
-  THEN
-  1 ARGV@ RESERVED-WORD? IF
-    1 CMD-KIND !  1 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
-  THEN
-  1 ARGV@ FIND-ALIAS DUP -1 <> IF
-    ." alias " 1 ARGV@ DUP CSTRLEN TYPE
-    [CHAR] = EMIT [CHAR] ' EMIT
-    ALIAS-VALUE-SLOT DUP CSTRLEN TYPE
-    [CHAR] ' EMIT CR
-    0 LAST-STATUS ! EXIT
-  THEN
-  DROP
-  1 ARGV@ FIND-FUNC -1 <> IF
-    2 CMD-KIND !  1 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
-  THEN
-  1 ARGV@ BUILTIN-ENTRY 0<> IF
-    1 ARGV@ DUP CSTRLEN CMD-V-FOUND EXIT
-  THEN
-  PATH-LOOKUP? 0= IF
-    \ Not found is status 127, and `-V` says so in dash's words; this
-    \ answered 1 and said nothing (Iteration 356).
-    CMD-VERBOSE? @ IF
-      ARGV 1 CELLS + @ ERR-CSTR  S" : not found" ERR-TYPE ERR-NL
+: ABSOLUTE ( path --- c-addr u )   \ from the root: a relative one has the current directory put before it, as pwd says it
+  DUP C@ 47 = IF DUP CSTRLEN EXIT THEN
+  BEGIN DUP 2 S" ./" COMPARE 0= WHILE  1+ BEGIN 1+ DUP C@ 47 <> UNTIL  REPEAT
+  LOGICAL-DIR                                                 ( path dir u )
+  2 PICK CSTRLEN OVER + 2 + ENSURE-BUFFER PATHBUF  PATHBUF B-RESET
+  2DUP + 1- C@ 47 = 0= >R  B-STR R> IF 47 B-CHAR THEN  B-CSTR B-FINISH
+  PATHBUF DUP CSTRLEN ;
+
+VARIABLE IN-WORDS?   \ `command -V` and `type`: a sentence, as dash words it; `command -v`: what would be typed to run it
+: SAY-KIND ( name c-addr u --- -1 )   ROT DUP CSTRLEN TYPE  IN-WORDS? @ IF TYPE ELSE 2DROP THEN CR -1 ;
+: DESCRIBE ( name --- found? )
+  \ In the order they are looked for (XCU 2.9.1.1), and a reserved word and an alias before them. A program is answered
+  \ for by its absolute path, whether it was named by a path or found in a relative directory of PATH (XCU command;
+  \ ksh93, mksh and yash; until 1011 as dash and bash have it, as it was named - and a directory was found, or a file
+  \ that cannot be run)
+  DUP DUP CSTRLEN HAS-SLASH? IF DUP EXECUTABLE-FILE? OVER AND ELSE
+    DUP RESERVED-WORD? IF S"  is a shell keyword" SAY-KIND EXIT THEN
+    DUP FIND-ALIAS DUP 0< IF DROP ELSE
+      IN-WORDS? @ IF SWAP DUP CSTRLEN TYPE S"  is an alias for " TYPE  ALIAS-VALUE DUP CSTRLEN TYPE
+      ELSE S" alias " TYPE SWAP DUP CSTRLEN TYPE 61 EMIT  ALIAS-VALUE SQUOTED. THEN  CR -1 EXIT
     THEN
-    127 LAST-STATUS !
-  THEN ;
+    DUP FIND-FUNC 0< 0= IF S"  is a shell function" SAY-KIND EXIT THEN
+    DUP BUILTIN-ENTRY ?DUP IF
+      BI-SPECIAL? IF S"  is a special shell builtin" ELSE S"  is a shell builtin" THEN SAY-KIND EXIT THEN
+    DUP LOCATE-COMMAND
+  THEN                                                        ( name path | name 0 )
+  ?DUP IF
+    IN-WORDS? @ IF SWAP DUP CSTRLEN TYPE S"  is " TYPE ELSE NIP THEN  ABSOLUTE TYPE CR -1
+  ELSE IN-WORDS? @ IF DUP ERR-CSTR S" : not found" ERR-TYPE ERR-NL THEN DROP 0 THEN ;
+: DESCRIBE-ARGS ( words? --- )   \ each argument; 127, as dash, when one is nothing
+  IN-WORDS? !  0 LAST-STATUS !  ARGC @ 1 ?DO  I ARGV@ DESCRIBE 0= IF 127 LAST-STATUS ! THEN  LOOP ;
+: DO-TYPE ( --- )   -1 DESCRIBE-ARGS ;
+
+: CMD-REST ( --- )   \ describe the words after the options, or run them
+  86 OPT? 118 OPT? 2DUP OR IF > DESCRIBE-ARGS ELSE 2DROP COMMAND-RUN THEN ;
 
 : CMD-WITH-DEFAULT-PATH ( --- )   \ -p: the rest, looking along the default PATH
-  \ The saved PATH is grown to fit: it was copied into a fixed 1024
-  \ bytes, and a longer PATH would have run past them. An unset PATH is
-  \ unset again afterwards, rather than left as the default.
-  PATH-NM LOOKUP-VAR ?DUP IF
-    DUP CSTRLEN 1+ DUP ENSURE-BUFFER CMD-SAVED-PATH
-    CMD-SAVED-PATH SWAP MOVE -1
-  ELSE 0 THEN >R
-  PATH-NM DEFAULT-PATH SET-SHVAR
-  CMD-REST
-  R> IF PATH-NM CMD-SAVED-PATH SET-SHVAR ELSE PATH-NM REMOVE-SHVAR THEN ;
+  \ What is run has the PATH there was, in its environment: the default one is not exported, nor said to have been, so
+  \ ENV-SYNC leaves the name alone. It had the default one until 1011, unlike every other shell's
+  ENV-SYNC  1 TEMP-RECORD  PATH-NM TEMP-KEEP  TEMPS @ >R
+  PATH-NM VAR-ROW 0 OVER V-FLAGS !  DEFAULT-PATH SWAP V-SET
+  CMD-REST  R> TEMP-RESTORE ;
 
 : DO-COMMAND ( --- )   \ -v and -V describe a command, -p looks along the default PATH
   S" pvV" OPTIONS 0= IF EXIT THEN
@@ -2981,10 +2588,9 @@ VARIABLE SET-I
   0 ARGV ARGC @ CELLS + !
   SET-POS-PARAMS-FROM-ARGV ;
 
-DEFER LIST-VARIABLES-CALL   \ set with no arguments (defined further on)
 
 : DO-SET ( --- )
-  ARGC @ 1 = IF LIST-VARIABLES-CALL 0 LAST-STATUS ! EXIT THEN
+  ARGC @ 1 = IF 0 S" " LIST-VARS EXIT THEN
   \ Options (Iteration 270): -e -u -x -f -n and their + forms, -o and +o
   \ by name, set -o / set +o to list them. What follows the options, or
   \ follows `--`, becomes the positional parameters; with only options,
@@ -3178,7 +2784,7 @@ VARIABLE USER-XT-FLOOR     \ xts from here up were defined after the image
   THEN ;
 
 LINE-MAX        BUFFER: READ-BUF     \ grows
-SHVAR-VALUE-MAX BUFFER: READ-FIELD
+256 BUFFER: READ-FIELD
 VARIABLE RD-LEN
 VARIABLE RD-FLEN
 VARIABLE RD-RAW?
@@ -3399,7 +3005,7 @@ VARIABLE GO-NMLEN
   \ the val belonged to the -c before it. UNSET, as POSIX says and this
   \ comment always did: it stored an empty string, which `${OPTARG-x}`
   \ tells apart (Iteration 432, yash getopts-p.tst:91 and :123).
-  S" OPTARG" >NM DUP REMOVE-SHVAR UNSETENV DROP ;
+  S" OPTARG" >NM REMOVE-SHVAR ;
 
 : GO-STEP ( --- )   \ finished with this character; advance if at end
   GO-CPOS @ 1+ GO-CPOS !
@@ -4284,21 +3890,10 @@ VARIABLE UMS-PERM     \ the bits it names
   0 LAST-STATUS ! ;
 
 \ local: a function's variable, restored when the function returns (dash)
-256 BUFFER: LOCALS
+8 V-ASIDE * BUFFER: LOCALS
 VARIABLE LOCALS#
-: STRDUP ( c-addr u --- block )   \ NUL-terminated heap copy
-  DUP 1+ ALLOCATE DROP DUP >R SWAP DUP >R MOVE R> R@ + 0 SWAP C! R> ;
-: LOCAL-PUSH ( x --- )
-  LOCALS# @ 1+ CELLS ENSURE-BUFFER LOCALS  LOCALS LOCALS# @ CELLS + !  1 LOCALS# +! ;
-: LOCAL-POP ( --- x )   -1 LOCALS# +!  LOCALS LOCALS# @ CELLS + @ ;
-
 : LOCALS-RESTORE ( mark --- )
-  BEGIN LOCALS# @ OVER > WHILE
-    LOCAL-POP LOCAL-POP                     ( name old | name 0 )
-    DUP IF 2DUP SET-SHVAR ELSE OVER REMOVE-SHVAR THEN
-    ?DUP IF FREE DROP THEN
-    FREE DROP
-  REPEAT DROP ;
+  BEGIN LOCALS# @ OVER > WHILE  -1 LOCALS# +!  LOCALS LOCALS# @ V-ASIDE * + V-BACK  REPEAT DROP ;
 
 : DO-LOCAL ( --- )
   0 LAST-STATUS !
@@ -4311,89 +3906,39 @@ VARIABLE LOCALS#
       DROP S" shell: local: " ERR-TYPE ERR-CSTR S" : bad variable name" ERR-TYPE ERR-NL
       1 LAST-STATUS !
     ELSE
-      2DUP STRDUP                           ( a n name )
-      DUP LOOKUP-VAR ?DUP IF DUP CSTRLEN STRDUP ELSE 0 THEN   ( a n name old )
-      LOCAL-PUSH DUP LOCAL-PUSH             ( a n name )
-      >R + DUP C@ IF 1+ R@ SWAP SET-SHVAR ELSE DROP THEN R> DROP
+      OVER + DUP C@ >R  0 OVER C!  SWAP      ( eq name  R: = or 0 )
+      LOCALS# @ 1+ V-ASIDE * ENSURE-BUFFER LOCALS
+      LOCALS LOCALS# @ V-ASIDE * + 2DUP V-KEEP  1 LOCALS# +!
+      R@ IF DROP OVER 1+ ELSE CELL+ @ THEN  ?DUP IF 2DUP SET-SHVAR DROP THEN DROP     \ what is given, or the value it had
+      R> SWAP C!
     THEN
   LOOP ;
 
-\ set with no arguments: the variables, sorted, quoted for reuse
-256 BUFFER: SV-ORDER
-\ `set` lists every shell variable, sorted (Iteration 562): its own
-\ storage AND what it inherited from the environment and never assigned,
-\ which lived in the environment only - so `set` left it out, where POSIX
-\ counts it a shell variable (tools/strange-env.py: ten thousand inherited
-\ variables, none listed; dash lists them). A reference is k for the
-\ shell's variable k, or SHVAR-COUNT + m for the m-th environ entry kept,
-\ whose address LV-ENVS holds - fetched once: the C engine's ENV-AT walks
-\ environ to i on every call, and a sort calling it per comparison took
-\ 1.05 s for ten thousand. (A first version told the kinds apart by the
-\ sign of an address: on the 32-bit engine environ sits high, an address
-\ looked negative, and `set` faulted.) An entry counts only with a
-\ `=`, a valid name - POSIX makes shell variables of no other - and no
-\ variable of the shell's own by that name. SORT: the insertion sort's n*n
-\ was right for the shell's few dozen, not for ten thousand.
+\ `set`, `export -p` and `readonly -p`: the variables, sorted, as text that sets them again
+256 BUFFER: SV-ORDER                      \ their numbers
 VARIABLE LV-N
-64 BUFFER: LV-NAME                        \ an environ name, NUL-terminated
-256 BUFFER: LV-ENVS                       \ the environ entries kept, by address
-VARIABLE LV-E                             \ how many
-
-: LV-ENV-LEN ( c-addr --- u )             \ an environ entry's name: to its =
-  0 BEGIN 2DUP + C@ DUP 61 <> SWAP 0<> AND WHILE 1+ REPEAT NIP ;
-
-: LV-ENV ( ref --- c-addr )   SHVAR-COUNT @ - CELLS LV-ENVS + @ ;
-: LV-KEY ( ref --- c-addr u )
-  DUP SHVAR-COUNT @ < IF SHVAR-NAME-SLOT DUP CSTRLEN ELSE LV-ENV DUP LV-ENV-LEN THEN ;
-
-: LV-LESS? ( ref1 ref2 --- f )   >R LV-KEY R> LV-KEY COMPARE 0< ;
+: LV-LESS? ( i1 i2 --- f )   >R V-ROW V-NAME DUP CSTRLEN  R> V-ROW V-NAME DUP CSTRLEN  COMPARE 0< ;
 VARIABLE LV-LESS   ' LV-LESS? LV-LESS !XT
-: LV@ ( i --- ref )   CELLS SV-ORDER + @ ;
-: LV! ( ref i --- )   CELLS SV-ORDER + ! ;
-
-: LV-SHADOWED? ( c-addr u --- f )         \ has the shell its own of this name?
-  DUP 63 > IF 2DROP 0 EXIT THEN
-  DUP >R LV-NAME SWAP MOVE  0 LV-NAME R> + C!
-  LV-NAME FIND-SHVAR 0< 0= ;
-
-: LV-COLLECT ( --- )
-  0 BEGIN DUP ENV-AT WHILE 1+ REPEAT      ( entries in environ )
-  DUP 1+ CELLS ENSURE-BUFFER LV-ENVS
-  SHVAR-COUNT @ + 1+ CELLS ENSURE-BUFFER SV-ORDER
-  0 LV-N !  0 LV-E !
-  SHVAR-COUNT @ 0 ?DO I LV-N @ LV!  1 LV-N +! LOOP
-  0 BEGIN DUP ENV-AT ?DUP WHILE           ( j c-addr )
-    DUP DUP LV-ENV-LEN  2DUP + C@ 61 = >R  2DUP VALID-NAME? R> AND IF
-      LV-SHADOWED? 0= IF
-        LV-E @ CELLS LV-ENVS + !
-        SHVAR-COUNT @ LV-E @ + LV-N @ LV!  1 LV-N +!  1 LV-E +!
-      ELSE DROP THEN
-    ELSE 2DROP DROP THEN
-    1+
-  REPEAT DROP ;
-
-: LV-PRINT ( ref --- )
-  DUP SHVAR-COUNT @ < IF
-    SHVAR-NAME-SLOT DUP DUP CSTRLEN TYPE 61 EMIT
-    LOOKUP-VAR ?DUP IF SQUOTED. ELSE S" ''" TYPE THEN
-  ELSE
-    LV-ENV DUP LV-ENV-LEN 2DUP TYPE 61 EMIT + 1+ SQUOTED.
-  THEN CR ;
-
-: LIST-VARIABLES ( --- )
-  LV-COLLECT  SV-ORDER LV-N @ LV-LESS @XT SORT
-  LV-N @ 0 ?DO                            \ a name twice in environ: once
-    I 0> IF I 1- LV@ LV-KEY I LV@ LV-KEY COMPARE 0= ELSE 0 THEN
-    0= IF I LV@ LV-PRINT THEN
-  LOOP ;
+: (LIST-VARS) ( flag c-addr u --- )   \ those with the flag, or, when it is 0, with a value; the text before each
+  \ Not the environment's `a-b`, which is no variable's name and only passed on, nor a name's second entry there
+  ROT  VARS# @ 1+ CELLS ENSURE-BUFFER SV-ORDER  0 LV-N !
+  VARS# @ 0 ?DO                                               ( c-addr u flag )
+    I V-ROW  2DUP SWAP ?DUP IF V-FLAG? ELSE @ THEN  OVER V-NAME DUP CSTRLEN VALID-NAME? AND
+    SWAP DUP V-NAME FIND-VAR = AND IF  I LV-N @ CELLS SV-ORDER + !  1 LV-N +!  THEN
+  LOOP DROP
+  SV-ORDER LV-N @ LV-LESS @XT SORT
+  LV-N @ 0 ?DO
+    2DUP TYPE  I CELLS SV-ORDER + @ V-ROW  DUP V-NAME DUP CSTRLEN TYPE  @ ?DUP IF 61 EMIT SQUOTED. THEN CR
+  LOOP 2DROP  0 LAST-STATUS ! ;
+' (LIST-VARS) IS LIST-VARS
 
 ' DO-TRAP         S" trap"     BUILTIN SPECIAL
 ' DO-KILL         S" kill"     BUILTIN
 ' DO-UMASK        S" umask"    BUILTIN
 ' DO-TIMES        S" times"    BUILTIN SPECIAL
 ' DO-LOCAL        S" local"    BUILTIN
-' LIST-VARIABLES IS LIST-VARIABLES-CALL
 ' DO-EXPORT       S" export"   BUILTIN SPECIAL
+' DO-TYPE         S" type"     BUILTIN
 ' DO-UNSET        S" unset"    BUILTIN SPECIAL
 ' DO-EXIT         S" exit"     BUILTIN SPECIAL
 ' DO-RETURN       S" return"   BUILTIN SPECIAL
@@ -5131,34 +4676,13 @@ VARIABLE PS1-WIDTH   VARIABLE PS2-WIDTH
 \ ==================================================================
 \ Assignments in front of a command (Iterations 256, 1009)
 \ ==================================================================
-\ They are its own: exported, so a program sees them, and put back afterwards (XCU 2.9.1) - but a special builtin's,
-\ which stay. What was there is kept in a record on the heap, its address on the data stack while the command runs,
-\ as the redirections' undo list is: how many, and for each the name, its value and its value in the environment, 0
-\ where it had none.
-: STRDUP ( c-addr --- a )  \ a heap copy of a NUL-terminated string
-  DUP CSTRLEN 1+ DUP ALLOCATE ABORT" shell: out of memory"
-  DUP >R SWAP MOVE R> ;
-: KEPT ( c-addr | 0 --- a | 0 )   DUP IF STRDUP THEN ;
-
-VARIABLE TA-REC
-: TEMP-RECORD ( n --- )   \ an empty one, room in it for n
-  3 * 1+ CELLS ALLOCATE ABORT" shell: out of memory"  DUP TA-REC !  0 SWAP ! ;
-: TEMP-KEEP ( name --- )
-  TA-REC @ DUP @ 3 * 1+ CELLS +  1 TA-REC @ +!                      ( name a )
-  OVER STRDUP OVER !  OVER GET-SHVAR KEPT OVER CELL+ !  SWAP GETENV KEPT SWAP 2 CELLS + ! ;
-: TEMP-RESTORE ( record --- )   \ the last first
-  DUP @ BEGIN DUP WHILE  1-                                         ( record i )
-    2DUP 3 * 1+ CELLS + >R
-    R@ @ R@ CELL+ @ ?DUP IF DUP >R SET-SHVAR R> FREE DROP ELSE REMOVE-SHVAR THEN
-    R@ @ R> 2 CELLS + @ ?DUP IF 2DUP SWAP SETENV DROP FREE DROP ELSE DUP UNSETENV DROP THEN    ( .. name )
-    FREE DROP
-  REPEAT DROP FREE DROP ;
-
+\ They are its own: exported, so a program sees them, and what was there is put back afterwards (XCU 2.9.1) - but a
+\ special builtin's stay. The record (TEMPS) is on the data stack while the command runs, as the redirections' undo
+\ list is.
 : ASSIGN ( c-addr own? --- )   \ NAME=value is made; its = is a NUL meanwhile
   SWAP DUP FIND-EQ-OR-END OVER + 0 OVER C! SWAP                     ( own? eq name )
-  2 PICK IF TA-REC @ IF DUP TEMP-KEEP THEN THEN
-  2DUP SWAP 1+ SET-SHVAR-A
-  ROT IF OVER 1+ SWAP SETENV THEN DROP  61 SWAP C! ;
+  2 PICK IF TEMPS @ IF DUP TEMP-KEEP THEN THEN
+  OVER 1+  3 ROLL IF V-EXPORT SET-VAR ELSE SET-SHVAR-A THEN  61 SWAP C! ;
 CREATE PS4-DEFAULT  CSTR," + "   \ "+ "
 CREATE PS4-NM       CSTR," PS4"
 
@@ -5529,67 +5053,25 @@ VARIABLE TF-TRAIL?
 
 : .ALIAS ( i --- )   \ as XCU asks: a form the shell can read back
   DUP ALIAS-NAME-SLOT DUP CSTRLEN TYPE 61 EMIT
-  ALIAS-VALUE-SLOT SQUOTED. CR ;
+  ALIAS-VALUE SQUOTED. CR ;
 
-VARIABLE AEQ-I
-: ALIAS-EQPOS ( c-addr --- pos | -1 )   \ the `=` of an alias definition
-  \ An alias name is not a variable name: `alias Aa0_!%,@=echo` is a
-  \ definition in dash and bash, and ASSIGNMENT-EQPOS, which wants a
-  \ variable name before the `=`, called it a query and said "not found"
-  \ (Iteration 453, yash alias-p.tst:576). Anything up to the first `=`
-  \ will do, as long as there is something and it holds no `/`.
-  0 AEQ-I !
-  BEGIN
-    DUP AEQ-I @ + C@ DUP 0<> OVER 61 <> AND
-  WHILE
-    47 = IF DROP -1 EXIT THEN
-    1 AEQ-I +!
-  REPEAT
-  DROP
-  AEQ-I @ + C@ 61 =  AEQ-I @ 0<> AND IF AEQ-I @ ELSE -1 THEN ;
-
+: NO-ALIAS ( name c-addr u --- )   \ said of alias's operand, or unalias's (377)
+  S" shell: " ERR-TYPE ERR-TYPE ERR-CSTR S" : not found" ERR-TYPE ERR-NL  1 LAST-STATUS ! ;
 : DO-ALIAS ( --- )
+  \ An alias name is not a variable name: `alias Aa0_!%,@=echo` is a definition in dash and bash (453). Anything up to
+  \ the first `=` will do, as long as there is something and it holds no `/`
   S" " OPTIONS 0= IF EXIT THEN  0 LAST-STATUS !
-  ARGC @ 1 = IF
-    ALIAS-COUNT @ 0 ?DO I .ALIAS LOOP EXIT
-  THEN
-  1 AL-I !
-  BEGIN AL-I @ ARGC @ < WHILE
-    AL-I @ ARGV@ ALIAS-EQPOS
-    DUP -1 = IF
-      DROP
-      AL-I @ ARGV@ FIND-ALIAS DUP -1 <> IF
-        .ALIAS
-      ELSE
-        DROP
-        S" shell: alias: " ERR-TYPE AL-I @ ARGV@ ERR-CSTR
-        S" : not found" ERR-TYPE ERR-NL  1 LAST-STATUS !
-      THEN
-    ELSE
-      AL-I @ ARGV@ SWAP SPLIT-ASSIGN-AT
-      ASSIGN-NAME-BUF ASSIGN-VALUE-BUF SET-ALIAS
-    THEN
-    AL-I @ 1+ AL-I !
-  REPEAT ;
-
+  ARGC @ 1 = IF ALIAS-COUNT @ 0 ?DO I .ALIAS LOOP EXIT THEN
+  ARGC @ 1 ?DO
+    I ARGV@ DUP FIND-EQ-OR-END                                ( operand u )
+    2DUP + C@ OVER 0<> AND >R  2DUP 47 SCAN NIP 0= R> AND IF
+      OVER + 0 OVER C!  2DUP 1+ SET-ALIAS  61 SWAP C!  DROP   \ split where it stands, as export's (1011)
+    ELSE DROP  DUP FIND-ALIAS DUP 0< IF DROP S" alias: " NO-ALIAS ELSE .ALIAS DROP THEN THEN
+  LOOP ;
 : DO-UNALIAS ( --- )
-  0 LAST-STATUS !
-  S" a" OPTIONS 0= IF EXIT THEN
-  97 OPT? IF 0 ALIAS-COUNT ! EXIT THEN       \ -a: all of them (Iteration 289)
-  1 AL-I !
-  BEGIN AL-I @ ARGC @ < WHILE
-    AL-I @ ARGV@ FIND-ALIAS DUP -1 <> IF
-      -1 ALIAS-COUNT +!  ALIAS-COUNT @ ALIAS-NAME-SLOT  SWAP ALIAS-NAME-SLOT  ALIAS-ROW MOVE
-    ELSE
-      \ Removing an alias that is not defined is an error (XCU
-      \ `unalias`): this answered 0 and said nothing (Iteration 377).
-      DROP
-      S" shell: unalias: " ERR-TYPE AL-I @ ARGV@ ERR-CSTR
-      S" : not found" ERR-TYPE ERR-NL
-      1 LAST-STATUS !
-    THEN
-    AL-I @ 1+ AL-I !
-  REPEAT ;
+  0 LAST-STATUS !  S" a" OPTIONS 0= IF EXIT THEN
+  97 OPT? IF BEGIN ALIAS-COUNT @ ?DUP WHILE 1- REMOVE-ALIAS REPEAT EXIT THEN    \ -a: all of them (289)
+  ARGC @ 1 ?DO  I ARGV@ DUP FIND-ALIAS DUP 0< IF DROP S" unalias: " NO-ALIAS ELSE REMOVE-ALIAS DROP THEN  LOOP ;
 
 \ ---- background jobs (Iteration 299) ----
 \ Every `&` records its child. `jobs` reports the ones still running and

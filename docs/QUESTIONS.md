@@ -844,6 +844,20 @@ a new map, the defaults with the options over them, a key of the options the def
 parameters, their number checked. Not taken: checking a value's kind against its default's - texts and numbers
 mix in a shell, and it would be the first rule tripped over.
 
+**A57. What the audit of 1008-1010 left to the owner (1011).** (1) printf's `%e %f %g`: the owner had no strong
+opinion - if many would miss it, do it, and see on GitHub how often they are used. Counted, tools of 1011's notebook
+entry: 111 public projects, 26,048 shell files, 5 million lines, 54,558 printf commands. Leaving out ksh93's own
+tests, `%f` or `%g` is in 12 files of 9 projects, 3 of the 12 for /bin/sh; `%e` and `%n$` in none; 34 files print a
+fraction by awk. **Not done**: POSIX leaves them to the implementation, few scripts have them, and the fractions would be
+the first in this system. `printf '%.2f'` says `invalid conversion specification`, status 1. (2) `f() command`: **no**, for
+consistency a function's body is in braces - or is another compound command, `( )`, `if`, as POSIX has it; the 46
+places in that corpus that looked like one were comments and C. (3) `return` outside a function: **stays** an error
+that the script goes on after, as in bash; so `while true; do return; done` does not end. (4) `command -v ./x`: the owner
+leans to the full path, and so does POSIX; **done** at 1011, as ksh93, mksh and yash have it. (5) The names of internal
+words in the images: **they stay**, so that the shell and rill3 can reach them by `forth` - said several times; not to be
+offered again as a saving. (6) Export as a flag of each variable: **yes**, done at 1011. (7) rill3 on 4-byte cells: the
+owner took it to work there; see 1012.
+
 **Closed at 972: Rill's and Rill 2's questions (Q8, Q39-Q46).** Kept in Open until 972, though
 their object had gone: Rill (729-833) and Rill 2 (834-862) were retired at 871, their sources out,
 when the command model - rill3, chosen at 867 by the owner's criteria (GOALS.md 15) - took their

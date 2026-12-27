@@ -56,6 +56,13 @@ times less of it, and the shell is a tenth smaller. What went:
 - **Questions asked of each character.** The reader asks one table what a
   character can be, and goes over the plain ones in one loop.
 
+And at 1011, a variable's export is a flag in its row, and the
+environment is made just before a program is run, where every assignment
+had kept a second copy in step: `a=b :` with 250 variables in the
+environment, 2.0 microseconds to 0.9, native 0.8 to 0.2 - and 0.1 ms more
+to start with so many, nothing with 40. The rows last found are
+remembered by two characters of the name.
+
 Both had been measured part by part for five hundred iterations, and each
 part found to be about as good as it could be. It was the arrangement that
 cost, and no profile says that: a flat one says it best.
