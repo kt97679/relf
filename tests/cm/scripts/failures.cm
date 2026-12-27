@@ -1,5 +1,5 @@
 # a whole script (885): failures handled - statuses, || with a block, return from a def's block, exit 3
-var need {|prog| which $prog > /dev/null || { echo missing: $prog; return 1 } }
+var need {|prog| which $prog &> /dev/null || { echo missing: $prog; return 1 } }
 need sh && echo sh found
 need no-such-program-885 || echo "a needed program is missing"
 var check {|n| if $(( $n > 2 )) { return 0 }; return 1 }

@@ -258,6 +258,9 @@ emit shell:files "$(ls tests/shell/run-* 2>/dev/null | wc -l | tr -d ' ')"
 # 3. The two acceptance suites.
 # ---------------------------------------------------------------
 echo "== mrsh and posix =="
+# strange surroundings (1015): no descriptor, no process, no HOME ... beside dash
+if command -v dash >/dev/null 2>&1; then emit shell:strange-env "$(python3 tools/strange-env.py ./relfsh 2>/dev/null | tail -1)"
+else emit shell:strange-env "no dash"; fi
 M=$(bash tests/mrsh-suite/run.sh 2>&1 | sed -n 's/^\([0-9]*\) passed, \([0-9]*\) failed.*/\1 \2/p')
 emit mrsh:passed "$(echo "$M" | cut -d' ' -f1)"
 emit mrsh:failed "$(echo "$M" | cut -d' ' -f2)"

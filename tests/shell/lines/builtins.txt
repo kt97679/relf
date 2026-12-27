@@ -393,3 +393,5 @@ f() { echo a; }; f > /dev/full; echo $?; eval 'echo a' > /dev/full; echo $?; ech
 x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; x=$x$x$x$x$x$x$x$x$x$x; x=$x$x$x$x$x$x$x$x$x$x; echo ${#x}; echo "b $x" "$x" c | wc -c; echo $x > /dev/full; echo $?; echo after
 f() { i=0; while [ $i -lt 1500 ]; do echo $1 $1 $1 $1; i=$((i+1)); done; }; f aaa >> o & f bbb >> o & wait; grep -c . o; grep -vc '^aaa aaa aaa aaa$\|^bbb bbb bbb bbb$' o
 forth '1 0 /'; echo $?; forth '5 0 MOD'; echo $?; forth '1 1 0 UM/MOD'; echo $?; forth ': D 1 0 / ; '\'' D CATCH . CR'; echo $?; echo on
+ulimit -n 64; echo x > f; echo still $?; { echo g; } > f; cat f; v=$(echo s); echo $v; f() { [ $1 = 0 ] || f $(($1-1)) > f; }; f 3; echo $?; f 100; echo $?; echo end
+ulimit -n 16; echo a > a 2> b 3> c; echo $?; cat a; echo b | cat; f() { [ $1 = 0 ] || f $(($1-1)) > f; }; f 40; echo $?; exec 4> d; echo four >&4; cat d; f 40; echo end

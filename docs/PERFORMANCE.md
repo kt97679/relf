@@ -77,6 +77,13 @@ pieces"), seconds:
 and the C engine, linked without landing pads for indirect jumps, is 1 to
 4 % faster and 1.4 KB smaller.
 
+On the owner's board, a Tegra (ARMv7, GCC 16.2, 1014), the engine without
+a C library beside the same with it: the workloads' time the same to 1 or
+2 %, a start in 0.81 of the time, 200 KB resident at start for 1,332, and
+3.4 KB less in the file. busybox's sh takes 0.16 to 0.2 of the shell's
+time there, bash 0.38 to 0.55: these are the C engine's figures, the
+native build being x86-64's.
+
 Both had been measured part by part for five hundred iterations, and each
 part found to be about as good as it could be. It was the arrangement that
 cost, and no profile says that: a flat one says it best.

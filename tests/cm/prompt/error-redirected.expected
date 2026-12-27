@@ -5,7 +5,7 @@ cm: index 5 past a list of 1 (line 1)
 after f into each
 cm: index 5 past a list of 1 (line 1)
 after f into a program
-cm: recursion too deep for the stacks (line 1)
+cm: too many open files (line 1)
 after recursion through each
 in the files:
 cm: index 5 past a list of 1 (line 1)

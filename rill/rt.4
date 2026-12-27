@@ -95,11 +95,14 @@ VARIABLE MK-A  VARIABLE MK-N  VARIABLE MK-CAP
 \ get there), the real stdout kept on a spare fd, fd 1 pointed at fd 2 - so all
 \ of the message, its line included, goes there. R-BOOT puts stdout back before on EXIT runs.
 VARIABLE R-OUT-KEPT                       \ the real stdout while an error is told; 0, none
+VARIABLE R-SPARE   \ a descriptor held from the start, given up to tell an error when there are no more (1015)
+: R-SPARE+ ( --- )   2 10 DUP-FROM R-SPARE ! ;
 : R-ERR> ( --- )
   R-OUT-KEPT @ IF EXIT THEN  CT-ON @ CT-WAS !  0 CT-ON !          \ an error is not $( )'s text (896)
-  R-FLUSH  1 10 DUP-FROM DUP 0< IF DROP EXIT THEN  R-OUT-KEPT !  2 1 DUP2 DROP ;
+  R-FLUSH  1 10 DUP-FROM DUP 0< IF DROP  R-SPARE @ CLOSE-FILE DROP  -1 R-SPARE !  1 10 DUP-FROM THEN
+  DUP 0< IF DROP EXIT THEN  R-OUT-KEPT !  2 1 DUP2 DROP ;
 : R-OUT-BACK ( --- )
-  R-OUT-KEPT @ ?DUP 0= IF EXIT THEN  R-FLUSH  1 DUP2 DROP  R-OUT-KEPT @ CLOSE-FILE DROP  0 R-OUT-KEPT !
+  R-OUT-KEPT @ ?DUP 0= IF EXIT THEN  R-FLUSH  1 DUP2 DROP  R-OUT-KEPT @ CLOSE-FILE DROP  0 R-OUT-KEPT !  R-SPARE @ 0< IF R-SPARE+ THEN
   CT-WAS @ CT-ON ! ;
 DEFER R-LINE. ( n --- )   \ "line n" - the command model's says the file, for a sourced one's (890)
 : R-WHERE ( --- )   \ " (line n)", the innermost of the script's statements running
@@ -107,6 +110,14 @@ DEFER R-LINE. ( n --- )   \ "line n" - the command model's says the file, for a 
 : R-ERR-NL ( --- )   R-WHERE R-NL ;
 : OUT-LOST ( --- )   R-ERR> ." cm: write error" R-ERR-NL R-OUT-BACK ;   \ a full disk (1013: it had gone on, status 0)
 : R-FAIL ( c-addr u --- )   R-ERR> TYPE R-ERR-NL -4004 THROW ;   \ a Rill error: its message, its line, status 2 - not ABORT", which
+\ A descriptor put aside while another stands in its place, and back (1015). A copy that could not be made had been taken
+\ as if it had been: with ulimit -n 1024, most machines', a function calling itself through `each` 1,000 deep left stdout the
+\ stage's file, and all the script or the prompt printed after it was lost - found on the owner's board
+: COPY-FD ( fd --- copy | -1, closed | -2, open and no room )
+  DUP 10 DUP-FROM  DUP 0< IF DROP  DUP DUP DUP2 0= IF -2 ELSE -1 THEN THEN  NIP ;
+: NO-ROOM ( --- )   S" cm: too many open files" R-FAIL ;
+: KEEP-FD ( fd --- copy | -1 )   COPY-FD DUP -2 = IF NO-ROOM THEN ;
+: FD-BACK ( copy|-1 fd --- )   OVER 0< IF NIP ELSE OVER SWAP DUP2 DROP THEN CLOSE-FILE DROP ;
 \ A stack in a BUFFER: grows when full (891): its space moved to the heap, twice as big, what it held
 \ copied, and the BUFFER:'s descriptor pointed at it, so every use of its name finds the new space. Each had
 \ a most - captures 64 deep (recursion through $( ) stopped there), blocks and activations 256, jobs 16.
@@ -347,11 +358,12 @@ VARIABLE PL-DEPTH   VARIABLE PL-SAVED
 : PL-RESTORE ( --- )
   PL-SAVED @ DUP @ PL-SAVED !  DUP >R CELL+
   PL-NPARTS 0 DO  I PL-PART >R  OVER SWAP R@ CELLS MOVE  R> CELLS +  LOOP DROP  R> FREE DROP ;
+: PIPED ( --- fd-read fd-write )   PIPE IF NO-ROOM THEN ;
 : PL-BEGIN ( capture? --- )   \ 2: captured if a $( ) is being made - its stdout read into that text (896)
   DUP 2 = IF DROP CT-ON @ THEN
   PL-DEPTH @ IF PL-SAVE THEN  1 PL-DEPTH +!                 \ inside another's arguments: that one put aside (795)
   0 PL-NP !  0 PL-NF !  -1 PL-PREV !  -1 PL-CAPW !  -1 PL-CAPR !  R-RD-RESET
-  IF  PIPE THROW  DUP PL-CAPW ! PL-FD+  DUP PL-CAPR ! PL-FD+  THEN ;
+  IF  PIPED  DUP PL-CAPW ! PL-FD+  DUP PL-CAPR ! PL-FD+  THEN ;
 : PL-CHILD ( in out --- )
   DUP -1 <> IF 1 DUP2 DROP ELSE DROP THEN
   DUP -1 <> IF 0 DUP2 DROP ELSE DROP THEN
@@ -365,8 +377,8 @@ VARIABLE PL-DEPTH   VARIABLE PL-SAVED
   PL-NP @ PL-MAX = IF R-ERR> ." cm: a pipeline of more than 64 programs" R-ERR-NL -4004 THROW THEN
   >R  PL-PREV @ PL-IN !  -1 PL-NEXT !  0 PL-OWN !
   R> IF  PL-CAPW @ PL-OUT !
-  ELSE  PIPE THROW  DUP PL-FD+ PL-OUT !  DUP PL-FD+ PL-NEXT !  -1 PL-OWN !  THEN
-  FORK DUP 0= IF  DROP  PL-IN @ PL-OUT @ PL-CHILD  R-EXECV  THEN
+  ELSE  PIPED  DUP PL-FD+ PL-OUT !  DUP PL-FD+ PL-NEXT !  -1 PL-OWN !  THEN
+  FORK DUP 0< IF S" cm: cannot fork" R-FAIL THEN  DUP 0= IF  DROP  PL-IN @ PL-OUT @ PL-CHILD  R-EXECV  THEN
   PL-PIDS PL-NP @ CELLS + !  1 PL-NP +!  DROP
   PL-IN @ -1 <> IF  PL-IN @ CLOSE-FILE DROP  THEN
   PL-OWN @ IF  PL-OUT @ CLOSE-FILE DROP  THEN
@@ -507,7 +519,7 @@ VARIABLE R-TRAP-XT   ' R-TRAP R-TRAP-XT !XT
   S" RELF_ARGV0" R-TEXT R-CSTR UNSETENV DROP       \ the native start's, for a shell's $0: not the script's to see, nor its programs' (1008)
   S" RILL_GC_STRESS" R-TEXT R-ENV @ IF -1 G-STRESS !  0 R-GC-AT ! THEN     \ a collection at every safe point: the tests' (776)
   0 R-ON-EXIT-XT !  0 OUT-BAD !  1 ISATTY OUT-TTY !
-  0 JB-N !  0 R-OUT-KEPT !  R-TRAP-XT @XT TRAP-XT!
+  0 JB-N !  0 R-OUT-KEPT !  R-SPARE+  R-TRAP-XT @XT TRAP-XT!
   R-RUN-XT @XT CATCH ?DUP IF
     DUP -4000 <> IF 2 R-STATUS ! THEN                  \ the status it ends with, R-STATUS, for a trap's $status (974)
     R-OUT-BACK  R-RUN-EXIT  R-JOBS-STOP               \ on EXIT runs however the script ends - to stdout (821); then its jobs stop (813)

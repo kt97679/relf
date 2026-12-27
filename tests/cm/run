@@ -6,6 +6,9 @@
 # and the prompt's sessions (tests/cm/prompt/*.in, piped). Besides: the Forth lint,
 # the syntax features' table, and no word of the runtime unreached (tools/cm-reach.py). RILL_GC_STRESS=1 runs it all with a collection at every safe point.
 cd "$(dirname "$0")/../.." || exit 2
+# the machine's own out of it (1015): sort's order, a preload library's complaints, how many descriptors there are - at 1,024
+# a recursion through `each` ends for want of them, at 20,000 of stack
+LC_ALL=C; export LC_ALL; unset LD_PRELOAD LANG; ulimit -n 1024 2> /dev/null
 E=${CM_ENGINE:-./relf64}   # the engine (923): ./relf64, or ./relfasm64 - the verify runs both - or ./relf32, 4-byte cells (1012)
 case $E in /*) ;; *) E=$PWD/${E#./} ;; esac
 case ${CM_WIDTH:-${E##*/}} in *32*) W=32 ;; *) W=64 ;; esac

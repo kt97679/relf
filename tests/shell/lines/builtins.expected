@@ -1496,3 +1496,22 @@ relf: division by zero
 0
 on
 status 0
+> ulimit -n 64; echo x > f; echo still $?; { echo g; } > f; cat f; v=$(echo s); echo $v; f() { [ $1 = 0 ] || f $(($1-1)) > f; }; f 3; echo $?; f 100; echo $?; echo end
+still 0
+g
+s
+0
+shell: too many open files
+1
+end
+status 0
+> ulimit -n 16; echo a > a 2> b 3> c; echo $?; cat a; echo b | cat; f() { [ $1 = 0 ] || f $(($1-1)) > f; }; f 40; echo $?; exec 4> d; echo four >&4; cat d; f 40; echo end
+0
+a
+b
+shell: too many open files
+1
+four
+shell: too many open files
+end
+status 0

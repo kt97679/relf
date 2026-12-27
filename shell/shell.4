@@ -526,6 +526,13 @@ VARIABLE INTERACTIVE?   \ standard input is a terminal: prompts, no exit on erro
 \ Deferred because SHELL-EXIT is defined further down.
 DEFER SPECIAL-ERROR   ( status --- )
 
+\ What runs out (Iteration 1015): no process, no pipe - as dash, an error that ends a script, 2; the shell had gone on, the
+\ status 255 and nothing said, so `if` took its else. At a prompt the command fails, and a pid of -1 is waited for by nobody.
+DEFER SCRIPT-ENDS   ( status --- )
+: NO-MORE ( c-addr u --- )   S" shell: cannot " ERR-TYPE ERR-TYPE ERR-NL  2 SCRIPT-ENDS ;
+: FORKED ( --- pid )   FORK DUP 0< IF S" fork" NO-MORE THEN ;
+: PIPED ( --- fd-read fd-write )   PIPE IF 2DROP  S" make a pipe" NO-MORE  -1 -1 THEN ;
+
 : SET-VAR ( name value flags --- )   \ every assignment there is: the value, and the flags besides those it has
   >R  OVER V-TOUCHED  OVER VAR-ROW                            ( name value v )
   DUP V-READONLY V-FLAG? IF
@@ -975,6 +982,7 @@ VARIABLE TRAP-SIG-NOW   -1 TRAP-SIG-NOW !   \ whose trap is running; -1 for none
   \ is set aside for CHECK-TRAPS, which runs between commands, and the
   \ wait is made again. Not re-raised: if the child is already gone the
   \ wait fails every time, and a re-raised signal would spin here.
+  DUP 0< IF DROP 512 0 EXIT THEN             \ no child was made: status 2 (1015)
   BEGIN
     DUP WAITPID                              ( pid raw ior )
     DUP 0= IF ROT DROP EXIT THEN             ( raw 0 )
@@ -1295,8 +1303,8 @@ VARIABLE RSD-SIG
 : BLANK-TEXT? ( c-addr --- f )   BEGIN DUP C@ ?DUP WHILE 32 > IF DROP 0 EXIT THEN 1+ REPEAT DROP -1 ;
 : RUN-CMDSUB ( --- )   \ CMDSUB-NODE, or CMDSUB-TEXT: run in a child, its output emitted here
   CMDSUB-NODE @ 0= IF CMDSUB-TEXT @ BLANK-TEXT? IF EXIT THEN THEN
-  PIPE DROP CMDSUB-PIPE-WR ! CMDSUB-PIPE-RD !
-  FORK DUP CMDSUB-PID !  0= IF
+  PIPED CMDSUB-PIPE-WR ! CMDSUB-PIPE-RD !
+  FORKED DUP CMDSUB-PID !  0= IF
     CMDSUB-PIPE-WR @ 1 DUP2 DROP
     CMDSUB-PIPE-WR @ CLOSE-FILE DROP
     CMDSUB-PIPE-RD @ CLOSE-FILE DROP
@@ -1431,9 +1439,9 @@ VARIABLE HD-RD   VARIABLE HD-WR
 : RD-HEREDOC ( --- )
   \ Through a pipe. A body of 4 KB, which any pipe holds, is written before anything reads; a longer one by a child
   \ of its own, as dash does, so nothing waits for a reader that is not there yet (251).
-  PIPE DROP HD-WR ! HD-RD !
+  PIPED HD-WR ! HD-RD !
   RD-TGT DUP CSTRLEN  DUP 4096 > IF
-    FORK DUP 0= IF  DROP  HD-RD @ CLOSE-FILE DROP  HD-WR @ WRITE-FILE DROP  0 SYS-EXIT THEN
+    FORKED DUP 0= IF  DROP  HD-RD @ CLOSE-FILE DROP  HD-WR @ WRITE-FILE DROP  0 SYS-EXIT THEN
     HD-WRITER ! 2DROP
   ELSE HD-WR @ WRITE-FILE DROP THEN
   HD-WR @ CLOSE-FILE DROP  HD-RD @ RD-PLACE ;
@@ -2382,10 +2390,10 @@ VARIABLE VIA-COMMAND?   \ `command` is running this: no special properties
   \ readonly x reports and goes on, where bare `eval x=2` ends a
   \ non-interactive shell. This ended it either way (Iteration 424,
   \ from busybox's ash-vars/readonly1).
-  LAST-STATUS !
-  VIA-COMMAND? @ IF EXIT THEN
-  INTERACTIVE? @ 0= IF LAST-STATUS @ SHELL-EXIT THEN ;
+  VIA-COMMAND? @ IF LAST-STATUS ! ELSE SCRIPT-ENDS THEN ;
 ' (SPECIAL-ERROR) IS SPECIAL-ERROR
+: (SCRIPT-ENDS) ( status --- )   LAST-STATUS !  INTERACTIVE? @ 0= IF LAST-STATUS @ SHELL-EXIT THEN ;
+' (SCRIPT-ENDS) IS SCRIPT-ENDS
 
 : DO-SHIFT ( --- )
   \ shift [n]: drop the first n positional parameters. Out-of-range
@@ -3964,12 +3972,19 @@ VARIABLE LV-LESS   ' LV-LESS? LV-LESS !XT
 : FLUSH-OUTPUT ( --- )   PAD 0 1 WRITE DROP ;   \ WRITE flushes first
 
 
+VARIABLE NO-ROOM?   \ a descriptor could not be put aside
+: PUT-ASIDE ( fd --- copy | -1, closed | -2, open and no room for a copy )
+  \ From 64 up, or 10 where ulimit -n is less. A copy that failed was taken for a closed descriptor until 1015: with ulimit
+  \ -n 64, or any limit reached, the first `echo x > f` ended by closing the shell's stdout, all it printed after that lost.
+  DUP 64 DUP-FROM  DUP 0< IF DROP DUP 10 DUP-FROM THEN
+  DUP 0< IF DROP  DUP DUP DUP2 0= IF -1 NO-ROOM? !  -2 ELSE -1 THEN THEN  NIP ;
+
 : REDIRECT-SAVE ( --- fd0 copy0 .. fdn-1 copyn-1 n 0 )
   \ A fixed slot, 64 + i, overwrote a script's own descriptor there, and
   \ the restore then closed it: `exec 65>f; echo x 3>/dev/null 4>/dev/null;
   \ echo y >&65` lost descriptor 65 where bash writes y (Iteration 486).
   \ A copy of -1 means the descriptor was closed: nothing to copy.
-  REDIR-N @ 0 ?DO  REDIR-FD I CELLS + @  DUP 64 DUP-FROM  LOOP
+  REDIR-N @ 0 ?DO  REDIR-FD I CELLS + @  DUP PUT-ASIDE  LOOP
   REDIR-N @ 0 ;
 
 : REDIRECT-RESTORE ( fd0 copy0 .. fdn-1 copyn-1 n 0 --- )
@@ -3977,7 +3992,7 @@ VARIABLE LV-LESS   ' LV-LESS? LV-LESS !XT
   BEGIN DUP WHILE
     1- >R                           ( .. fd copy )
     DUP 0< IF                       \ no copy: the descriptor was closed
-      DROP CLOSE-FILE DROP
+      -1 = IF CLOSE-FILE THEN DROP
     ELSE
       2DUP SWAP DUP2 DROP           \ put it back
       CLOSE-FILE DROP DROP          \ and the copy goes
@@ -3987,7 +4002,9 @@ VARIABLE LV-LESS   ' LV-LESS? LV-LESS !XT
 
 : BEGIN-REDIRECT ( --- undo )
   0 HD-WRITER !
-  REDIR-N @ IF FLUSH-OUTPUT REDIRECT-SAVE APPLY-REDIRECTIONS
+  REDIR-N @ IF
+    FLUSH-OUTPUT  0 NO-ROOM? !  REDIRECT-SAVE
+    NO-ROOM? @ IF S" shell: too many open files" ERR-TYPE ERR-NL  -1 REDIR-FAILED? ! ELSE APPLY-REDIRECTIONS THEN
   ELSE 0 0 0 REDIR-FAILED? ! THEN ;
 
 : REDIRECT-FORGET ( fd0 copy0 .. fdn-1 copyn-1 n 0 --- )   \ keep them: close the copies
@@ -4189,7 +4206,7 @@ VARIABLE FG-PID
     REDIR-FAILED? @ IF 1 SYS-EXIT THEN
     RUN-CHILD 127 SYS-EXIT
   THEN
-  FORK
+  FORKED
   DUP 0 = IF
     DROP
     \ Job control: the command gets its own process group, so ^Z and ^C
@@ -4199,7 +4216,7 @@ VARIABLE FG-PID
     REDIR-FAILED? @ IF 1 SYS-EXIT THEN
     RUN-CHILD 127 SYS-EXIT
   ELSE
-    JOB-CONTROL? @ IF FOREGROUND-CHILD ELSE
+    JOB-CONTROL? @ OVER 0< 0= AND IF FOREGROUND-CHILD ELSE
       WAITPID-UNINTERRUPTED DROP   ( raw wait status )
       REPORT-SIGNAL-DEATH
       WAIT->STATUS

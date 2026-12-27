@@ -5,6 +5,7 @@
 # reference's examples) stay with tests/cm/run. Prints the failures and a count; exits 1 on any.
 exe=${1:-./rill3-native}
 cd "$(dirname "$0")/../.." || exit 2
+LC_ALL=C; export LC_ALL; unset LD_PRELOAD LANG; ulimit -n 1024 2> /dev/null      # as tests/cm/run (1015)
 case $exe in /*) ;; *) exe=$PWD/$exe ;; esac
 [ -x "$exe" ] || { echo "run-native: $exe is not built (make rill3-native)"; exit 2; }
 RILL3_PATH=$PWD/lib; export RILL3_PATH

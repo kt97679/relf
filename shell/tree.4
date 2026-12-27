@@ -1684,7 +1684,8 @@ CREATE DEV-NULL-NAME CSTR," /dev/null"
 
 : EXEC-BG ( node --- )
   DUP BG-TEXT JOB-TEXT-NEXT !                \ recorded before the fork
-  FORK DUP 0= IF
+  FORKED DUP 0< IF 2DROP EXIT THEN
+  DUP 0= IF
     DROP CHILD-RESET-TRAPS
     JOB-CONTROL? @ IF 0 0 SETPGID DROP THEN    \ the job gets its own group
     \ An asynchronous command reads /dev/null unless it redirects its
@@ -1733,13 +1734,13 @@ VARIABLE PS-WR
   STAGES-FINAL? @ OPT-PIPEFAIL @ 0= AND PS-FINAL? !  0 STAGES-FINAL? !   \ not for a nested pipeline
   PS-N @ 1+ GROW-ARGS
   PS-N @ 0 ?DO
-    I PS-N @ 1- < IF PIPE DROP PS-WR ! PS-RD ! ELSE -1 PS-WR ! -1 PS-RD ! THEN
+    I PS-N @ 1- < IF PIPED PS-WR ! PS-RD ! ELSE -1 PS-WR ! -1 PS-RD ! THEN
     PS-FINAL? @ I PS-N @ 1- = AND IF          \ the last stage, here
       PS-PREV @ 0< 0= IF PS-PREV @ 0 DUP2 DROP PS-PREV @ CLOSE-FD THEN
       PS-VEC @ I XV@ EXEC-FINAL-CALL
       LAST-STATUS @ SHELL-EXIT
     THEN
-    FORK DUP 0= IF
+    FORKED DUP 0= IF
       DROP CHILD-RESET-TRAPS
       PS-PREV @ 0< 0= IF PS-PREV @ 0 DUP2 DROP PS-PREV @ CLOSE-FD THEN
       PS-WR @ 0< 0= IF PS-WR @ 1 DUP2 DROP PS-WR @ CLOSE-FD PS-RD @ CLOSE-FD THEN
@@ -1766,7 +1767,7 @@ VARIABLE PS-WR
 
 \ ---- compound commands ----
 : EXEC-SUBSHELL ( node --- )
-  FORK DUP 0= IF
+  FORKED DUP 0= IF
     DROP CHILD-RESET-TRAPS
     DUP REDIR-SETUP APPLY-REDIRECTIONS
     REDIR-FAILED? @ IF 1 SYS-EXIT THEN

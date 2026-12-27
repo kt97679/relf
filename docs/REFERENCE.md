@@ -447,6 +447,8 @@ with that command's status, saying so: `cm: status 1 - the script stops (line 3)
 is status 127, as sh's, and one that cannot run - not executable - 126; a signal a trap names, 128 + the
 signal. What a command prints to a file that cannot take it, a full disk, is `cm: write error`, status 1; what
 the script itself prints is written by the block, 4 KB, a line at a time to a terminal, and told at its end.
+A function's stage in a pipeline holds a descriptor while it runs: one calling itself through `each` goes about
+1,000 deep where `ulimit -n` is 1024, then `cm: too many open files`.
 Recursion is bounded by the engine's return stack, 1 MB: about 40,000 calls deep, 15,000 through `$( )`, 5,000
 to 12,000 in a function that uses `return` - past it, `recursion too deep for the stacks`. A value may nest
 as deep as memory allows, though printing or comparing one nested past about 20,000 levels says the same.
