@@ -795,7 +795,9 @@ static void load_image_fd(int fd, long limit) {
 
 #define NSIG_FLAGS 65
 static volatile sig_atomic_t sig_flag[NSIG_FLAGS];
-static void sig_catch(int sig) { if (sig > 0 && sig < NSIG_FLAGS) sig_flag[sig] = 1; }
+/*  No signal is 0: its flag says that another is up (Iteration 1022). The
+ *  shell asks at every command, and nearly always there is none.  */
+static void sig_catch(int sig) { if (sig > 0 && sig < NSIG_FLAGS) sig_flag[0] = sig_flag[sig] = 1; }
 /*  ^C into Forth (Iteration 571, A31): SIGACTION's action 4. A runaway
  *  word in the forth builtin never returns to the shell, which looks at
  *  the flags only between commands - `forth ': S BEGIN 0 UNTIL ; S'`
@@ -807,7 +809,7 @@ static void sig_catch(int sig) { if (sig > 0 && sig < NSIG_FLAGS) sig_flag[sig] 
 static volatile sig_atomic_t g_in_alloc;
 static void sig_int_throw(int sig) {
     if (g_trap_xt && !g_in_alloc) trap_restart(-28);
-    if (sig > 0 && sig < NSIG_FLAGS) sig_flag[sig] = 1;
+    sig_catch(sig);
 }
 
 #define PROF(k)
@@ -1519,8 +1521,11 @@ L_sigaction: SPILL(); { /* signo action --- ior : 0 default, 1 ignore,
 L_sigpending: SPILL(); { /* --- signo | 0 : the lowest caught signal, now cleared */
     int i;
     UNS64 r = 0;
-    for (i = 1; i < NSIG_FLAGS; i++)
-        if (sig_flag[i]) { sig_flag[i] = 0; r = (UNS64)i; break; }
+    if (sig_flag[0]) {
+        sig_flag[0] = 0;   /* before the look: one that comes meanwhile puts it up again */
+        for (i = 1; i < NSIG_FLAGS; i++)
+            if (sig_flag[i]) { sig_flag[i] = 0; r = (UNS64)i; sig_flag[0] = 1; break; }   /* there may be more */
+    }
     PUSH(r);
     FILLNEXT();
 }

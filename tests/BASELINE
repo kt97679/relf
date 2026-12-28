@@ -42,7 +42,7 @@ interactive:passed 61
 intrfuzz:failures 0
 io:4byte 1
 io:8byte 1
-jit:bytes 19184 46473 131478 123199
+jit:bytes 19672 46961 131966 123687
 jit:diff:failed 0
 jit:forth 11 passed, 0 failed
 jit:forthfuzz:failures 0
@@ -88,12 +88,13 @@ native:memop same
 native:mrsh:failed 0
 native:n1a 169
 native:os same
-native:os-ported 62
+native:os-ported 63
 native:peep same
 native:posix:failed 0
 native:prims same
+native:rebuilt same
 native:rill3 259/259
-native:rill3-bytes 234394
+native:rill3-bytes 238490
 native:self-built same
 native:shell 1
 native:shell-bytes 258904
@@ -104,7 +105,7 @@ native:short same
 native:signals same
 native:slit same
 native:str same
-native:wx 7 passed, 0 failed
+native:wx 15 passed, 0 failed
 parse:encoded 4
 parse:failed 0
 parse:passed 26
@@ -126,15 +127,15 @@ shell:dead-words 0
 shell:files 96
 shell:host-sh-tests 0
 shell:strange-env 19 probes, 0 crashes, 1 differ from dash
-size:asm-engine 18720
-size:asm-shell 116971
-size:engine-code-i386 31713
-size:engine-code-x86_64 29458
-size:i386 123707
+size:asm-engine 19208
+size:asm-shell 117459
+size:engine-code-i386 31777
+size:engine-code-x86_64 29522
+size:i386 123771
 size:image-i386 91479
 size:image-rill3 89525
 size:image-x86_64 98235
-size:x86_64 130435
+size:x86_64 130499
 toolchain:cc cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
 toolchain:cflags <unset>
 verify:skip-rows complete

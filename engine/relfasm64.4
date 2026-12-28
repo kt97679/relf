@@ -1307,80 +1307,11 @@ NEXT,
 NEXT,
 
 \ the memory primitives (cv8.c: memmove, memset, memcmp, memchr, strlen)
-L_move L:  rcx r12 mov,                  \ ( c-addr1 c-addr2 u --- ), overlap-safe
-rdi [ r13 ] mov,
-rsi [ r13 CELL ] mov,
-rcx rcx test,
-2 F jz,
-rdi rsi cmp,
-1 F jbe,                                 \ destination below the source: forwards
-rax [ rsi rcx ] lea,
-rdi rax cmp,
-1 F jae,                                 \ no overlap: forwards
-rsi [ rsi rcx 1 NEGATE ] lea,            \ overlapping from above: backwards
-rdi [ rdi rcx 1 NEGATE ] lea,
-std,
-rep, movsb,
-cld,
-2 F jmp,
-1 L:  rep, movsb,
-2 L:  r12 [ r13 2 CELL * ] mov,
-r13 3 CELL * # add,
-NEXT,
-L_fill L:  rax r12 mov,                  \ ( c-addr u c --- )
-rcx [ r13 ] mov,
-rdi [ r13 CELL ] mov,
-rep, stosb,
-r12 [ r13 2 CELL * ] mov,
-r13 3 CELL * # add,
-NEXT,
-L_compare L:  rsi [ r13 2 CELL * ] mov,  \ ( c-addr1 u1 c-addr2 u2 --- -1|0|1 )
-rdi [ r13 ] mov,
-rcx [ r13 CELL ] mov,                    \ u1
-rcx r12 cmp,
-rcx r12 cmova,                           \ min(u1, u2)
-rcx rcx test,
-3 F jz,
-repe, cmpsb,
-1 F ja,                                  \ the first difference decides
-2 F jb,
-3 L:  rax [ r13 CELL ] mov,              \ equal so far: the shorter is less
-rax r12 cmp,
-1 F ja,
-2 F jb,
-r12d r12d xor,
-4 F jmp,
-1 L:  r12 1 # mov,
-4 F jmp,
-2 L:  r12 1 NEGATE # mov,
-4 L:  r13 3 CELL * # add,
-NEXT,
-L_scan L:  rdi [ r13 CELL ] mov,         \ ( c-addr1 u1 c --- c-addr2 u2 )
-rcx [ r13 ] mov,
-rax r12 mov,
-r8 [ rdi rcx ] lea,                      \ the end
-rcx rcx test,
-1 F jz,
-repne, scasb,
-1 F jne,
-rdi dec,                                 \ found: from it to the end
-[ r13 CELL ] rdi mov,
-r12 r8 mov,
-r12 rdi sub,
-r13 CELL # add,
-NEXT,
-1 L:  [ r13 CELL ] r8 mov,               \ not found: the end, and 0
-r12d r12d xor,
-r13 CELL # add,
-NEXT,
-L_cstrlen L:  rdi r12 mov,               \ ( c-addr --- u )
-eax eax xor,
-rcx 1 NEGATE # mov,
-repne, scasb,
-rcx not,
-rcx dec,
-r12 rcx mov,
-NEXT,
+\ - six of them, the native build's too, in a file of their own (1022)
+: tos r12 ;  : tosb r12b ;  : sp r13 ;
+: PRIM: ( "name" --- )   BL WORD DROP ;       \ L_name L: follows
+: DONE, ( --- )   NEXT, ;
+S" engine/strings64.4" INCLUDED
 L_pick L:  r12 [ r13 r12 *8 ] mov,       \ PICK ( xu .. x0 u --- xu .. x0 xu ), since 936
 NEXT,
 JIT{
@@ -1447,23 +1378,6 @@ eax eax xor,
 rax PUSHT,
 NEXT,
 }JIT
-L_ctablefind L:                          \ ( c-addr table count width --- i | -1 ) (676)
-rsi [ r13 2 CELL * ] mov,                \ the name
-rdi [ r13 CELL ] mov,                    \ the table's first entry
-rcx [ r13 ] mov,                         \ how many
-edx edx xor,
-1 L:  rdx rcx cmp,  4 F jae,
-r8 rdi mov,  r9 rsi mov,
-2 L:  eax [ r8 ] byte-ptr movzx,  r10d [ r9 ] byte-ptr movzx,
-eax r10d cmp,  3 F jne,
-eax eax test,  5 F jz,                   \ both ended together: this one
-r8 inc,  r9 inc,  2 B jmp,
-3 L:  rdi r12 add,  rdx inc,  1 B jmp,   \ the next entry, width bytes on
-4 L:  r12 1 NEGATE # mov,  6 F jmp,
-5 L:  r12 rdx mov,
-6 L:  r13 3 CELL * # add,
-NEXT,
-
 \ the file primitives (Milestone 2): cv8.c's stack effects and ior
 \ values exactly - 200 where cv8.c says 200, and where it passes on
 \ libc's -1, -1, which the raw system calls' -errno is mapped to
@@ -2182,6 +2096,7 @@ edi 0 # cmp,
 edi NSIG_FLAGS # cmp,
 1 F jge,
 [ rdi sig_flag ] byte-ptr 1 # mov,
+[ sig_flag ] byte-ptr 1 # mov,           \ no signal is 0: its flag says that another is up (1022)
 1 L:  ret,
 sig_restorer L:
 eax SYS_rt_sigreturn # mov,
@@ -2280,6 +2195,7 @@ rax rcx cmp,
 r9 -28 # mov,
 trap_code jmp,
 1 L:  [ sig_flag 2 + ] byte-ptr 1 # mov,  \ SIGINT's flag, as sig_catch would
+[ sig_flag ] byte-ptr 1 # mov,
 ret,
 L_trapxt L:  [ trap_xt_v ] r12 mov,      \ ( xt --- ), since 556: the trap word
 r12 [ r13 ] mov,
@@ -2336,14 +2252,18 @@ NEXT,
 8 L:  r12 22 NEGATE # mov,               \ -EINVAL
 NEXT,
 L_sigpending L:  eax eax xor,            \ ( --- signo | 0 ): the lowest caught,
-ecx 1 # mov,                             \ now cleared
-1 L:  ecx NSIG_FLAGS # cmp,
+[ sig_flag ] byte-ptr 0 # cmp,           \ now cleared. The shell asks at every command,
+2 F je,                                  \ and nearly always there is none: flag 0 says so
+[ sig_flag ] byte-ptr 0 # mov,           \ (1022; the 64 were looked through each time).
+ecx 1 # mov,                             \ Down before the look, so one that comes
+1 L:  ecx NSIG_FLAGS # cmp,              \ meanwhile puts it up again
 2 F jge,
 [ rcx sig_flag ] byte-ptr 0 # cmp,
 3 F jne,
 ecx inc,
 1 B jmp,
 3 L:  [ rcx sig_flag ] byte-ptr 0 # mov,
+[ sig_flag ] byte-ptr 1 # mov,           \ there may be more: the next call looks
 eax ecx mov,
 2 L:  rax PUSHT,
 NEXT,

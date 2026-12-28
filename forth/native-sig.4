@@ -13,11 +13,13 @@
 \ The ucontext's saved registers, as the engine reads them: rax at 144,
 \ rip at 168.
 LABEL trap_entry  LABEL int_throw  LABEL trap_handler  LABEL n_trap_code
-LABEL no_exec_text  LABEL no_exec_end
+LABEL no_exec_text  LABEL no_exec_end  LABEL memory_file
 no_exec_text L:
 : N-CHARS ( c-addr u --- )   0 ?DO DUP I + C@ C,A LOOP DROP ;
 S" relf: this system does not let a program run code that it makes" N-CHARS  10 C,A
 no_exec_end L:
+memory_file L:
+S" relf" N-CHARS  0 C,A                  \ the file's name, as /proc shows it
 N-MARK trap_entry
 trap_entry L:                            \ rax: the code
   r15 8 # sub,  [ r15 ] rbx mov,  rbx rax mov,
@@ -31,7 +33,7 @@ int_throw L:                             \ edi: the signal; rdx: the ucontext
   rcx alloc_block ORG @ - N-START @ + # mov,  rax rcx cmp,  2 F jb,
   rcx alloc_end ORG @ - N-START @ + # mov,  rax rcx cmp,  1 F jb,
   2 L:  r9 -28 # mov,  NEAR n_trap_code jmp,   \ the traps' route, as the engine's (571); NEAR since 958's sent signals
-  1 L:  [ sig_flag 2 + ] byte-ptr 1 # mov,  ret,
+  1 L:  [ sig_flag 2 + ] byte-ptr 1 # mov,  [ sig_flag ] byte-ptr 1 # mov,  ret,      \ 0: another is up (1022)
 \ The traps (639): the asm engine's trap_handler - SIGFPE -10; SIGSEGV or
 \ SIGBUS -3 at the data stack's floor guard, -5 at the guard between the
 \ stacks, else -9 - and its trap_code: the trap word resumed on fresh
@@ -55,20 +57,33 @@ trap_handler L:                          \ edi: the signal; rsi: the siginfo; rd
   \ first time faults, and its page is made executable; code laid on such a page faults, and it is made writable again - so
   \ a page changes sides only when it has to. What writes into its own page is the exception: that page is made both, where
   \ the system allows it. Below that room, the image's own code, a write is an error - but for the cell at offset 8, where
-  \ shadow.4 and rill/rt.4 put the word for a save stack's overflow. A system that forbids making memory executable
-  \ (PR_SET_MDWE) refuses the change, and the fault is an error: words cannot be defined there, all else runs.
+  \ shadow.4 and rill/rt.4 put the word for a save stack's overflow.
+  \ (1022) A system may forbid making written memory executable (PR_SET_MDWE, or a filter of system calls). Then the page is
+  \ copied into a file in memory, and that is mapped in its place, to read and execute: private, so a forked child has its
+  \ own, and never writable meanwhile. Where that is refused too (memfd_create blocked), no word made at run time can run:
+  \ said, and the fault is an error.
   3 L:  rax [ rsi 16 ] mov,  rax N-DSTART # cmp,  NEAR 7 F jae,  rax N-PAGE0 # cmp,  NEAR 7 F jb,
   ecx [ rdx 192 ] mov,  r8d 5 # mov,                 \ the fault's error code: 16 an instruction's fetch, 2 a write
   r10d ecx mov,  r10d 16 # and,  8 F jnz,
-  ecx 2 # and,  7 F jz,
-  rax N-BASE 8 + # cmp,  9 F je,  rax [ N-CODELO ] cmp,  7 F jb,
+  ecx 2 # and,  NEAR 7 F jz,
+  rax N-BASE 8 + # cmp,  9 F je,  rax [ N-CODELO ] cmp,  NEAR 7 F jb,
   9 L:  r8d 3 # mov,  rcx [ rdx 168 ] mov,  rcx rax xor,  rcx 12 # shr,  8 F jnz,  r8d 7 # mov,
   8 L:  rsi push,  rdx push,
   rdi rax mov,  rdi 4096 NEGATE # and,  esi 4096 # mov,  edx r8d mov,  eax 10 # mov,  syscall,      \ mprotect
-  rdx pop,  rsi pop,  eax eax test,  5 F jnz,
-  rsp 8 # add,  eax 15 # mov,  syscall,              \ rt_sigreturn, here: sig_restorer may be on the page
-  5 L:  rsi push,  rdx push,  rsi no_exec_text ORG @ - N-START @ + # mov,  edx no_exec_end no_exec_text - # mov,
+  eax eax test,  NEAR 6 F jz,
+  r8d 5 # cmp,  NEAR 5 F jne,                             \ to read and execute, refused; both ways, nothing else does
+  rdi push,
+  rdi memory_file ORG @ - N-START @ + # mov,  esi 17 # mov,  eax 319 # mov,  syscall,      \ memfd_create, MFD_CLOEXEC | MFD_EXEC
+  eax eax test,  2 F jns,  esi 1 # mov,  eax 319 # mov,  syscall,                            \ a kernel before 6.3: no MFD_EXEC
+  2 L:  rsi pop,  eax eax test,  5 F js,
+  r8d eax mov,  edi eax mov,  edx 4096 # mov,  eax 1 # mov,  syscall,                        \ write: the page into it
+  rdi rsi mov,  esi 4096 # mov,  edx 5 # mov,  r10d 18 # mov,  r9d r9d xor,  eax 9 # mov,  syscall,   \ mmap, MAP_PRIVATE | MAP_FIXED
+  rsi rax mov,  edi r8d mov,  eax 3 # mov,  syscall,                                         \ close
+  rsi rsi test,  5 F js,
+  6 L:  rsp 24 # add,  eax 15 # mov,  syscall,       \ rt_sigreturn, here: sig_restorer may be on the page
+  5 L:  rsi no_exec_text ORG @ - N-START @ + # mov,  edx no_exec_end no_exec_text - # mov,
   edi 2 # mov,  eax 1 # mov,  syscall,  rdx pop,  rsi pop,      \ said, and then the error it is
+  r9 -9 # mov,
   7 L:  rax [ rsi 16 ] mov,  rcx N-DGUARD # mov,  rax rcx sub,  rax N-PAGE # cmp,  4 F jae,
   r9 -3 # mov,  1 F jmp,
   4 L:  rax [ rsi 16 ] mov,  rcx N-RGUARD # mov,  rax rcx sub,  rax N-PAGE # cmp,  1 F jae,

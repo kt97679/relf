@@ -99,10 +99,10 @@ block and seeking back to where the line ended (1010).
 ### Size and startup
 
     dash                              129,648 bytes, with the C library outside it
-    relfshasm64, the assembly engine  116,971
-    relfsh64, the C engine            130,451
+    relfshasm64, the assembly engine  117,459
+    relfsh64, the C engine            130,515
     relfsh-native                     258,904
-    relfsh-jit (NATIVE.md 19)         131,478, its machine code made in memory
+    relfsh-jit (NATIVE.md 19)         131,966, its machine code made in memory
 
     startup, -c :     dash 1.40 ms   relfsh64 0.80   relfsh-native 0.65   bash 1.80
     dirty memory, waiting in `read`:   148 KB         276                 168          388

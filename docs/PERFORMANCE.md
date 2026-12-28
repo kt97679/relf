@@ -695,3 +695,25 @@ and trimming the per-word bookkeeping (840), which between them touch a
 sixth of the loop before any knock-on effects - more than a VM swap
 would buy, at a fraction of the cost, and without discarding 360
 iterations of tests.
+
+## The engines' slow spots, 1022
+
+Two were known from the audit of the native build: SIGNALS-PENDING, which the shell asks at every command, looked at
+64 flags in turn, and the assembly engine's string primitives began with `rep` instructions, slow to start for short strings.
+CPU time, start off, against 1021:
+
+| | five shell scripts | long texts (`${#x}`, `%%`, `case` on 140 KB) |
+| --- | ---: | ---: |
+| relfsh64, the C engine: one flag | 0.985 | 1.0 |
+| relfshasm64: one flag, new string primitives | 0.985 | 0.93 |
+| relfsh-jit: both | **0.84** | 0.94 |
+
+Forth programs and rill3 the same as before on all three. So the jit's shell, where the engine's primitives are most of what is
+left to do, gains; a bytecode shell does not, because its time is elsewhere.
+
+**Where a bytecode shell's time is.** Counted on relfasm64 (valgrind, tests/bench-vm/realistic.sh, 199,000 instructions a turn): calls 15 %, a
+variable fetched or stored 27 %, and no primitive above 1.1 %. Those operations put their operand together byte by byte. Read as one word and
+byte-swapped, a variable's takes 7 % fewer instructions of the whole and 600 bytes less of the engine - and the scripts took
+1.0-1.6 % *longer*, in three forms of it, 41 rounds each; two entry points for calls in place of a test, 1.7-3 % longer. The processor
+waits for the chain from one opcode to the next, not for instructions beside it. Taken out again. What makes a bytecode shell faster is fewer operations
+(CV8-LEDGER.md) or none (NATIVE.md 19, 20).

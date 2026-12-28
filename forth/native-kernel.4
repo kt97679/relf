@@ -17,7 +17,6 @@ N>A  S" native-os.4" INCLUDED  A>N
   trap_handler N-ABS N-PAGE0 4096 + < IF CR ." native: the trap handler is on the image's first page" CR BYE THEN ;
 CHECK-HANDLER
 N>A  S" forth/native-locals.4" INCLUDED  A>N     \ shadow.4's save stack (637)
-N>A  S" forth/native-fast.4" INCLUDED  A>N       \ engine routines made fast (648)
 S" native-kcut9.4" INCLUDED
 0 N-SKIPPING !  S" native-genx.4" INCLUDED  S" forth/kernel-native.4" INCLUDED  -1 N-SKIPPING !   \ native-gen.4, cross-compiled
 S" native-kcut10.4" INCLUDED

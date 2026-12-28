@@ -1822,6 +1822,11 @@ dash is 0.069 on the shell's rows, bash 0.238.
 - rill3 gains most against its native build because there a script's own words, made as it runs, are translated too.
 - Reading Forth source is slower than native: short words that end at once, and a translation for each `;`.
 
+- *(1022)* **The shell takes 0.84 of the time it did**, a script of a second an eleventh of relfasm64's: SIGNALS-PENDING, asked
+  at every command, looked through 64 flags to find none - one flag says so now (0.93) - and MOVE FILL COMPARE SCAN CTABLE-FIND
+  CSTRLEN are the native build's (engine/strings64.4, one source for the three). What the engine does for the jit's shell now is a third
+  crossings between bytecode and machine code. The engine is 19,672 bytes, relfsh-jit 131,966.
+
 ### 19.4 How it is checked
 
 `make verify`, the jit: rows: the shell's suite translated at the start and again after three commands (a running shell
@@ -1908,9 +1913,14 @@ to be read and written.
   native-sig.4's trap handler makes it executable; laying more code on it faults, and it is writable again. All of CORE
   changes pages 300 times. A program that writes into the page of code it is
   running on gets that page both ways, where the system allows it.
-- Where it is forbidden to make memory executable the native shell runs whole, but a word defined there cannot be run: it
-  says `this system does not let a program run code that it makes`, and the command fails. rill3-native compiles its scripts, so it
-  runs none there; the bytecode rill3 does.
+- **Words defined at run time run where the system forbids making memory executable, too** (1022; at 1021 they did not, and
+  rill3-native, which compiles its scripts, ran none there). When the change is refused - by PR_SET_MDWE, or by a filter of system calls, as
+  systemd's MemoryDenyWriteExecute has done - the handler writes the page into a file in memory (memfd_create) and maps that
+  in its place, to read and execute: still never writable and executable at once, and private, so a forked subshell has
+  its own. CORE, the shell's and rill3's suites and the fuzzers pass under both. An ordinary system never gets that far.
+- systemd's manual advises who wants no generated code at all to refuse memfd_create as well. There the shell still runs, and a
+  word made at run time does not: it says `this system does not let a program run code that it makes`, and the command
+  fails. The bytecode programs - relf64, relfasm64, relf-jit, which then stays bytecode - are whole there: they need no such memory.
 - The headers are 288 bytes with the code right behind them; they had a page. What is left of padding is what the file needs for
   the data to begin on a page: 2 KB on average.
 
@@ -1930,7 +1940,7 @@ CPU time on x86-64 in one session, start-up taken off; the native build of 1019 
 | --- | ---: | ---: |
 | the kernel, native-kernel | 59,584 | **56,336** |
 | relfsh-native | 336,824 | **258,904** |
-| rill3-native | 302,800 | **234,394** |
+| rill3-native | 302,800 | **234,394** (238,490 since 1022) |
 
 | KB resident, at the start / in use | 1019 | **1021** |
 | --- | ---: | ---: |
@@ -1946,7 +1956,7 @@ lists kept for copying. They are given back before a system is saved.
 
 The native: rows of `make verify`, as before, and two new ones: native:fuzz, 1,000 programs of random words (tools/jit-fuzz.py with a
 kernel named) whose output must be the C engine's; and native:wx (tests/native/run-wx), the segments' flags, the process's own
-map after words are defined and run, and the shell under PR_SET_MDWE. The kernel built by itself is still, to the byte, the
+map after words are defined and run, and the shell, CORE and rill3 where the system forbids such memory, three ways (1022). The kernel built by itself is still, to the byte, the
 kernel built by CV8 (native:self-built) - a strict test of the generator, since it compiles itself there. At 1021 besides: 15,000
 random programs, 700 random scripts against dash and bash, 2,000 arithmetic expressions, 400 mutated rill3 scripts on
 four engines - nothing found.

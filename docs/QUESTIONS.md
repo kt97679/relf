@@ -1059,3 +1059,8 @@ audit's prototype - a generator like the jit's, in the native kernel - took 0.60
 whether to build it in: "yes". Built (NATIVE.md 20): 0.54 and 0.53, the files a quarter smaller, no memory both writable and
 executable. With it the native build is ahead of the jit on every row measured, so compiling an image's bytecode ahead of time with the jit's
 translator, proposed before the audit, is dropped. `relfsh` and `rill3` are what they were (A59).
+
+**A61. Every relf is a generic Forth (1022).** 1021's native build could not run a word defined at run time where the system
+forbids making memory executable. The owner: "Not being able to run words defined at run time is concerning. I still want all relf
+flavors to be generic forth that can be used for other projects." Fixed (NATIVE.md 20.2), and the rule for what comes: a
+flavour that cannot define and run words somewhere the others can is not finished; the shell and rill3 are two programs on it.

@@ -8,95 +8,11 @@
 \ as engine/cv8.c gives them; READ WRITE POLL return -errno, as there.
 
 \ ---- the string primitives, in assembly --------------------------------------
-NCODE MOVE  ( src dst u --- )   \ memmove
-  \ up to 32 bytes both ends are loaded, then stored: right however the two overlap, and no loop
-  rcx rbx mov,  rdi [ r15 ] mov,  rsi [ r15 8 ] mov,  rbx [ r15 16 ] mov,  r15 24 # add,
-  rcx 8 # cmp,  2 F jb,  rcx 16 # cmp,  3 F ja,
-  rax [ rsi ] mov,  rdx [ rsi rcx *1 -8 ] mov,  [ rdi ] rax mov,  [ rdi rcx *1 -8 ] rdx mov,  ret,
-  2 L:  ecx 4 # cmp,  4 F jb,
-  eax [ rsi ] mov,  edx [ rsi rcx *1 -4 ] mov,  [ rdi ] eax mov,  [ rdi rcx *1 -4 ] edx mov,  ret,
-  4 L:  ecx ecx test,  5 F jz,
-  eax [ rsi ] byte-ptr movzx,  edx [ rsi rcx *1 -1 ] byte-ptr movzx,  r9 rcx mov,  r9 1 # shr,
-  r8d [ rsi r9 *1 ] byte-ptr movzx,  [ rdi ] al mov,  [ rdi r9 *1 ] r8b mov,  [ rdi rcx *1 -1 ] dl mov,
-  5 L:  ret,
-  3 L:  rcx 32 # cmp,  6 F ja,
-  243 C,A 15 C,A 111 C,A 6 C,A  243 C,A 15 C,A 111 C,A 76 C,A 14 C,A 240 C,A       \ movdqu xmm0,[rsi]  xmm1,[rsi+rcx-16]
-  243 C,A 15 C,A 127 C,A 7 C,A  243 C,A 15 C,A 127 C,A 76 C,A 15 C,A 240 C,A  ret,
-  6 L:  rdi rsi cmp,  1 F jbe,
-  rax rsi mov,  rax rcx add,  rdi rax cmp,  1 F jae,
-  rsi rcx add,  rsi 1 # sub,  rdi rcx add,  rdi 1 # sub,
-  std,  rep, movsb,  cld,  ret,
-  1 L:  rep, movsb,
-NEND
-NCODE FILL  ( c-addr u c --- )   \ rep stosb is slow to start: up to 64 bytes by eights, the last over the one before
-  eax bl movzx,  rcx [ r15 ] mov,  rdi [ r15 8 ] mov,  rbx [ r15 16 ] mov,  r15 24 # add,
-  rcx 8 # cmp,  2 F jb,  rcx 64 # cmp,  3 F ja,
-  rdx 72340172838076673 # mov,  rax rdx imul,
-  rdx [ rdi rcx *1 -8 ] lea,
-  1 L:  [ rdi ] rax mov,  rdi 8 # add,  rdi rdx cmp,  1 B jb,
-  [ rdx ] rax mov,  ret,
-  2 L:  rcx rcx test,  4 F jz,
-  5 L:  [ rdi rcx *1 -1 ] al mov,  rcx dec,  5 B jne,
-  4 L:  ret,
-  3 L:  rep, stosb,
-NEND
-NCODE COMPARE  ( c-addr1 u1 c-addr2 u2 --- n )   \ -1 0 1, as memcmp, then the lengths
-  rsi [ r15 16 ] mov,  rdi [ r15 ] mov,  rdx [ r15 8 ] mov,
-  rcx rdx mov,  rcx rbx cmp,  1 F jbe,  rcx rbx mov,  1 L:
-  \ eight bytes at a time while they agree (626): repe cmpsb is microcoded,
-  \ a byte a cycle; it is left only the last few, or the eight that differ
-  7 L:  rcx 8 # cmp,  8 F jb,  rax [ rsi ] mov,  rax [ rdi ] cmp,  8 F jne,
-        rsi 8 # add,  rdi 8 # add,  rcx 8 # sub,  7 B jmp,
-  8 L:  rcx rcx test,  2 F jz,
-  \ the last few, or the eight that differ: a byte loop (647) - repe cmpsb
-  \ is slow to start, and a shell's names are mostly under eight bytes;
-  \ unsigned, as memcmp: below at the first difference is -1
-  9 L:  eax [ rsi ] byte-ptr movzx,  r8d [ rdi ] byte-ptr movzx,  eax r8d cmp,  3 F jne,
-        rsi inc,  rdi inc,  rcx dec,  9 B jne,
-  2 L:  rdx rbx cmp,  4 F jb,  5 F ja,  ebx ebx xor,  6 F jmp,
-  3 L:  4 F jb,  5 F jmp,
-  4 L:  rbx -1 # mov,  6 F jmp,
-  5 L:  rbx 1 # mov,
-  6 L:  r15 24 # add,
-NEND
-NCODE SCAN  ( c-addr1 u1 c --- c-addr2 u2 )   \ from the first c, or the end and 0
-  \ sixteen bytes at a time, past the end too where that is still the same page
-  eax bl movzx,  rcx [ r15 ] mov,  rdi [ r15 8 ] mov,  r15 8 # add,
-  eax eax 16843009 # imul,  102 C,A 15 C,A 110 C,A 192 C,A  102 C,A 15 C,A 112 C,A 192 C,A 0 C,A   \ movd xmm0,eax  pshufd xmm0,xmm0,0
-  1 L:  rcx rcx test,  2 F jz,
-  edx edi mov,  edx 4095 # and,  edx 4080 # cmp,  3 F ja,
-  243 C,A 15 C,A 111 C,A 15 C,A  102 C,A 15 C,A 116 C,A 200 C,A  102 C,A 15 C,A 215 C,A 209 C,A    \ movdqu xmm1,[rdi]  pcmpeqb xmm1,xmm0  pmovmskb edx,xmm1
-  edx edx test,  4 F jz,
-  15 C,A 188 C,A 210 C,A  rdx rcx cmp,  5 F jae,  rdi rdx add,  rcx rdx sub,  2 F jmp,        \ bsf edx,edx
-  4 L:  rcx 16 # cmp,  5 F jbe,  rdi 16 # add,  rcx 16 # sub,  1 B jmp,
-  3 L:  [ rdi ] al cmp,  2 F je,  rdi inc,  rcx dec,  1 B jmp,
-  5 L:  rdi rcx add,  ecx ecx xor,
-  2 L:  [ r15 ] rdi mov,  rbx rcx mov,
-NEND
-NCODE CTABLE-FIND  ( c-addr table count width --- i | -1 )   \ the engines' (676)
-  \ most entries differ in their first byte: a loop of five instructions for those
-  rsi [ r15 16 ] mov,  rdi [ r15 8 ] mov,  rcx [ r15 ] mov,  r15 24 # add,  edx edx xor,
-  eax [ rsi ] byte-ptr movzx,  rcx rcx test,  4 F jz,
-  1 L:  [ rdi ] al cmp,  2 F je,
-  3 L:  rdi rbx add,  rdx inc,  rdx rcx cmp,  1 B jne,
-  4 L:  rbx 1 NEGATE # mov,  ret,
-  2 L:  r9d r9d xor,
-  5 L:  r8d [ rsi r9 *1 ] byte-ptr movzx,  [ rdi r9 *1 ] r8b cmp,  3 B jne,
-        r9 inc,  r8d r8d test,  5 B jne,
-  rbx rdx mov,
-NEND
-NCODE CSTRLEN  ( c-addr --- u )
-  \ sixteen bytes at a time; the first unaligned where they lie in one page, then aligned: never into a page not there
-  rdi rbx mov,  102 C,A 15 C,A 239 C,A 192 C,A                                              \ pxor xmm0,xmm0
-  eax edi mov,  eax 4095 # and,  eax 4080 # cmp,  1 F ja,
-  243 C,A 15 C,A 111 C,A 15 C,A  102 C,A 15 C,A 116 C,A 200 C,A  102 C,A 15 C,A 215 C,A 193 C,A    \ movdqu xmm1,[rdi]  pcmpeqb xmm1,xmm0  pmovmskb eax,xmm1
-  eax eax test,  1 F jz,  15 C,A 188 C,A 216 C,A  ret,                         \ bsf ebx,eax
-  1 L:  [ rdi ] byte-ptr 0 # cmp,  4 F je,  rdi inc,  eax edi mov,  eax 15 # and,  1 B jne,
-  2 L:  243 C,A 15 C,A 111 C,A 15 C,A  102 C,A 15 C,A 116 C,A 200 C,A  102 C,A 15 C,A 215 C,A 193 C,A
-  rdi 16 # add,  eax eax test,  2 B jz,
-  15 C,A 188 C,A 192 C,A  rdi [ rdi rax *1 -16 ] lea,
-  4 L:  rdi rbx sub,  rbx rdi mov,
-NEND
+\ MOVE FILL COMPARE SCAN CTABLE-FIND CSTRLEN: the engines' own, from the one source (1022)
+: tos rbx ;  : tosb bl ;  : sp r15 ;
+: PRIM: ( "name" "label" "L:" --- )   NCODE  BL WORD DROP BL WORD DROP ;
+: DONE, ( --- )   195 C,A ;
+S" engine/strings64.4" INCLUDED
 NCODE TYPE  ( c-addr u --- )            \ write(1, ...)
   rdx rbx mov,  rsi [ r15 ] mov,  eax 1 # mov,  edi 1 # mov,  syscall,
   rbx [ r15 8 ] mov,  r15 16 # add,

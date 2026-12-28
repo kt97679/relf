@@ -453,7 +453,8 @@ VARIABLE MC-LBASE
   DOES-P @ ?DUP IF  DUP MC-KFROM !  IR-N @ 1- SWAP - DOES-A @ KEEP-LIST  THEN ;
 : GEN-FREE ( v max --- )   0 SWAP !  DUP @ ?DUP IF FREE DROP THEN  0 SWAP ! ;
 : GEN-RELEASE ( --- )   \ every buffer given back: before a system is saved
-  MC-IR IR-MAX GEN-FREE  MC-LBS LB-MAX GEN-FREE  MC-JS J-MAX GEN-FREE  MC-BUF BUF-MAX GEN-FREE  0 MC-KH !  IR0 ;
+  MC-IR IR-MAX GEN-FREE  MC-LBS LB-MAX GEN-FREE  MC-JS J-MAX GEN-FREE  MC-BUF BUF-MAX GEN-FREE  0 MC-KH !
+  0 MC-P !  0 IR-END !  0 MC-NP !  0 MC-DELTA !  IR0 ;          \ addresses in them: two saves of a system are the same (1022)
 
 \ ---- what the compiling words lay ----
 : LAY-LIT ( x --- )   LIT% T, T, ;

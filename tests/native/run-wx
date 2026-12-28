@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/native/run-wx [DIR] - no memory of a native program is writable and executable at once (Iteration 1021): not as
-# the file asks for it, not after words have been defined and run; and the shell runs where the system forbids it.
+# the file asks for it, not after words have been defined and run; and all of it runs where the system forbids it.
 # The programs are DIR's (the repository's top unless given): native-kernel, relfsh-native, rill3-native.
 cd "$(dirname "$0")/../.." || exit 1
 D=${1:-$PWD}; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -23,22 +23,58 @@ sh -c '$both'" 2>&1 | tr '\n' ' ' | sed 's/  */ /g; s/ $//')"
 printf 'var f {|n| put $(( $n * 2 )) }\necho $(f 21)\nsh -c '"'%s; :'"'\n' "$both" > "$T/a.cm"
 check "rill3, a function made and called" "42
 0" "$("$D/rill3-native" "$T/a.cm" 2>&1)"
-# prctl(PR_SET_MDWE): from then on no memory may be both, or become executable
+# systems that forbid it, three kinds (1022). `switch`: prctl(PR_SET_MDWE), no memory both, none made executable after it
+# was written. `filter`: the same by refusing the system calls, as systemd's MemoryDenyWriteExecute has done. Under both,
+# words made at run time run, by way of a file in memory. `strict`: the filter, and memfd_create refused, as systemd's manual
+# advises who wants no such code at all: the shell runs, a word made there does not, and is told why.
 cat > "$T/no-wx.c" <<'C'
-#include <stdio.h>
+#include <errno.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <stddef.h>
+#include <string.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <unistd.h>
-int main(int c, char **v) { (void)c; if (prctl(65, 1, 0, 0, 0)) return 99; execv(v[1], v + 1); return 98; }
+#define LOAD(f) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, f))
+#define REFUSE BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
+int main(int c, char **v) {
+    (void)c;
+    if (!strcmp(v[1], "switch")) { if (prctl(65, 1, 0, 0, 0)) return 99; }
+    else {
+        struct sock_filter f[] = {
+            LOAD(nr),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_mprotect, 0, 3),
+            LOAD(args[2]), BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 4, 0, 6), REFUSE,
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_mmap, 0, 3),
+            LOAD(args[2]), BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 6), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 6, 2, 1),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, strcmp(v[1], "strict") ? 0xffffffffu : SYS_memfd_create, 1, 0),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+            REFUSE };
+        struct sock_fprog p = { sizeof f / sizeof *f, f };
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p)) return 99;
+    }
+    execv(v[2], v + 2); return 98;
+}
 C
 cc -O2 -o "$T/no-wx" "$T/no-wx.c" || exit 1
-"$T/no-wx" /bin/true; have=$?                    # 99: a kernel before 6.3, with no such switch - then as anywhere
-[ $have = 99 ] && printf '#!/bin/sh\nexec "$@"\n' > "$T/no-wx"
-out=$("$T/no-wx" "$D/relfsh-native" -c 'i=0; f() { echo $(( $1 * $1 )); }; while [ $i -lt 3 ]; do f $i; i=$((i+1)); done; x=$(echo in | tr a-z A-Z); echo $x' 2>&1)
-check "the shell where the system forbids it" "0
-1
-4
-IN" "$out"
-if [ $have = 99 ]; then want='5'; else want='relf: this system does not let a program run code that it makes'; fi
-check "a word defined there: said why not" "$want" "$("$T/no-wx" "$D/relfsh-native" -c "forth ': WA 5 . ; WA'" 2>&1 | head -1 | sed 's/ *$//')"
+{ cat tests/tester.fr; echo BYE; } > "$T/core.4"; "$D/native-kernel" < "$T/core.4" > "$T/core.want" 2>&1
+sed 's/^sh -c.*//' "$T/a.cm" > "$T/b.cm"
+for kind in switch filter strict; do
+    "$T/no-wx" $kind /bin/true; have=$?            # 99: not to be had here - the switch, before Linux 6.3
+    on() { if [ $have = 99 ]; then "$@"; else "$T/no-wx" $kind "$@"; fi; }
+    out=$(on "$D/relfsh-native" -c 'i=0; f() { echo $(( $1 * $1 )); }; while [ $i -lt 3 ]; do f $i; i=$((i+1)); done; x=$(echo in | tr a-z A-Z); echo $x' 2>&1)
+    check "$kind: the shell" "0 1 4 IN" "$(echo $out)"
+    if [ $kind = strict ] && [ $have != 99 ]; then
+        check "$kind: a word defined there, said why not" "relf: this system does not let a program run code that it makes" \
+            "$(on "$D/relfsh-native" -c "forth ': WA 5 . ; WA'" 2>&1 | head -1)"
+    else
+        check "$kind: words defined and run, a subshell's its own" "5 6 7 5" "$(echo $(on "$D/relfsh-native" -c "
+forth ': WA 5 . ; WA'; ( forth ': WB 6 . ; WB' ); forth ': WC 7 . ; WC WA'" 2>&1))"
+        check "$kind: rill3" "42" "$(on "$D/rill3-native" "$T/b.cm" 2>&1)"
+        on "$D/native-kernel" < "$T/core.4" > "$T/core.got" 2>&1
+        check "$kind: CORE prints the same" same "$(cmp -s "$T/core.want" "$T/core.got" && echo same || echo differs)"
+    fi
+done
 echo "$pass passed, $fail failed"
 [ $fail = 0 ]

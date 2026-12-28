@@ -7,7 +7,7 @@ self-hosting (docs/GOALS.md). What it is today:
 - **Two engines** that run the same byte-coded Forth image: `cv8.c`, a
   small virtual machine in portable C (33 KB on x86-64, static, with no
   C library: `engine/rt-linux.c`, for x86, ARM and RISC-V), and
-  `relfasm64`, 18,720 bytes of x86-64 on raw system calls, no libc -
+  `relfasm64`, 19,208 bytes of x86-64 on raw system calls, no libc -
   **assembled by relf itself**, from `engine/relfasm64.4`, with an
   assembler written in Forth (`forth/asm64.4`). It reproduces itself,
   and from it alone - no compiler, assembler or linker, POSIX utilities
@@ -23,7 +23,7 @@ self-hosting (docs/GOALS.md). What it is today:
   `read -d`, `trap -p`, `cd -e` and `test`'s `<` `>` `-nt` `-ot` `-ef`.
   On yash's and busybox's test suites it passes more cases than dash
   does, and all of yash's that dash passes (docs/DASH.md). The whole
-  shell is one static file of 116,971 bytes on the assembly engine, and
+  shell is one static file of 117,459 bytes on the assembly engine, and
   `forth` drops from it into the live system it is written in: every
   word, compiler included, is there to extend it.
 - **A native back end** (docs/NATIVE.md): the same Forth compiled to
@@ -33,13 +33,13 @@ self-hosting (docs/GOALS.md). What it is today:
   bytecode engines, in two thirds of dash's time (docs/DASH.md).
 - **Machine code made as it runs** (docs/NATIVE.md 19): `make jit` builds
   `relf-jit`, `relfsh-jit` and `rill3-jit`, the same bytecode images on an
-  engine of 19,184 bytes, with a translator in Forth (`forth/jit.4`) that turns
+  engine of 19,672 bytes, with a translator in Forth (`forth/jit.4`) that turns
   bytecode into x86-64 code in memory once a script has run a while. The
-  shell is one file of 131,478 bytes and does a script of a second in a ninth
+  shell is one file of 131,966 bytes and does a script of a second in an eleventh
   of the bytecode engines' time; Forth programs take an eighth, as they do
   compiled ahead. `RELF_JIT=0` keeps it off, `RELF_JIT=1` starts it at once.
 - **A shell language of its own, rill3** (the command model; docs/TUTORIAL.md, then docs/REFERENCE.md) - `./rill3 script.cm`,
-  or its prompt - one file, 121,741 bytes, the engine and its image (`bin/cm` runs it from the tree with its
+  or its prompt - one file, 121,805 bytes, the engine and its image (`bin/cm` runs it from the tree with its
   library on the path; `make rill3-native` builds it as x86-64 code): commands whose arguments and pipes carry values (texts,
   numbers, lists, maps, blocks) as well as bytes, words read as Forth reads
   them. docs/REFERENCE.md is the language; `sh tests/cm/run` its suite.
