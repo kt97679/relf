@@ -68,42 +68,45 @@ operation, the empty loop subtracted from the rest.
 
 | operation | dash µs | bytecode (relfsh) µs | native (relfsh-native) µs |
 |---|---|---|---|
-| an empty loop iteration | 1.10 | 14.6 | 1.16 |
-| `x=abc` | 0.02 | - | 0.06 |
-| `y=$x$x`, x unset | 0.06 | 2.0 | 0.26 |
-| `y=$((i*3+7))` | 0.21 | 6.0 | 0.53 |
-| `y=${PWD#/}` | 0.14 | 3.7 | 0.28 |
-| a function call | 0.14 | 2.7 | 0.20 |
-| `true` | 1.20 | 0.22 | 0.64 |
-| `echo hello > /dev/null` | 3.0 | 6.1 | 2.7 |
-| `/usr/bin/true` | 762 | 906 | 882 |
-| `y=$(echo x)` | 220 | 214 | 173 |
-| `y=$(/bin/true)` | 1,003 | 1,042 | 890 |
-| `/bin/true \| /bin/true` | 1,809 | 1,776 | 1,747 |
+| an empty loop iteration | 0.92 | 11.7 | 0.56 |
+| `x=abc` | 0.02 | - | - |
+| `y=$x$x`, x unset | 0.02 | 3.3 | 0.07 |
+| `y=$((i*3+7))` | 0.12 | 6.3 | 0.20 |
+| `y=${PWD#/}` | 0.08 | 4.5 | 0.12 |
+| a function call | 0.11 | 2.6 | 0.08 |
+| `true` | 1.11 | 0.49 | 0.42 |
+| `echo hello > /dev/null` | 2.6 | 5.1 | 1.7 |
+| `/usr/bin/true` | 810 | 872 | 870 |
+| `y=$(echo x)` | 157 | 161 | 125 |
+| `y=$(/bin/true)` | 918 | 886 | 887 |
+| `/bin/true \| /bin/true` | 1,817 | 1,805 | 1,758 |
 
 ("-": too small for the subtraction to show.) `tests/bench-vm/realistic.sh`, a
 script of the ordinary kind - functions, `case`, parameters trimmed -
-takes dash 2.2 ms, relfsh 22 (55 at Iteration 1007), relfsh-native
-2.0-2.4, bash 6.3.
+takes dash 2.3 ms, relfsh 19 (55 at Iteration 1007), relfsh-native
+1.35 (2.0-2.4 until 1021), bash 6.6.
 
 On the bytecode engines, then, what a shell does itself takes 10 to 30
 times dash's time - 25 to 120 at Iteration 491, more than half of the
-difference made at 1008 and 1009 (PERFORMANCE.md); the native shell takes
-one to four times dash's, and whatever starts a process costs the same
+difference made at 1008 and 1009 (PERFORMANCE.md). The native shell is
+ahead of dash on whole scripts, at two thirds of its time (NATIVE.md 20):
+a loop's turn, a command and a function call take less, an expansion or an
+arithmetic by itself up to three times dash's. Whatever starts a process costs the same
 everywhere. Cheaper: `while read -r line` over a file of 100,000 lines
-takes dash 0.63 s, a call for each byte; relfsh-native 0.14, reading a
+takes dash 0.35 s, a call for each byte; relfsh-native 0.08, reading a
 block and seeking back to where the line ended (1010).
 
 ### Size and startup
 
     dash                              129,648 bytes, with the C library outside it
-    relfshasm64, the assembly engine  116,955
-    relfsh64, the C engine            130,435
-    relfsh-native                     336,824
-    relfsh-jit (NATIVE.md 19)         131,462, its machine code made in memory
+    relfshasm64, the assembly engine  116,971
+    relfsh64, the C engine            130,451
+    relfsh-native                     258,904
+    relfsh-jit (NATIVE.md 19)         131,478, its machine code made in memory
 
-    startup, -c :     dash 0.87 ms   relfsh64 0.25   relfsh-native 0.20   bash 1.23
-    dirty memory, waiting in `read`:   120 KB         200                  88          260
+    startup, -c :     dash 1.40 ms   relfsh64 0.80   relfsh-native 0.65   bash 1.80
+    dirty memory, waiting in `read`:   148 KB         276                 168          388
+    resident:                        1,888 KB         308                 400        3,480
 
 All three of this project's are static files that need nothing else.
 
@@ -113,8 +116,8 @@ All three of this project's are static files that need nothing else.
   wrappers, init scripts, `configure`: no difference to see.
 - **Scripts that do heavy work in the shell itself** - long `while
   read` loops, parsing in pure shell: the bytecode shell is 10 to 30
-  times slower than dash there, and the native one is its equal or up to
-  four times slower.
+  times slower than dash there, and the native one takes two thirds of
+  dash's time.
 
 Beyond that, what this shell offers is being one you can open: the whole
 implementation is readable Forth that rebuilds itself from its own image,

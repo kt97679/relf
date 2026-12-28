@@ -1,8 +1,7 @@
 \ native-sig.4 - SIGNAL-ACTION's throw, natively (docs/NATIVE.md section 10,
 \ Iteration 636). tools/gen-native-os.py inlines this into native-os.4 right
-\ after the allocator's subroutines, before the handlers - L_sigaction, the
-\ asm engine's own, generated, takes int_throw's address, which asm64 knows
-\ only once it is laid. The asm engine's int_throw, with its trap_code made
+\ before the last handler, L_sigaction, the asm engine's own, generated: it
+\ takes int_throw's address, which asm64 knows only once it is laid. The asm engine's int_throw, with its trap_code made
 \ native: action 4 - ^C into Forth (Iteration 571) - lands here.
 \ - no trap word registered (TRAP-XT!): SIGINT's flag, as a caught signal;
 \ - the signal landed inside the allocator (alloc_block to alloc_end - the
@@ -14,6 +13,11 @@
 \ The ucontext's saved registers, as the engine reads them: rax at 144,
 \ rip at 168.
 LABEL trap_entry  LABEL int_throw  LABEL trap_handler  LABEL n_trap_code
+LABEL no_exec_text  LABEL no_exec_end
+no_exec_text L:
+: N-CHARS ( c-addr u --- )   0 ?DO DUP I + C@ C,A LOOP DROP ;
+S" relf: this system does not let a program run code that it makes" N-CHARS  10 C,A
+no_exec_end L:
 N-MARK trap_entry
 trap_entry L:                            \ rax: the code
   r15 8 # sub,  [ r15 ] rbx mov,  rbx rax mov,
@@ -46,8 +50,26 @@ trap_handler L:                          \ edi: the signal; rsi: the siginfo; rd
   rsp 32 # add,  eax 39 # mov,  syscall,                                \ getpid
   rsi rdi mov,  rdi rax mov,  eax 62 # mov,  syscall,  ret,             \ kill
   6 L:  r9 -9 # mov,
-  edi 8 # cmp,  3 F jne,  r9 -10 # mov,  1 F jmp,
-  3 L:  rax [ rsi 16 ] mov,  rcx N-DGUARD # mov,  rax rcx sub,  rax N-PAGE # cmp,  4 F jae,
+  edi 8 # cmp,  3 F jne,  r9 -10 # mov,  NEAR 1 F jmp,
+  \ (1021) Code is never writable and executable at once. The room code is laid in begins writable; a word there run for the
+  \ first time faults, and its page is made executable; code laid on such a page faults, and it is made writable again - so
+  \ a page changes sides only when it has to. What writes into its own page is the exception: that page is made both, where
+  \ the system allows it. Below that room, the image's own code, a write is an error - but for the cell at offset 8, where
+  \ shadow.4 and rill/rt.4 put the word for a save stack's overflow. A system that forbids making memory executable
+  \ (PR_SET_MDWE) refuses the change, and the fault is an error: words cannot be defined there, all else runs.
+  3 L:  rax [ rsi 16 ] mov,  rax N-DSTART # cmp,  NEAR 7 F jae,  rax N-PAGE0 # cmp,  NEAR 7 F jb,
+  ecx [ rdx 192 ] mov,  r8d 5 # mov,                 \ the fault's error code: 16 an instruction's fetch, 2 a write
+  r10d ecx mov,  r10d 16 # and,  8 F jnz,
+  ecx 2 # and,  7 F jz,
+  rax N-BASE 8 + # cmp,  9 F je,  rax [ N-CODELO ] cmp,  7 F jb,
+  9 L:  r8d 3 # mov,  rcx [ rdx 168 ] mov,  rcx rax xor,  rcx 12 # shr,  8 F jnz,  r8d 7 # mov,
+  8 L:  rsi push,  rdx push,
+  rdi rax mov,  rdi 4096 NEGATE # and,  esi 4096 # mov,  edx r8d mov,  eax 10 # mov,  syscall,      \ mprotect
+  rdx pop,  rsi pop,  eax eax test,  5 F jnz,
+  rsp 8 # add,  eax 15 # mov,  syscall,              \ rt_sigreturn, here: sig_restorer may be on the page
+  5 L:  rsi push,  rdx push,  rsi no_exec_text ORG @ - N-START @ + # mov,  edx no_exec_end no_exec_text - # mov,
+  edi 2 # mov,  eax 1 # mov,  syscall,  rdx pop,  rsi pop,      \ said, and then the error it is
+  7 L:  rax [ rsi 16 ] mov,  rcx N-DGUARD # mov,  rax rcx sub,  rax N-PAGE # cmp,  4 F jae,
   r9 -3 # mov,  1 F jmp,
   4 L:  rax [ rsi 16 ] mov,  rcx N-RGUARD # mov,  rax rcx sub,  rax N-PAGE # cmp,  1 F jae,
   r9 -5 # mov,

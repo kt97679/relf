@@ -13,10 +13,13 @@ N>A  S" forth/native-rt.4" INCLUDED  A>N
 \ the asm engine's system-call handlers, as native routines (Iteration 634):
 \ native-os.4 is generated from engine/relfasm64.4 by tools/gen-native-os.py
 N>A  S" native-os.4" INCLUDED  A>N
+: CHECK-HANDLER ( --- )   \ native-sig.4 makes the image's first page writable, so it is not on it (1021)
+  trap_handler N-ABS N-PAGE0 4096 + < IF CR ." native: the trap handler is on the image's first page" CR BYE THEN ;
+CHECK-HANDLER
 N>A  S" forth/native-locals.4" INCLUDED  A>N     \ shadow.4's save stack (637)
 N>A  S" forth/native-fast.4" INCLUDED  A>N       \ engine routines made fast (648)
 S" native-kcut9.4" INCLUDED
-0 N-SKIPPING !  S" forth/kernel-native.4" INCLUDED  -1 N-SKIPPING !
+0 N-SKIPPING !  S" native-genx.4" INCLUDED  S" forth/kernel-native.4" INCLUDED  -1 N-SKIPPING !   \ native-gen.4, cross-compiled
 S" native-kcut10.4" INCLUDED
 CR .( native-kernel: forward calls waiting: ) N-UNRESOLVED CR
 N' FORTH-WORDLIST N>BODY PUBLISH-WORDLIST
@@ -40,13 +43,16 @@ rax sig_restorer ORG @ - N-START @ + # mov,  [ scratch 16 ] rax mov,
 edi 11 # mov,  rsi [ scratch ] lea,  edx edx xor,  r10d 8 # mov,  eax 13 # mov,  syscall,
 edi 7 # mov,  rsi [ scratch ] lea,  edx edx xor,  r10d 8 # mov,  eax 13 # mov,  syscall,
 edi 8 # mov,  rsi [ scratch ] lea,  edx edx xor,  r10d 8 # mov,  eax 13 # mov,  syscall,
+rax [ N' DDP N>BODY N-ABS ] mov,  rax 4096 NEGATE # and,  [ N-CODELO ] rax mov,     \ (1021) where code is laid at run time
 rsp N-RTOP # mov,  r15 N-DTOP 64 - # mov,
 set_argv0 call,                \ RELF_ARGV0=argv[0] unless set, as the engine's start: $0 (640)
 rbx N-BASE # mov,                             \ START, the stack's one cell
 N' COLD call,                                 \ never returns
 edi ebx mov,  eax 60 # mov,  syscall,
 A>N
-DP-T @  N' DP N>BODY !-T  N-DATA-OFF  N-DDP-T @ N-ABS N' DDP N>BODY !-T   \ (672, 674) data's next byte, past the kernel's own                        \ HERE, past the start too
+\ (672, 1021) HERE, in data's region past the kernel's own - an offset, as COLD relocates DP - and code's next byte; the
+\ state between definitions, IN-DATA, set
+N-DATA-OFF  N-DDP-T @  N' DP N>BODY !-T   DP-T @ N-ABS  N' DDP N>BODY !-T   -1 N' IN-DATA N>BODY !-T
 END-ASM
 ENTRY-T N-ELF
 S" native-kernel" WRITE-ELF

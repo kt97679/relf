@@ -1,0 +1,44 @@
+#!/bin/sh
+# tests/native/run-wx [DIR] - no memory of a native program is writable and executable at once (Iteration 1021): not as
+# the file asks for it, not after words have been defined and run; and the shell runs where the system forbids it.
+# The programs are DIR's (the repository's top unless given): native-kernel, relfsh-native, rill3-native.
+cd "$(dirname "$0")/../.." || exit 1
+D=${1:-$PWD}; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+pass=0; fail=0
+check() {   # check DESCRIPTION EXPECTED ACTUAL
+    if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; printf '%s\n' "$2" | sed 's/^/      expected: /'; printf '%s\n' "$3" | sed 's/^/      got:      /'; fi
+}
+for p in native-kernel relfsh-native rill3-native; do
+    check "$p's segments: flags" "5 6 6 6" "$(python3 -c '
+import struct, sys
+d = open(sys.argv[1], "rb").read(); n, = struct.unpack_from("<H", d, 56)
+print(*[struct.unpack_from("<I", d, 68 + 56 * i)[0] for i in range(n)])' "$D/$p")"      # 5 to read and execute, 6 to read and write
+done
+# after a definition is laid and run - twice, so that its page has been both - the process's own map
+both='grep -c "^[^ ]* .wx" /proc/$PPID/maps'
+check "the shell, words defined and run" "5 6 0" "$("$D/relfsh-native" -c "
+forth ': WA 5 . ; WA'
+forth ': WB 6 . ; WB'
+sh -c '$both'" 2>&1 | tr '\n' ' ' | sed 's/  */ /g; s/ $//')"
+printf 'var f {|n| put $(( $n * 2 )) }\necho $(f 21)\nsh -c '"'%s; :'"'\n' "$both" > "$T/a.cm"
+check "rill3, a function made and called" "42
+0" "$("$D/rill3-native" "$T/a.cm" 2>&1)"
+# prctl(PR_SET_MDWE): from then on no memory may be both, or become executable
+cat > "$T/no-wx.c" <<'C'
+#include <stdio.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+int main(int c, char **v) { (void)c; if (prctl(65, 1, 0, 0, 0)) return 99; execv(v[1], v + 1); return 98; }
+C
+cc -O2 -o "$T/no-wx" "$T/no-wx.c" || exit 1
+"$T/no-wx" /bin/true; have=$?                    # 99: a kernel before 6.3, with no such switch - then as anywhere
+[ $have = 99 ] && printf '#!/bin/sh\nexec "$@"\n' > "$T/no-wx"
+out=$("$T/no-wx" "$D/relfsh-native" -c 'i=0; f() { echo $(( $1 * $1 )); }; while [ $i -lt 3 ]; do f $i; i=$((i+1)); done; x=$(echo in | tr a-z A-Z); echo $x' 2>&1)
+check "the shell where the system forbids it" "0
+1
+4
+IN" "$out"
+if [ $have = 99 ]; then want='5'; else want='relf: this system does not let a program run code that it makes'; fi
+check "a word defined there: said why not" "$want" "$("$T/no-wx" "$D/relfsh-native" -c "forth ': WA 5 . ; WA'" 2>&1 | head -1 | sed 's/ *$//')"
+echo "$pass passed, $fail failed"
+[ $fail = 0 ]

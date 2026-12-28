@@ -379,6 +379,8 @@ kernel.4 is not split:
 
 ## 9. N2: the code generator's rules (Iterations 625-630)
 
+*(Until 1021: section 20 is the generator there is now. The stub, the loop's registers and the data's own region stay.)*
+
 The decisions, each with why; the measurements behind them, and the
 dead ends, are the log's entries 625-630 (docs/PROGRESS.md). Workloads:
 tests/native/bench/*.4 on bare kernels, C twins in tests/native/bench/c/;
@@ -821,6 +823,8 @@ at 671. The native kernel still builds itself, byte for byte.
 
 
 ## 14. Where the native shell's bytes go (686)
+
+*(The compiler this measures was replaced at 1021: section 20.)*
 
 GOALS.md 9, the user's: why the native shell is as big as it is, and
 what can shrink it at no cost in speed. tools/native-budget.py splits the
@@ -1810,6 +1814,8 @@ dash is 0.069 on the shell's rows, bash 0.238.
 | the shell | 308 / 320 | 256 / 264 | 464 / 476 | 272 / 516 |
 | rill3 | 264 / 444 | 208 / 388 | 400 / 584 | 228 / 628 |
 
+*(The native build in these tables is 1018's. Since 1021 it is ahead of the jit on every row: section 20.)*
+
 - **It beats the native build on Forth programs and rill3 and not on the shell.** The native build keeps one item in a
   register, this one six, and loops in registers; but the native shell's kernel is written for it (its own MOVE,
   SCAN and the like), and it has the shell's words chosen for in-lining over many iterations.
@@ -1838,7 +1844,7 @@ above fails until it is.
 
 forth-vm-evolution searched for Forth virtual machines, and four of its ten winning designs translate at run time too. Here
 they are as of its 779, each its own engine in C and its image; relfsh and rill3 on them through port/. CPU time, relfasm64 =
-1, all in one session; the engines' bytes stripped.
+1, all in one session; the engines' bytes stripped. The native build is 1019's, before section 20.
 
 | | relf-jit | native build | best-all-round | fastest-x86-64 | fastest-x86-32 | small-jit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1857,3 +1863,96 @@ machine code in memory. The lab's translator is C, in the engine, and copies a p
 variants for up to three stack items in registers; it translates a word at its first call, all or nothing. relf's is Forth, beside the engine, and makes each instruction for what it knows of the stack
 there: six items and a loop's counters in registers, numbers and conditions carried on, short words in line; and it takes a whole
 image, running words included. The lab's reads source four times as fast, by primitives relf has chosen not to have (A58).
+
+## 20. A code generator that sees the whole definition (Iteration 1021)
+
+At 1018 the translator of section 19 beat the native build on Forth programs and rill3, with code made in milliseconds against
+code built ahead. The owner asked why it uses the registers better, and whether the native build could. The audit (1020,
+notebook drafts/native-audit-1020/) found the answer in how the two compiled, not in what they knew: the native compiler laid
+each primitive's instructions as it was read, one cell in a register, and mended what was behind it with folds,
+where the translator keeps what it knows of the stack and lays an instruction only when it must. So the native
+build now has a generator of that kind in place of its compiler, and the kernel's own words are made by it too.
+
+### 20.1 How it works
+
+forth/native-gen.4, one file compiled twice: on the host for the cross compiler (forth/native.4), and into the kernel
+(forth/kernel-native.4 is what calls it there).
+
+- **A definition is a list until its `;`.** COMPILE, LITERAL and the compiling words add tokens to it. `;` makes the list
+  machine code, two or three times over: the first pass lays every jump long and tells which are short, and which loops are.
+- **The top of the stack is a model**: up to six items, each a register with an offset, a number, a condition still in the
+  flags, or a cell of memory not read yet. An operation works on the items; the code is written only where one has to be in a
+  register. At a call, and where jumps land, the model is written back to the convention: the top in rbx, the rest from r15.
+  A loop's index and limit are in r14 and r13, as since 630.
+- **A call in last position is a jump**, but for RECURSE - endless recursion must run out of stack and say so - and where
+  a script's lines are looked up by return address (rill3).
+- **A word of at most twelve cells of list is copied** where it is called, its list and not its code, so it is made for what is on the
+  stack there. Twelve is the knee, measured on the prototype: at four the shell is 12 KB smaller and 24 % slower, at twenty-four 12 KB larger and 5 %
+  faster. The lists live as long as the process: a saved system keeps none.
+- **A primitive's body begins with its token** (EB 08, eight bytes, then code for who EXECUTEs it), which COMPILE, lays; there
+  is no table. The folds, the templates and the table of relative fields are gone.
+- Strings are in the data's region, their address and length two numbers to the model. A loop of at most 64 bytes begins at a multiple of
+  16; others are not padded.
+- MOVE, FILL, SCAN, CTABLE-FIND and CSTRLEN (native-rt.4) work on 16 or 8 bytes at a time, and none starts with a `rep`
+  instruction for a short string. They are about a third of what the shell gains.
+
+### 20.2 No memory both writable and executable
+
+Until 1021 the image was one segment to read, write and execute; under PR_SET_MDWE, which some hardened systems set, the
+native shell died at its first instruction. Now the file asks for the code to be read and executed, the room behind it and the data
+to be read and written.
+
+- **HERE is the data's, always.** `,` ALLOT WORD PAD write there. Only headers and finished code go where code is, through
+  the compiler's words (DATA-OFF, DATA-ON). Shared sources that want the address of the next definition's code say CODE-HERE.
+- **A page of code laid at run time changes sides when it is used.** It is writable first; the first jump into it faults, and
+  native-sig.4's trap handler makes it executable; laying more code on it faults, and it is writable again. All of CORE
+  changes pages 300 times. A program that writes into the page of code it is
+  running on gets that page both ways, where the system allows it.
+- Where it is forbidden to make memory executable the native shell runs whole, but a word defined there cannot be run: it
+  says `this system does not let a program run code that it makes`, and the command fails. rill3-native compiles its scripts, so it
+  runs none there; the bytecode rill3 does.
+- The headers are 288 bytes with the code right behind them; they had a page. What is left of padding is what the file needs for
+  the data to begin on a page: 2 KB on average.
+
+### 20.3 What it gives
+
+CPU time on x86-64 in one session, start-up taken off; the native build of 1019 = 1.
+
+| | native, 1019 | **native, 1021** | jit (19) | dash | bash |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| the shell, five scripts of tests/bench-vm run ten times as long | 1 | **0.54** | 1.91 | 0.80 | 2.79 |
+| twelve Forth programs | 1 | **0.64** | 0.68 | | |
+| Forth source read and compiled | 1 | **0.85** | 1.32 | | |
+| CORE | 1 | **0.85** | 1.16 | | |
+| rill3, three scripts | 1 | **0.53** | 0.78 | | |
+
+| bytes | 1019 | **1021** |
+| --- | ---: | ---: |
+| the kernel, native-kernel | 59,584 | **56,336** |
+| relfsh-native | 336,824 | **258,904** |
+| rill3-native | 302,800 | **234,394** |
+
+| KB resident, at the start / in use | 1019 | **1021** |
+| --- | ---: | ---: |
+| Forth, a benchmark compiled | 112 / 148 | 112 / 196 |
+| the shell | 468 / 488 | **396 / 408** |
+| rill3 | 400 / 584 | **384 / 576** |
+
+A short script gains too: 100 turns of a loop with a function and a `case` in it take 1.0 ms (dash 1.9), 10,000 turns 14 ms
+(dash 18). Forth takes more memory while it compiles: the list, the labels and the code in the making, and the
+lists kept for copying. They are given back before a system is saved.
+
+### 20.4 How it is checked
+
+The native: rows of `make verify`, as before, and two new ones: native:fuzz, 1,000 programs of random words (tools/jit-fuzz.py with a
+kernel named) whose output must be the C engine's; and native:wx (tests/native/run-wx), the segments' flags, the process's own
+map after words are defined and run, and the shell under PR_SET_MDWE. The kernel built by itself is still, to the byte, the
+kernel built by CV8 (native:self-built) - a strict test of the generator, since it compiles itself there. At 1021 besides: 15,000
+random programs, 700 random scripts against dash and bash, 2,000 arithmetic expressions, 400 mutated rill3 scripts on
+four engines - nothing found.
+
+### 20.5 What was tried and left out
+
+Longer copying (above). The data stack's pointer in rsi and the top in rax, for shorter instructions: 9.5 KB by estimate,
+for every assembly routine rewritten. Equal strings laid once: 0.8 KB. The code mapped twice, writable at one address and executable at another, so that
+no page changes sides: such memory is shared by a forked child, and a subshell's definitions would write over its parent's.

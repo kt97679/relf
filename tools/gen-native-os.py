@@ -284,10 +284,14 @@ def main():
                 l = addresses(rename(strip_comments(l)).replace('NEXT,', '195 C,A'), labels).strip()
                 if l:
                     f.write('  ' + l + '\n')
-            if s == 'free_block':        # the allocator's end, and the native signal code
+            if s == 'free_block':        # the allocator's end
                 f.write('alloc_end L:\n')
-                f.write(open(SIGFILE).read())
+        # the native signal code just before L_sigaction, which takes int_throw's address, and both last (1021): the trap
+        # handler makes the image's first page writable for a moment, so it must not be on it
+        ported.sort(key=lambda p: p[1] == 'L_sigaction')
         for name, label in ported:
+            if label == 'L_sigaction':
+                f.write(open(SIGFILE).read())
             f.write('NCODE %s   \\ %s\n' % (name, label))
             f.write('%s L:\n' % label)
             for l in labels[label]:

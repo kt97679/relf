@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""tools/jit-fuzz.py [N] [SEED] - forth/jit.4's machine code against the bytecode it is made from (Iteration 1018).
+"""tools/jit-fuzz.py [N] [SEED] [KERNEL] - forth/jit.4's machine code against the bytecode it is made from (Iteration 1018).
 
 N random programs (default 200), each some words that call one another: arithmetic, memory, nested IFs and loops - DO,
 ?DO, +LOOP, BEGIN - with I, J, LEAVE and UNLOOP EXIT in them, values on the return stack, locals, DOES>, EXECUTE, CATCH
 and THROW. Each runs on relf-jit four ways - bytecode; its own words translated; everything; and everything translated
 while it runs, from inside whatever is running at that moment - and what they print must be the same. twin-fuzz.py does this
-for the engines' primitives, in straight code. A difference is kept in /tmp/jit-fuzz-SEED-I.4 and told; exits 1."""
+for the engines' primitives, in straight code.
+
+With KERNEL - ./native-kernel - the same programs on it, all of them machine code from native-gen.4, against the C engine (1021). A difference is kept in /tmp/jit-fuzz-SEED-I.4 and told; exits 1."""
 import os, random, subprocess, sys
+KERNEL = sys.argv[3] if len(sys.argv) > 3 else None
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); os.chdir(ROOT)
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 200
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1018
@@ -82,6 +85,7 @@ class G:
             elif loc: b, d = s.block(i, 5, [], 0, o, 4)
             s.words.append(('W%d' % k, i, o))
             line = ': W%d %s %s ;' % (k, b, s.to(d, o)); cur = ''
+            if KERNEL: line = line.replace('V1 COUNT', 'V1 COUNT NIP 5 SWAP').replace('S" abc"', 'S" abc" NIP 77 SWAP')   # an address is another on another system
             for w in line.replace('S" abc"', 'S"~abc"').replace('SHADOW{ L1 L2 }', 'SHADOW{~L1~L2~}').replace("['] ", "[']~").split(' '):   # the kernel reads 255 characters of a line
                 if len(cur) + len(w) > 200: t.append(cur); cur = ''
                 cur += w.replace('~', ' ') + ' '
@@ -91,19 +95,23 @@ class G:
             for _ in range(3): t.append('%s %s' % (' '.join(s.lit() for _ in range(i)), w)); t.append('SHOW')
         t += [': SUM 0 128 0 DO I CELLS BF + @ XOR LOOP . V1 @ . V2 @ . V3 @ . ; SUM CR', 'BYE']
         return t
-LIBS = ['S" forth/%s.4" INCLUDED' % f for f in ('safety', 'shadow')]
+LIBS = ['S" forth/%s.4" INCLUDED' % f for f in (('extend', 'pool') if KERNEL else ()) + ('safety', 'shadow')]
 WARM0, WARM1 = [['VARIABLE WC %d WC ! : WARM WC @ IF 0 WC ! JIT TRANSLATE-ALL THEN ;' % n] for n in (0, 1)]
+if KERNEL: WARM0 = ['VARIABLE WC : WARM WC @ DROP ;']
 def run(mode, prog):
     src = '\n'.join(LIBS + (WARM1 if mode == 'mid' else WARM0) + prog) + '\n'
-    try: p = subprocess.run(['./relf-jit'], input=src.encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, env=dict(os.environ, RELF_JIT='0' if mode == 'mid' else mode))
+    cmd = ['./relf-jit'] if not KERNEL else [KERNEL] if mode == 'native' else ['./relf64', 'forth/kernel64.img']
+    try: p = subprocess.run(cmd, input=src.encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, env=dict(os.environ, RELF_JIT='0' if mode == 'mid' else mode))
     except subprocess.TimeoutExpired: return 'timeout'
-    return p.stdout.decode('latin-1').replace('\r', '') + 'status %d' % p.returncode
+    out = p.stdout.decode('latin-1').replace('\r', '')
+    if KERNEL: out = '\n'.join(l for l in out.split('\n') if 'Redefining' not in l)
+    return out + 'status %d' % p.returncode
 bad = und = lines = 0
 for k in range(N):
     prog = G(random.Random(SEED * 100003 + k)).program(); want = run('0', prog)
     if any(x in want for x in ('ndefined', 'not unique', 'compile only', 'Not found')): und += 1
     lines += sum(1 for l in want.split('\n') if l.strip() and l.strip() != 'OK')
-    for m in ('2', '1', 'mid'):
+    for m in ('native',) if KERNEL else ('2', '1', 'mid'):
         got = run(m, prog)
         if got != want:
             bad += 1; f = '/tmp/jit-fuzz-%d-%d.4' % (SEED, k); open(f, 'w').write('\n'.join(LIBS + WARM0 + prog) + '\n')

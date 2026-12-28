@@ -26,7 +26,7 @@ usage: tools/native-lint.py [FILES...]     (default: the native sources)
 import re, sys
 
 HOST_FILES = ['forth/kernel.4', 'forth/extend.4', 'forth/asm64.4', 'forth/cross-core.4']
-CHECKED = ['forth/native.4', 'forth/native-cross.4']
+CHECKED = ['forth/native-gen.4', 'forth/native.4', 'forth/native-cross.4']
 SEC_OPEN = re.compile(r'^CURRENT @\s+(\S+)\s+CURRENT !\s*(\\.*)?$')
 SEC_CLOSE = re.compile(r'^CURRENT !\s*(\\.*)?$')
 DEFINERS = {':', 'CREATE', 'VARIABLE', 'CONSTANT', 'VOCABULARY', 'DEFER', 'VALUE', 'PRIMITIVE', 'OPCODE'}
@@ -153,14 +153,14 @@ def self_test():
         L[t + 1:t + 1] = blk
         return '\n'.join(L)
     cases = [
-        ('611 N-LOOP-END in NCTRL', 'native.4', 'N-LOOP-END',
-         lambda: move(nat, r'^: N-LOOP-END', r'^CURRENT @  NCTRL CURRENT !', r';\s*(\\.*)?$')),
+        ('611 N-LIT in NCTRL', 'native.4', 'N-LIT',          # N-LOOP-END then, gone since 1021
+         lambda: move(nat, r'^: N-LIT ', r'^CURRENT @  NCTRL CURRENT !', r';\s*(\\.*)?$')),
         ('622 N-COMPILEC in NCTRL', 'native-cross.4', 'N-COMPILEC',
          lambda: move(cross, r'^CREATE N-COMPILEC', r'^CURRENT @  NCTRL CURRENT !', r'COMPILE,')),
-        ('623 N-STUB24 in NTRANS', 'native-cross.4', 'N-STUB24',
-         lambda: move(cross, r'^: N-STUB24', r'^CURRENT @  NTRANS CURRENT !', r'144 C,A LOOP ;')),   # its last line since 674
+        ('623 N-STUB in NTRANS', 'native-cross.4', 'N-STUB',
+         lambda: move(cross, r'^: N-STUB ', r'^CURRENT @  NTRANS CURRENT !', r'195 C,A ;')),
         ('627 N>BODY below its use', 'native-cross.4', 'N>BODY',
-         lambda: move(cross, r'^: N>BODY', r'^  \?DUP IF NIP EXECUTE ELSE @ call, THEN ;', r'N-BASE - ;')),
+         lambda: move(cross, r'^: N>BODY', r'^  \?DUP IF SWAP DROP @ LAY-OP ELSE', r'N-BASE - ;')),
     ]
     caught = 0
     for label, which, word, build in cases:

@@ -14,13 +14,15 @@ n_locals_failed L:                        \ eax: 1 or 2, pushed for LOCALS-FAILE
   r15 8 # sub,  [ r15 ] rbx mov,  rbx rax mov,
   rax [ N-BASE 8 + ] mov,  rcx N-BASE # mov,  rax rcx add,
   rax push,  ret,
-\ (655) kernel-native.4's SLOT, lays LSAVE and LRESTORE inline, a run of
-\ them as one group (the asm engine's L_lsave and L_lrest, a slot at a
-\ time, were these routines until then): what it needs at run time - the
-\ count's address, the cells', the limit - and where a group's check jumps,
-\ with the engine's 1 for an overflow and 2 for an underflow.
-NCODE LSAVE-SP  ( --- a-addr )   N-PUSH  rbx lsave_sp # mov,  NEND
-NCODE LSAVE-STK ( --- a-addr )   N-PUSH  rbx lsave_stack # mov,  NEND
-NCODE LSAVE-LIM ( --- n )        N-PUSH  rbx LSAVE_MAX # mov,  NEND
+\ (655) kernel-native.4 lays LSAVE and LRESTORE inline, a run of them as
+\ one group (the asm engine's L_lsave and L_lrest, a slot at a time, were
+\ these routines until then): the addresses it compiles in, for the cross
+\ compiler; and where a group's check jumps, with the engine's 1 for an
+\ overflow and 2 for an underflow.
+CURRENT @  NCTRL CURRENT !
+: LSAVE-SP   lsave_sp N-LIT ;      \ the count's address
+: LSAVE-STK  lsave_stack N-LIT ;   \ the cells'
+: LSAVE-LIM  LSAVE_MAX N-LIT ;     \ how many
+CURRENT !
 NCODE (L-OVER)    eax 1 # mov,  n_locals_failed jmp,  NEND
 NCODE (L-UNDER)   eax 2 # mov,  n_locals_failed jmp,  NEND

@@ -25,7 +25,7 @@ import ctypes, os, signal, struct, sys, time, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import opcodes as _names               # unpack_name: packed header names (949)
 
-N_BASE = 0x401000                     # native-cross.4's N-BASE: the image's START
+N_BASE = 0x400120                     # native-cross.4's N-BASE, the image's START: 288 bytes into the file's first page (1021)
 
 def symbols(path):
     d = open(path, 'rb').read()
@@ -139,7 +139,7 @@ def main():
         k = [n for _, n in syms].index(focus)
         lo, hi = syms[k][0], syms[k + 1][0]
         out = subprocess.run(['objdump', '-D', '-b', 'binary', '-mi386:x86-64',
-                              '--start-address=%d' % (lo - N_BASE + 4096), '--stop-address=%d' % (hi - N_BASE + 4096),
+                              '--start-address=%d' % (lo - N_BASE + 288), '--stop-address=%d' % (hi - N_BASE + 288),
                               prog[0]], capture_output=True, text=True).stdout
         own = sum(rips.values()) or 1
         print('%s, %d samples, by instruction (a sample names the instruction about to run):' % (focus, sum(rips.values())))
@@ -147,7 +147,7 @@ def main():
             f = line.split('\t')
             if len(f) < 3 or not f[0].strip().endswith(':'):
                 continue
-            a = int(f[0].strip()[:-1], 16) + N_BASE - 4096
+            a = int(f[0].strip()[:-1], 16) + N_BASE - 288
             n = rips.get(a, 0)
             print('  %5.1f%%  %x  %s' % (100.0 * n / own, a, f[2].strip()) if n else '          %x  %s' % (a, f[2].strip()))
         print('%s, its callers (the word at the top of the return stack, %d samples):' % (focus, sum(callers.values())))

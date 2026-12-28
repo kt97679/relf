@@ -79,14 +79,15 @@ VARIABLE RC-N   VARIABLE RC-T   VARIABLE RC-P
 \ above the first mark, below HERE. The table lives in the C heap. Gene lines.
 VARIABLE MK-A  VARIABLE MK-N  VARIABLE MK-CAP
 
+: IF-THERE ( "name" --- )   BL WORD FIND IF COMPILE, ELSE DROP THEN ; IMMEDIATE   \ name's call, if there is one: rill/jit-hooks.4's (1018), or the native kernel's
 : R-MARK ( n --- )   \ between [ and ], as a statement is compiled (back at 887: the command model's too)
   MK-N @ MK-CAP @ = IF
     MK-CAP @ 2* 256 MAX DUP MK-CAP !  2* CELLS  MK-A @ ?DUP IF SWAP RESIZE ELSE ALLOCATE THEN THROW MK-A ! THEN
-  HERE  MK-A @ MK-N @ 2* CELLS + 2!  1 MK-N +! ;
+  HERE  MK-A MK-N @ 2* CELLS  IF-THERE LAY-MARK  SWAP @ + 2!  1 MK-N +! ;   \ native code's address is known later: LAY-MARK's (1021)
 : MK-LINE ( a --- n )   \ the line whose code holds a; 0: not the script's code
   MK-N @ 0= IF DROP 0 EXIT THEN
   DUP MK-A @ @ U< IF DROP 0 EXIT THEN
-  DUP HERE U< 0= IF DROP 0 EXIT THEN
+  DUP CODE-HERE U< 0= IF DROP 0 EXIT THEN
   0 SWAP  MK-N @ 0 ?DO  MK-A @ I 2* CELLS + @ OVER U< 0= IF LEAVE THEN  NIP MK-A @ I 2* CELLS + CELL+ @ SWAP  LOOP DROP ;
   \ the last mark before a, strictly (929): a return address can be where the next statement's mark is
 \ Rill's own messages go to the err port (821): an error is not the script's output - `x = $(a-script)`
@@ -105,7 +106,6 @@ VARIABLE R-SPARE   \ a descriptor held from the start, given up to tell an error
   R-OUT-KEPT @ ?DUP 0= IF EXIT THEN  R-FLUSH  1 DUP2 DROP  R-OUT-KEPT @ CLOSE-FILE DROP  0 R-OUT-KEPT !  R-SPARE @ 0< IF R-SPARE+ THEN
   CT-WAS @ CT-ON ! ;
 DEFER R-LINE. ( n --- )   \ "line n" - the command model's says the file, for a sourced one's (890)
-: IF-THERE ( "name" --- )   BL WORD FIND IF COMPILE, ELSE DROP THEN ; IMMEDIATE   \ name's call, if rill/jit-hooks.4 is loaded (1018)
 : R-WHERE ( --- )   \ " (line n)", the innermost of the script's statements running
   R0 @ RP@ ?DO  I @ IF-THERE >BYTECODE MK-LINE ?DUP IF ."  (" R-LINE. ." )" UNLOOP EXIT THEN  1 CELLS +LOOP ;
 : R-ERR-NL ( --- )   R-WHERE R-NL ;

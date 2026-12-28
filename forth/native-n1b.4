@@ -40,6 +40,8 @@ MEM_SIZE Q,A                           \ p_memsz: the rest zero-filled
 TEXTORG 98304 + CONSTANT BUF_ADDR       \ 256 bytes, below the data stack
 
 S" forth/native-rt.4" INCLUDED
+N: EMIT  SP@ 1 TYPE DROP N;               \ kernel.4's
+N: /MOD  >R 0 R> UM/MOD N;                \ of nothing negative: colon words of kernel.4 too
 NCODE BUF  ( --- a-addr )   N-PUSH  rbx BUF_ADDR # mov,  NEND
 
 S" tests/native/prims.4" INCLUDED

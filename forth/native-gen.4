@@ -1,0 +1,497 @@
+\ native-gen.4 - the native back end's code generator (docs/NATIVE.md 20; Iteration 1021).
+\
+\ A definition is kept as a list of operations while it is compiled, and its end makes machine code of the whole of it. The top
+\ of the data stack is a model - values in registers, numbers, conditions still in the flags, cells of memory not read yet -
+\ written back to the convention (the top in rbx, the rest from r15) only at calls and where jumps land. The list is made code
+\ two or three times: the first tells which jumps are short and which loops are.
+\
+\ This file is compiled twice: on the host, by forth/native.4, for the cross compiler, which makes the kernel's code with it; and
+\ into the kernel itself, by forth/native-cross.4, for all that is compiled there. So it keeps to what both read - definitions,
+\ VARIABLE, CONSTANT - and to four words each gives it: ROOM-FOR ( n --- ), n cells more after a VARIABLE; TOKEN ( n flags
+\ "handler" "name" --- ); OP: ( flags "handler" "primitive" --- ); IMG-BASE ( --- addr ), what @XT counts from.
+\ Its helpers are named MC-, for machine code, where a plain name would meet a program's.
+\
+\ The registers: rsp the return stack, r15 the data stack below the top, rbx the top; r14 and r13 a loop's index and limit. All
+\ others are free between calls; rax rcx rdx are never kept across an operation.
+
+\ ---- the list ----
+\ A token: its handler, an offset from START; how many cells follow it, in bits 32-39; flags from 40.
+1 CONSTANT CC-OK        \ takes a condition in the flags
+2 CONSTANT MC-LABELLED     \ its first cell is a label
+4 CONSTANT MC-STAYS        \ a word that has it is not copied into others
+8 CONSTANT MC-ENDS         \ leaves the word
+16 CONSTANT MC-GOES        \ jumps, always, to its label
+32 CONSTANT MC-LANDS       \ counts though the code before it is dead
+64 CONSTANT PUSHES-R    \ >R
+128 CONSTANT POPS-R     \ R>
+256 CONSTANT READS-R    \ R@
+VARIABLE MC-IR     VARIABLE IR-MAX    VARIABLE IR-N         \ the list, its room, its cells
+VARIABLE MC-LBS    VARIABLE LB-MAX    VARIABLE LB#          \ labels: five cells each, from 1
+VARIABLE MC-JS     VARIABLE J-MAX     VARIABLE J#           \ forward jumps of a pass: four cells each
+VARIABLE MC-BUF    VARIABLE BUF-MAX                         \ the code being made
+VARIABLE MC-NOCOPY     \ this word is not to be copied into others
+VARIABLE MC-NOTAIL     \ its last call stays a call
+VARIABLE MC-RDEPTH     \ cells it has on the return stack so far, as the text goes
+VARIABLE MC-TAKES      \ it takes its caller's return address
+VARIABLE DOES-P     \ where in the list a DOES> part begins, or 0
+VARIABLE DOES-A     \ and its code's address
+VARIABLE MC-LV         \ the innermost loop's LEAVE label
+: MC-NARGS ( tok --- n )   32 RSHIFT 255 AND ;
+: FLAG? ( tok f --- f )   40 LSHIFT AND ;
+: MC-GROW ( a-var max-var old new --- )   \ more room: bytes, what is there kept, the rest 0
+  DUP ALLOCATE ABORT" native: no memory to compile in" >R       ( a-var max-var old new )
+  R@ OVER 0 FILL  ROT !                                          ( a-var old )
+  OVER @ ?DUP IF  DUP R@ 3 PICK MOVE  FREE DROP  THEN  DROP R> SWAP ! ;
+: IR0 ( --- )   0 IR-N !  0 LB# !  0 MC-NOCOPY !  0 MC-NOTAIL !  0 MC-RDEPTH !  0 MC-TAKES !  0 DOES-P ! ;
+: T, ( x --- )
+  IR-N @ CELLS IR-MAX @ = IF MC-IR IR-MAX IR-MAX @ DUP 2* 16384 MAX MC-GROW THEN
+  MC-IR @ IR-N @ CELLS + !  1 IR-N +! ;
+: MC-LB ( id --- a )   5 * CELLS MC-LBS @ + ;
+: MC-LPOS ( a --- a )   ;                 \ where it is in this pass, or -1
+: MC-LST ( a --- a )    CELL+ ;           \ the state there + 1, or 0: no live jump yet
+: MC-LUSE ( a --- a )   2 CELLS + ;       \ live jumps to it
+: MC-LIR ( a --- a )    3 CELLS + ;       \ where in the list
+: MC-LSIZE ( a --- a )  4 CELLS + ;       \ a loop's bytes, from the pass before
+: MC-NEWL ( --- id )
+  LB# @ 1+ DUP LB# !  DUP 1+ 5 * CELLS LB-MAX @ > IF MC-LBS LB-MAX LB-MAX @ DUP 2* 2560 MAX MC-GROW THEN
+  0 OVER MC-LB MC-LIR !  0 OVER MC-LB MC-LSIZE ! ;
+: ?LB ( id --- id )   DUP 1- LB# @ U< 0= ABORT" Incomplete control structure" ;
+
+\ ---- instructions ----
+VARIABLE MC-NP         \ the next byte of code, in the buffer
+VARIABLE MC-DELTA      \ what makes its address the final one
+VARIABLE IMM#       \ bytes of an immediate after a rip-relative field
+VARIABLE MC-BIAS       \ bytes r15 has moved from where the model counts
+VARIABLE CC-LIVE    \ the flags hold something wanted
+: N, ( x n --- )   SWAP MC-NP @ !  MC-NP +! ;
+: MC-RXB ( reg rm --- n )   3 RSHIFT SWAP 1 RSHIFT 4 AND OR ;
+: MC-REX ( reg rm --- )   MC-RXB 72 OR 1 N, ;
+: MC-REXB ( reg rm --- )   MC-RXB ?DUP IF 64 OR 1 N, THEN ;       \ only if needed
+: MC-OPC ( op --- )   DUP 255 > IF 15 1 N, THEN 1 N, ;           \ 256 and more: 0F first
+: REXOP ( reg rm op --- )   DUP 438 = IF >R MC-REXB R> ELSE >R MC-REX R> THEN MC-OPC ;     \ 438: movzx from a byte, 32 bits wide
+: RR, ( reg rm op --- )   >R 2DUP R> REXOP  7 AND SWAP 7 AND 3 LSHIFT OR 192 OR 1 N, ;
+: GRP, ( r digit op --- )   >R SWAP R> RR, ;
+: S8? ( n --- f )   128 + 256 U< ;
+: S32? ( n --- f )   2147483648 + 4294967296 U< ;
+: MC-RM, ( reg base off op --- )   \ op reg,[base+off]; base -1: [off], rip-relative
+  2 PICK -1 = IF  >R SWAP DROP  OVER 0 R> REXOP  SWAP 7 AND 3 LSHIFT 5 OR 1 N,
+    MC-NP @ MC-DELTA @ + 4 + IMM# @ + - 4 N,  0 IMM# ! EXIT THEN
+  >R ROT ROT 2DUP R> REXOP   7 AND SWAP 7 AND 3 LSHIFT OR                          ( off m )
+  OVER IF OVER S8? IF 64 ELSE 128 THEN ELSE DUP 7 AND 5 = IF 64 ELSE 0 THEN THEN   ( off m mod )
+  DUP >R OVER OR 1 N,  7 AND 4 = IF 36 1 N, THEN
+  R> ?DUP IF 64 = IF 1 ELSE 4 THEN N, ELSE DROP THEN  0 IMM# ! ;
+: LDI, ( n r --- )   \ the shortest load; 0 by xor, where the flags are free
+  OVER 0= CC-LIVE @ 0= AND IF  SWAP DROP DUP DUP MC-REXB 49 1 N, 7 AND DUP 3 LSHIFT OR 192 OR 1 N, EXIT THEN
+  >R DUP 4294967296 U< IF  R@ 8 AND IF 65 1 N, THEN R> 7 AND 184 OR 1 N, 4 N, EXIT THEN
+  DUP S32? IF  R> 0 199 GRP, 4 N, EXIT THEN
+  0 R@ MC-REX R> 7 AND 184 OR 1 N, 8 N, ;
+: ALUI, ( n r k --- )   2 PICK S8? DUP >R IF 131 ELSE 129 THEN GRP,  R> IF 1 ELSE 4 THEN N, ;     \ op r,n
+: ALUM, ( n base off k --- )   \ op qword [base+off],n
+  >R  2 PICK S8? IF 1 IMM# ! 131 ELSE 4 IMM# ! 129 THEN  R> SWAP >R ROT ROT R@ MC-RM,  R> 131 = IF 1 ELSE 4 THEN N, ;
+: LEA2, ( d a b --- )   \ lea d,[a+b]
+  >R 2DUP MC-REX  R@ 8 AND IF MC-NP @ 1- DUP C@ 2 OR SWAP C! THEN  141 1 N,
+  SWAP 7 AND 3 LSHIFT 4 OR 1 N,  7 AND R> 7 AND 3 LSHIFT OR 1 N, ;
+: MOV, ( d s --- )   2DUP = IF 2DROP ELSE 139 RR, THEN ;
+: PSH, ( r op --- )   OVER 8 AND IF 65 1 N, THEN  SWAP 7 AND OR 1 N, ;    \ 80 push, 88 pop
+: REL32, ( addr --- )   MC-NP @ 4 + MC-DELTA @ + - 4 N, ;
+
+\ ---- the stack as it is known: item 0 the deepest, at most six ----
+\ Its base: a register, the value it plus the offset; -1 a number; -2 a cell of the stack, counted from r15 as the block began;
+\ -3 a condition in the flags; -4 the cell at the address in offset, not read yet. VC: the cell a register's value is also in.
+VARIABLE MC-VB  7 ROOM-FOR    VARIABLE MC-VO  7 ROOM-FOR    VARIABLE MC-VC  7 ROOM-FOR
+VARIABLE MC-VN      \ how many
+VARIABLE MC-NM      \ cells of the memory stack taken into the model
+: BASE' ( i --- a )   CELLS MC-VB + ;
+: OFF' ( i --- a )    CELLS MC-VO + ;
+: CELL' ( i --- a )   CELLS MC-VC + ;
+: MC-TOP ( --- i )   MC-VN @ 1- ;
+: MC-SEC ( --- i )   MC-VN @ 2 - ;
+: MC-USES ( r --- n )   0 MC-VN @ 0 ?DO OVER I BASE' @ = IF 1+ THEN LOOP SWAP DROP ;
+: FREE-REG ( --- r )   \ rbx rsi rdi rbp r8 to r12, the first that holds nothing
+  54670153571 BEGIN DUP 15 AND DUP 0= ABORT" native: no register" MC-USES WHILE 4 RSHIFT REPEAT 15 AND ;
+: OWNED? ( r --- f )   DUP 0< OVER 14 = OR IF DROP 0 EXIT THEN  MC-USES 2 < ;
+: MC-MCELL ( k --- base off )   3 LSHIFT MC-BIAS @ - 15 SWAP ;
+: MC-LDTO ( i r --- )   \ item i's value into r
+  SWAP >R  R@ BASE' @ -1 = IF  R> OFF' @ SWAP LDI, EXIT THEN
+  R@ BASE' @ -2 = IF  R> OFF' @ MC-MCELL 139 MC-RM, EXIT THEN
+  R@ BASE' @ -4 = IF  -1 R> OFF' @ 139 MC-RM, EXIT THEN
+  R@ BASE' @ R> OFF' @ ?DUP IF 141 MC-RM, ELSE MOV, THEN ;
+: MC-RV ( i --- r )   \ in a register, that and nothing else
+  DUP BASE' @ 0< 0= IF  DUP OFF' @ 0= IF BASE' @ EXIT THEN  THEN
+  DUP BASE' @ -2 = IF DUP OFF' @ 64 + ELSE 0 THEN OVER CELL' !
+  DUP BASE' @ OWNED? IF DUP BASE' @ ELSE FREE-REG THEN
+  2DUP MC-LDTO  0 2 PICK OFF' !  SWAP OVER SWAP BASE' ! ;
+: MC-RVS ( i --- )   MC-RV DROP ;
+: MC-OWN ( i --- r )   \ in a register no other item has, to be changed
+  DUP MC-RV  0 2 PICK CELL' !  DUP OWNED? IF SWAP DROP EXIT THEN
+  FREE-REG DUP ROT MOV,  SWAP OVER SWAP BASE' ! ;
+VARIABLE MC-SI   VARIABLE MC-SS
+: IN-CELL? ( i --- f )   \ is item i in cell MC-SS already?
+  DUP BASE' @ -2 = IF OFF' @ MC-SS @ = EXIT THEN  DUP BASE' @ 0< OVER OFF' @ OR IF DROP 0 EXIT THEN  CELL' @ MC-SS @ 64 + = ;
+: MC-ST ( i cell --- )   \ item i into its cell; who else is there, out of it first
+  MC-SS ! MC-SI !
+  MC-VN @ 0 ?DO  I BASE' @ -2 = I OFF' @ MC-SS @ = AND I MC-SI @ <> AND IF I MC-RVS THEN  LOOP
+  MC-SI @ IN-CELL? IF EXIT THEN
+  MC-VN @ 0 ?DO  I CELL' @ MC-SS @ 64 + = IF 0 I CELL' ! THEN  LOOP
+  MC-SI @ BASE' @ -1 = MC-SI @ OFF' @ S32? AND IF  0 MC-SS @ MC-MCELL 199 MC-RM,  MC-SI @ OFF' @ 4 N, EXIT THEN
+  MC-SI @ BASE' @ 0< 0= MC-SI @ OFF' @ 0= AND IF MC-SI @ BASE' @ ELSE MC-SI @ 0 MC-LDTO 0 THEN  MC-SS @ MC-MCELL 137 MC-RM, ;
+: MC-UP1 ( a --- )   DUP CELL+ MC-VN @ CELLS MOVE ;
+: MC-DOWN1 ( a --- )   DUP CELL+ SWAP MC-VN @ CELLS MOVE ;
+: MC-KNOW ( n --- )   \ at least n items in the model
+  BEGIN MC-VN @ OVER < WHILE  MC-VB MC-UP1 MC-VO MC-UP1 MC-VC MC-UP1  -2 MC-VB !  MC-NM @ MC-VO !  0 MC-VC !  1 MC-NM +!  1 MC-VN +!  REPEAT DROP ;
+: DROPV ( --- )   1 MC-KNOW -1 MC-VN +! ;
+: 2DROPV ( --- )   DROPV DROPV ;
+: PUSHV ( off base --- )
+  MC-VN @ 5 > IF  0 MC-NM @ 1- MC-ST  -1 MC-NM +!  -1 MC-VN +!  MC-VB MC-DOWN1 MC-VO MC-DOWN1 MC-VC MC-DOWN1  THEN
+  MC-VN @ BASE' !  MC-VN @ OFF' !  0 MC-VN @ CELL' !  1 MC-VN +! ;
+: REGV ( r --- )   0 SWAP PUSHV ;
+: LIT-V ( n --- )   -1 PUSHV ;
+: CC-V ( cc --- )   -3 PUSHV ;
+: MC-CANON ( --- )   1 MC-VN !  3 MC-VB !  0 MC-VO !  0 MC-VC !  0 MC-NM !  0 MC-BIAS ! ;     \ as the convention has it: the top in rbx
+: SP+, ( cells --- )   ?DUP IF 3 LSHIFT >R 15 15 R> 141 MC-RM, THEN ;        \ lea r15,[r15+n]: the flags kept
+VARIABLE MC-FD
+: MC-FLUSH ( --- )   \ the model written back, the flags kept
+  1 MC-KNOW  MC-NM @ MC-TOP - MC-FD !
+  MC-FD @ 0< IF  MC-FD @ SP+,  MC-FD @ 3 LSHIFT MC-BIAS !  THEN      \ it grows: r15 first, one displacement byte less
+  MC-TOP 0 ?DO  I MC-NM @ 1- I - MC-ST  LOOP  MC-TOP 3 MC-LDTO
+  MC-FD @ 0 > IF MC-FD @ SP+, THEN  MC-CANON ;
+: MC-SWAP2 ( a --- )   DUP MC-TOP CELLS + DUP @ >R SWAP MC-SEC CELLS + DUP @ ROT ! R> SWAP ! ;
+: SWAPV ( --- )   2 MC-KNOW MC-VB MC-SWAP2 MC-VO MC-SWAP2 MC-VC MC-SWAP2 ;
+: MC-COPYI ( i --- )   DUP BASE' @ DUP -2 = SWAP -4 = OR IF DUP MC-RVS THEN  DUP OFF' @ SWAP BASE' @ PUSHV ;
+: MC-UNCC ( --- )   \ a condition made a flag, -1 or 0
+  MC-VN @ 0= IF EXIT THEN  MC-TOP BASE' @ -3 = 0= IF EXIT THEN
+  MC-TOP OFF' @ 2 = IF  -1 MC-VN +!  FREE-REG DUP DUP 27 RR, REGV EXIT THEN      \ carry: sbb r,r
+  15 1 N, MC-TOP OFF' @ 144 + 1 N, 192 1 N,  -1 MC-VN +!  FREE-REG  DUP 0 438 RR,  DUP 3 247 GRP,  REGV ;
+: MC-SYNC ( n --- )   \ cells not read yet, read - but for the top n: something is about to be written
+  MC-VN @ SWAP - 0 ?DO I BASE' @ -4 = IF I MC-RVS THEN LOOP ;
+
+\ ---- what comes next in the list ----
+VARIABLE MC-P   VARIABLE IR-END   VARIABLE MC-DEAD
+: NEXT-TOK ( --- tok | 0 )   MC-P @ DUP IR-END @ U< IF @ ELSE DROP 0 THEN ;
+: NEXT-CC? ( --- f )   NEXT-TOK CC-OK FLAG? ;
+: MC-ARG ( --- x )   MC-P @ @  1 CELLS MC-P +! ;
+
+\ ---- operations ----
+: NUM? ( i --- f )   DUP BASE' @ -1 = SWAP OFF' @ S32? AND ;
+: MEMV? ( i --- f )   BASE' @ DUP -2 = SWAP -4 = OR ;
+: MC-MREF ( i --- base off )   DUP OFF' @ SWAP BASE' @ -2 = IF MC-MCELL ELSE -1 SWAP THEN ;
+: OWN-FIRST ( --- )   MC-SEC BASE' @ OWNED? 0= MC-TOP BASE' @ OWNED? AND IF SWAPV THEN ;
+: ALUV ( k --- )   \ 0 add 1 or 4 and 5 sub 6 xor
+  >R 2 MC-KNOW  R@ 5 <> IF  MC-SEC NUM? IF SWAPV ELSE MC-SEC MEMV? MC-TOP MEMV? MC-TOP NUM? OR 0= AND IF SWAPV THEN THEN THEN
+  MC-TOP NUM? IF  MC-SEC MC-OWN MC-TOP OFF' @ SWAP R> ALUI, DROPV EXIT THEN
+  MC-TOP MEMV? IF  MC-SEC MC-OWN MC-TOP MC-MREF R> 3 LSHIFT 3 + MC-RM, DROPV EXIT THEN
+  R@ 5 <> IF OWN-FIRST THEN  MC-TOP MC-RVS  MC-SEC MC-OWN MC-TOP BASE' @ R> 3 LSHIFT 3 + RR, DROPV ;
+: LOGV ( k --- )   ALUV  NEXT-CC? IF DROPV 5 CC-V THEN ;       \ its flags are the test
+: ADDOFF ( n --- )
+  1 MC-KNOW  MC-TOP MEMV? IF MC-TOP MC-RVS THEN
+  MC-TOP OFF' @ OVER +  DUP S32? MC-TOP BASE' @ -1 = OR IF MC-TOP OFF' ! DROP EXIT THEN  DROP LIT-V 0 ALUV ;
+: PLUSV ( --- )
+  2 MC-KNOW  MC-SEC NUM? IF SWAPV THEN  MC-TOP NUM? IF MC-TOP OFF' @ DROPV ADDOFF EXIT THEN
+  MC-TOP BASE' @ 0< MC-SEC BASE' @ 0< OR IF 0 ALUV EXIT THEN
+  MC-TOP OFF' @ MC-SEC OFF' @ +  0 MC-TOP OFF' !  0 MC-SEC OFF' !
+  MC-TOP BASE' @ OWNED? MC-SEC BASE' @ OWNED? OR IF 0 ALUV ELSE
+    MC-SEC BASE' @ MC-TOP BASE' @  2DROPV  FREE-REG DUP >R ROT ROT LEA2,  R> REGV THEN  ADDOFF ;
+: MINUSV ( --- )   2 MC-KNOW  MC-TOP NUM? IF MC-TOP OFF' @ NEGATE DROPV ADDOFF ELSE 5 ALUV THEN ;
+: MULV ( --- )
+  2 MC-KNOW  MC-SEC NUM? IF SWAPV THEN
+  MC-TOP NUM? IF  MC-SEC MC-RV  MC-TOP OFF' @ 2DROPV  SWAP FREE-REG DUP >R SWAP 105 RR, 4 N,  R> REGV EXIT THEN
+  OWN-FIRST MC-TOP MC-RVS  MC-SEC MC-OWN MC-TOP BASE' @ 431 RR, DROPV ;
+: CMPV ( cc --- )
+  2 MC-KNOW
+  MC-TOP NUM? IF
+    MC-SEC MEMV? IF MC-TOP OFF' @ MC-SEC MC-MREF 7 ALUM, ELSE  MC-SEC MC-RV  MC-TOP OFF' @ ?DUP IF SWAP 7 ALUI, ELSE DUP 133 RR, THEN THEN
+  ELSE MC-SEC MEMV? IF  MC-TOP MC-RV MC-SEC MC-MREF 57 MC-RM,
+  ELSE MC-TOP MEMV? IF  MC-SEC MC-RV MC-TOP MC-MREF 59 MC-RM, ELSE MC-TOP MC-RVS MC-SEC MC-RV MC-TOP BASE' @ 59 RR, THEN THEN THEN
+  2DROPV CC-V ;
+: TESTV ( --- )   \ AND, for its flags alone
+  2 MC-KNOW  MC-SEC NUM? IF SWAPV THEN
+  MC-SEC MC-RV MC-TOP NUM? IF  MC-TOP OFF' @ 256 U< IF 0 246 GRP, MC-TOP OFF' @ 1 N, ELSE 0 247 GRP, MC-TOP OFF' @ 4 N, THEN
+  ELSE DROP MC-TOP MC-RVS MC-SEC BASE' @ MC-TOP BASE' @ 133 RR, THEN  2DROPV 5 CC-V ;
+: ZCMP ( cc --- )   1 MC-KNOW  MC-TOP MEMV? IF 0 MC-TOP MC-MREF 7 ALUM, ELSE MC-TOP MC-RV DUP 133 RR, THEN  DROPV CC-V ;
+: ZEQV ( --- )   1 MC-KNOW  MC-TOP BASE' @ -3 = IF MC-TOP OFF' @ 1 XOR MC-TOP OFF' ! ELSE 4 ZCMP THEN ;
+: ADDRV ( i --- base off )   \ item i as an address
+  DUP BASE' @ -1 = OVER OFF' @ 2147483648 U< AND IF OFF' @ -1 SWAP EXIT THEN
+  DUP BASE' @ 0< IF DUP MC-RVS THEN  DUP BASE' @ SWAP OFF' @ ;
+: LOADV ( op --- )   >R 1 MC-KNOW MC-TOP ADDRV  -1 MC-VN +!  FREE-REG DUP R> SWAP >R >R ROT ROT R> MC-RM,  R> REGV ;
+: FETCHV ( --- )   1 MC-KNOW  MC-TOP BASE' @ -1 = MC-TOP OFF' @ 2147483648 U< AND IF -4 MC-TOP BASE' ! EXIT THEN  139 LOADV ;
+: MC-STORE ( op immop n --- )
+  >R >R >R  2 MC-KNOW 2 MC-SYNC  MC-TOP ADDRV 2DROP
+  MC-SEC NUM? IF  R> DROP  MC-TOP ADDRV R> R@ IMM# ! >R 0 ROT ROT R> MC-RM,  MC-SEC OFF' @ R> N,
+  ELSE  MC-SEC MC-RVS MC-SEC BASE' @ MC-TOP ADDRV R> MC-RM, R> R> 2DROP  THEN  2DROPV ;
+: STOREV ( --- )    137 199 4 MC-STORE ;
+: CSTOREV ( --- )   136 198 1 MC-STORE ;
+: +STOREV ( --- )   2 MC-KNOW MC-SEC NUM? MC-SEC OFF' @ S8? AND IF 1 131 1 ELSE 1 129 4 THEN MC-STORE ;
+: CELLSV ( --- )
+  1 MC-KNOW  MC-TOP BASE' @ -1 = IF MC-TOP OFF' @ 3 LSHIFT MC-TOP OFF' ! EXIT THEN
+  MC-TOP BASE' @ 0< IF 0 ELSE MC-TOP OFF' @ 0 MC-TOP OFF' ! THEN  MC-TOP MC-OWN 4 193 GRP, 3 1 N,  3 LSHIFT ADDOFF ;
+: SHIFTV ( digit --- )
+  2 MC-KNOW  MC-TOP BASE' @ -1 = IF  >R MC-SEC MC-OWN R> 193 GRP, MC-TOP OFF' @ 63 AND 1 N,
+  ELSE  MC-TOP 1 MC-LDTO  >R MC-SEC MC-OWN R> 211 GRP,  THEN DROPV ;
+: MC-RESULT ( r --- )   FREE-REG DUP ROT MOV, REGV ;
+: UMDIVV ( --- )
+  3 MC-KNOW  MC-TOP MC-RV  MC-SEC 2 MC-LDTO  MC-VN @ 3 - 0 MC-LDTO  6 247 GRP,  DROPV 2DROPV  2 MC-RESULT 0 MC-RESULT ;
+: DPLUSV ( --- )
+  4 MC-KNOW  MC-TOP MC-RVS MC-SEC MC-RVS  MC-VN @ 3 - MC-OWN DROP  MC-VN @ 4 - MC-OWN  MC-SEC BASE' @ 3 RR,  MC-VN @ 3 - BASE' @ MC-TOP BASE' @ 19 RR,  2DROPV ;
+: DUPV ( --- )     1 MC-KNOW MC-TOP MC-COPYI ;
+: OVERV ( --- )    2 MC-KNOW MC-SEC MC-COPYI ;
+: 2DUPV ( --- )    OVERV OVERV ;
+: ROLL3 ( a --- )   DUP @ OVER CELL+ @ 2 PICK ! OVER 2 CELLS + @ 2 PICK CELL+ ! SWAP 2 CELLS + ! ;
+: ROTV ( --- )     3 MC-KNOW  MC-VN @ 3 - DUP BASE' ROLL3 DUP OFF' ROLL3 CELL' ROLL3 ;
+: PICKV ( --- )
+  1 MC-KNOW  MC-TOP BASE' @ -1 = MC-TOP OFF' @ 4 U< AND IF MC-TOP OFF' @ DROPV DUP 1+ MC-KNOW MC-TOP SWAP - MC-COPYI EXIT THEN
+  MC-FLUSH  3743189833 4 N, ;                                     \ mov rbx,[r15+rbx*8]
+: ANDV ( --- )     NEXT-CC? IF TESTV ELSE 4 ALUV THEN ;
+: ORV ( --- )      1 LOGV ;
+: XORV ( --- )     6 LOGV ;
+: =V ( --- )       4 CMPV ;
+: <>V ( --- )      5 CMPV ;
+: U<V ( --- )      2 CMPV ;
+: <V ( --- )       12 CMPV ;
+: >V ( --- )       15 CMPV ;
+: 0<V ( --- )      NEXT-CC? IF 8 ZCMP ELSE 1 MC-KNOW MC-TOP MC-OWN 7 193 GRP, 63 1 N, THEN ;
+: NEGV ( --- )     1 MC-KNOW MC-TOP MC-OWN 3 247 GRP, ;
+: 2/V ( --- )      1 MC-KNOW MC-TOP MC-OWN 7 209 GRP, ;
+: 2*V ( --- )      1 MC-KNOW MC-TOP MC-OWN 4 209 GRP, ;
+: LSHV ( --- )     4 SHIFTV ;
+: RSHV ( --- )     5 SHIFTV ;
+: 1+V ( --- )      1 ADDOFF ;
+: 1-V ( --- )      -1 ADDOFF ;
+: CELL+V ( --- )   8 ADDOFF ;
+: CELL-V ( --- )   -8 ADDOFF ;
+: INVV ( --- )     1 MC-KNOW MC-TOP MC-OWN 2 247 GRP, ;
+: CFETCHV ( --- )  438 LOADV ;
+: COUNTV ( --- )   DUPV 1+V SWAPV CFETCHV ;
+: @XTV ( --- )     FETCHV IMG-BASE ADDOFF ;
+: 2FETCHV ( --- )  DUPV CELL+V FETCHV SWAPV FETCHV ;
+: 2STOREV ( --- )  SWAPV OVERV STOREV CELL+V STOREV ;
+: MC-NOTHING ( --- )  ;
+: LITV ( --- )     MC-ARG LIT-V ;
+1 0 TOKEN LITV LIT%
+: UMV ( --- )      \ UM*, and UM* DROP one multiplication
+  NEXT-TOK ['] DROPV START @ - = IF  1 CELLS MC-P +! MULV  EXIT THEN
+  2 MC-KNOW  MC-TOP MC-RV  MC-SEC 0 MC-LDTO  4 247 GRP,  2DROPV  0 MC-RESULT 2 MC-RESULT ;
+
+\ ---- the return stack ----
+VARIABLE MC-RD   VARIABLE MC-LD   VARIABLE MC-RDL  16 ROOM-FOR      \ cells on it, loops open, and MC-RD as each was entered
+: MC-LRD ( --- n )   MC-LD @ ?DUP IF CELLS MC-RDL + @ ELSE 0 THEN ;
+: TORV ( --- )
+  1 MC-KNOW  MC-TOP NUM? MC-TOP OFF' @ S8? AND IF 106 1 N, MC-TOP OFF' @ 1 N, ELSE
+  MC-TOP NUM? IF 104 1 N, MC-TOP OFF' @ 4 N, ELSE
+  MC-TOP MEMV? IF 6 MC-TOP MC-MREF 255 MC-RM, ELSE MC-TOP MC-RV 80 PSH, THEN THEN THEN
+  DROPV 1 MC-RD +! ;
+: CALLER'S ( --- )   MC-RD @ 0= IF -1 MC-TAKES ! THEN ;      \ nothing of this word's is there: what is, is where it returns to
+: FROMRV ( --- )   CALLER'S  FREE-REG DUP 88 PSH, REGV  -1 MC-RD +! ;
+: RCELL ( n --- )   >R FREE-REG DUP 4 R> 3 LSHIFT 139 MC-RM, REGV ;
+: RFETCHV ( --- )   CALLER'S  0 RCELL ;
+: MC-SETTLE ( --- )   MC-VN @ 0 ?DO  I BASE' @ 14 = IF I MC-OWN DROP THEN  LOOP ;     \ what is the index, before it changes
+: LOOP-REGS, ( --- )   13 80 PSH, 14 80 PSH,  2 MC-RD +! ;      \ the outer loop's, kept
+: LOOP-BACK, ( --- )   14 88 PSH, 13 88 PSH, -2 MC-RD +! ;
+: LOOP-IN, ( --- )   MC-SETTLE LOOP-REGS,  13 1 MOV, 14 2 MOV,
+  1 MC-LD +!  MC-LD @ 16 > ABORT" native: loops too deep"  MC-RD @ MC-LD @ CELLS MC-RDL + ! ;
+: LIMITS, ( --- )   2 MC-KNOW MC-TOP 2 MC-LDTO MC-SEC 1 MC-LDTO 2DROPV ;
+: IV ( --- )   14 REGV ;
+: JV ( --- )   MC-RD @ MC-LRD - RCELL ;
+
+\ ---- jumps ----
+: J[] ( i --- a )   4 * CELLS MC-JS @ + ;          \ the field, the label's record, the width; and from pass to pass 0 long, 1 short,
+: STATE# ( --- n )   MC-RD @ 64 + MC-LD @ 256 * + 1+ ;    \ -1 long for good
+: OPJ, ( cc short? --- )   IF DUP 0< IF DROP 235 ELSE 112 + THEN ELSE DUP 0< IF DROP 233 ELSE 15 1 N, 128 + THEN THEN 1 N, ;
+VARIABLE AGAIN?     \ the next pass would come out another way
+64 CONSTANT MC-TIGHT   \ a loop of at most so many bytes starts at a multiple of 16: 714
+: TIGHT? ( n --- f )   1- MC-TIGHT U< ;
+: JUMP, ( id cc --- )   \ the model is written back; cc -1: always
+  SWAP MC-LB  STATE# OVER MC-LST !  1 OVER MC-LUSE +!                       ( cc r )
+  DUP MC-LPOS @ DUP 0< 0= IF                                           ( cc r pos )  \ back
+    MC-BUF @ + MC-NP @ 2 + -                                              ( cc r d )
+    DUP NEGATE TIGHT?  2 PICK MC-LSIZE @ TIGHT? <> IF -1 AGAIN? ! THEN  DUP NEGATE ROT MC-LSIZE !
+    DUP S8? IF SWAP 1 OPJ, 1 N, ELSE SWAP DUP 0 OPJ, 0< IF 3 - ELSE 4 - THEN 4 N, THEN EXIT THEN
+  DROP  J# @ 32 * J-MAX @ = IF MC-JS J-MAX J-MAX @ DUP 2* 2048 MAX MC-GROW THEN
+  J# @ J[] >R  R@ CELL+ !  R@ 3 CELLS + @ 1 = DUP IF 1 ELSE 4 THEN R@ 2 CELLS + !  ( cc short )
+  OPJ,  MC-NP @ R@ !  0 R> 2 CELLS + @ N,  1 J# +! ;
+: LAY4 ( n a --- )   4 0 DO 2DUP C! 1+ SWAP 8 RSHIFT SWAP LOOP 2DROP ;
+: JDIST ( j --- d )   DUP CELL+ @ MC-LPOS @ MC-BUF @ +  OVER @ -  SWAP 2 CELLS + @ - ;
+VARIABLE MC-TRY
+: MC-SHORTEN ( --- )   \ which jumps fit a byte: new ones for four passes, ones that no longer do always
+  J# @ 0 ?DO  I J[] DUP JDIST S8?  OVER 3 CELLS + @    ( r fits kind )
+    DUP 0= IF DROP MC-TRY @ 4 < AND IF 1 SWAP 3 CELLS + ! -1 AGAIN? ! ELSE DROP THEN ELSE
+      1 = IF IF DROP ELSE -1 SWAP 3 CELLS + ! -1 AGAIN? ! THEN ELSE 2DROP THEN THEN  LOOP ;
+: SHORTS-FIT? ( --- f )   J# @ 0 ?DO I J[] DUP 2 CELLS + @ 1 = IF JDIST S8? 0= IF 0 UNLOOP EXIT THEN ELSE DROP THEN LOOP -1 ;
+: PATCH-JUMPS ( --- )
+  J# @ 0 ?DO  I J[] DUP JDIST  OVER @ ROT 2 CELLS + @ 1 = IF C! ELSE LAY4 THEN  LOOP ;
+: NOP, ( n --- )   \ one instruction of n bytes, 1 to 8
+  DUP 2 = OVER 6 = OR IF 102 1 N, 1- THEN
+  DUP 1 = IF DROP 144 1 N, EXIT THEN   DUP 3 = IF DROP 7951 3 N, EXIT THEN   DUP 4 = IF DROP 4202255 4 N, EXIT THEN
+  DUP 5 = IF DROP 4464399 5 N, EXIT THEN   7 = IF 8396559 7 N, ELSE 8658703 8 N, THEN ;
+: PAD, ( n --- )   DUP 8 > IF 8 NOP, 8 - THEN ?DUP IF NOP, THEN ;
+: LABELV ( --- )
+  MC-ARG MC-LB >R
+  MC-DEAD @ IF  R@ MC-LST @ ?DUP 0= IF R> DROP EXIT THEN
+    1- DUP 255 AND 64 - MC-RD ! 8 RSHIFT MC-LD !  0 MC-DEAD !  MC-CANON
+  ELSE  R@ MC-LUSE @ IF MC-FLUSH THEN  THEN  MC-NP @ MC-BUF @ - R> MC-LPOS ! ;
+1 MC-LABELLED MC-LANDS OR TOKEN LABELV LAB%
+: BACKV ( --- )   \ where a loop goes back to
+  MC-ARG MC-LB  MC-DEAD @ IF DROP EXIT THEN  MC-FLUSH
+  DUP MC-LSIZE @ TIGHT? IF MC-NP @ MC-DELTA @ + NEGATE 15 AND PAD, THEN  MC-NP @ MC-BUF @ - SWAP MC-LPOS ! ;
+1 MC-LABELLED MC-LANDS OR TOKEN BACKV BACK%
+
+\ ---- the end of the word ahead ----
+: ENDS? ( a --- f )   \ does the list from a only end the word?
+  8 0 DO  DUP IR-END @ U< 0= IF DROP -1 UNLOOP EXIT THEN
+    DUP @ DUP MC-ENDS FLAG? IF 2DROP -1 UNLOOP EXIT THEN
+    DUP LAB% = IF DROP 2 CELLS + ELSE
+    MC-GOES FLAG? IF CELL+ @ MC-LB MC-LIR @ CELLS MC-IR @ + ELSE DROP 0 UNLOOP EXIT THEN THEN
+  LOOP DROP 0 ;
+: EXITV ( --- )   MC-FLUSH 195 1 N,  -1 MC-DEAD ! ;
+0 MC-STAYS MC-ENDS OR TOKEN EXITV EXIT%
+: BRV ( --- )   \ a jump to where the word ends is its end
+  MC-ARG  MC-RD @ 0= IF DUP MC-LB MC-LIR @ CELLS MC-IR @ + ENDS? IF DROP EXITV EXIT THEN THEN  MC-FLUSH -1 JUMP,  -1 MC-DEAD ! ;
+1 MC-LABELLED MC-GOES OR TOKEN BRV BR%
+: ?BRV ( --- )   \ taken when false
+  1 MC-KNOW  MC-TOP BASE' @ -3 = 0= IF 5 ZCMP THEN  MC-TOP OFF' @ 1 XOR -1 MC-VN +!
+  MC-ARG SWAP  -1 CC-LIVE !  MC-FLUSH  0 CC-LIVE !  JUMP, ;
+1 MC-LABELLED CC-OK OR TOKEN ?BRV ?BR%
+: QDUPV ( --- )
+  NEXT-TOK ?BR% = IF                                       \ ?DUP IF: the cell stays on one side only
+    1 CELLS MC-P +!  MC-ARG  MC-FLUSH  3 3 133 RR,  117 1 N,  MC-NP @ 0 1 N,           ( id a )
+    3 15 0 139 MC-RM,  15 15 8 141 MC-RM,  SWAP -1 JUMP,  MC-NP @ OVER 1+ - SWAP C!  EXIT THEN
+  MC-FLUSH  3 3 133 RR,  116 1 N, MC-NP @ 0 1 N,  15 15 -8 141 MC-RM, 3 15 0 137 MC-RM,  MC-NP @ OVER 1+ - SWAP C! ;
+
+\ ---- calls ----
+: CALLN, ( addr --- )   232 1 N, REL32, ;
+: TAIL? ( --- f )   MC-RD @ 0= MC-NOTAIL @ 0= AND IF MC-P @ ENDS? ELSE 0 THEN ;    \ a call in last position is a jump
+: CALLV ( --- )   MC-ARG MC-FLUSH  TAIL? IF 233 1 N, REL32, -1 MC-DEAD ! ELSE CALLN, THEN ;
+1 0 TOKEN CALLV CALL%
+: SELFV ( --- )   MC-FLUSH MC-BUF @ MC-DELTA @ + CALLN, ;         \ RECURSE: never a jump, endless recursion must run out of return stack
+0 MC-STAYS TOKEN SELFV SELF%
+: CALLTV ( --- )   \ one that takes its return address: never a jump either; (;CODE)'s says where the DOES> part is
+  MC-ARG MC-FLUSH CALLN,  DOES-P @ CELLS MC-IR @ + MC-P @ = IF MC-NP @ MC-DELTA @ + DOES-A ! THEN ;
+1 MC-STAYS TOKEN CALLTV CALLT%
+: EXECV ( --- )   1 MC-KNOW MC-TOP 1 MC-LDTO DROPV  MC-FLUSH  TAIL? IF 57855 2 N, -1 MC-DEAD ! ELSE 53759 2 N, THEN ;     \ jmp rcx, call rcx
+
+\ ---- the two stacks' pointers ----
+: SP@V ( --- )   MC-FLUSH  15 15 -8 141 MC-RM,  3 15 0 137 MC-RM,  3 15 MOV, ;       \ the address of the cell that was the top
+: SP!V ( --- )   MC-FLUSH  15 3 MOV,  3 15 0 139 MC-RM,  15 15 8 141 MC-RM, ;
+: RP@V ( --- )   FREE-REG DUP 4 MOV, REGV ;
+: RP!V ( --- )   1 MC-KNOW MC-TOP 4 MC-LDTO DROPV ;
+
+\ ---- the address of what comes next, for who asked: rill3's table of lines ----
+: MARKV ( --- )   MC-ARG @ MC-ARG +  MC-NP @ MC-DELTA @ + SWAP ! ;
+2 MC-STAYS MC-LANDS OR TOKEN MARKV MARK%
+: LAY-MARK ( a-var u --- a-var u )   \ it will be stored u bytes from where a-var points; a word with marks jumps to none
+  MARK% T, OVER T, DUP T,  -1 MC-NOTAIL ! ;
+
+\ ---- loops: LEAVE jumps to where the registers are put back ----
+: DOV ( --- )   LIMITS, MC-FLUSH LOOP-IN, ;
+0 MC-STAYS TOKEN DOV DO%
+: QDOV ( --- )   MC-ARG LIMITS, MC-FLUSH  1 2 59 RR,  4 JUMP,  LOOP-IN, ;
+1 MC-STAYS MC-LABELLED OR TOKEN QDOV QDO%
+: LOOPV ( --- )   MC-ARG  MC-FLUSH  73 1 N, 50943 2 N,  14 13 59 RR,  5 JUMP, ;                    \ inc r14  cmp r14,r13  jne
+1 MC-STAYS MC-LABELLED OR TOKEN LOOPV LOOP%
+: PLOOPV ( --- )   \ out when index - limit changes sign against n
+  MC-ARG 1 MC-KNOW  MC-TOP NUM? IF  MC-TOP OFF' @ DROPV MC-FLUSH  2 14 MOV, 2 13 43 RR,
+    DUP 14 0 ALUI,  DUP 0< IF NEGATE 2 5 ELSE 2 0 THEN ALUI,  3 JUMP,
+  ELSE  MC-TOP 1 MC-LDTO DROPV MC-FLUSH  2 14 MOV, 2 13 43 RR,  14 1 3 RR,
+    0 2 MOV, 0 1 3 RR, 0 2 51 RR, 2 1 51 RR, 0 2 133 RR,  9 JUMP,  THEN ;
+1 MC-STAYS MC-LABELLED OR TOKEN PLOOPV PLOOP%
+: UNLOOPV ( --- )   MC-SETTLE LOOP-BACK, -1 MC-LD +! ;
+0 MC-STAYS TOKEN UNLOOPV UNLOOP%
+0 MC-STAYS TOKEN IV I%
+0 MC-STAYS TOKEN JV J%
+0 MC-STAYS TOKEN LOOP-REGS, KEEP-LOOP%            \ a loop's registers kept and put back, round what may not return: CATCH
+0 MC-STAYS TOKEN LOOP-BACK, BACK-LOOP%
+
+\ ---- a word's code ----
+: MC-PASS ( --- )
+  MC-BUF @ MC-NP !  0 MC-RD ! 0 MC-LD ! 0 MC-DEAD ! 0 J# ! 0 CC-LIVE ! 0 IMM# ! 0 AGAIN? !  MC-CANON
+  LB# @ 1+ 1 ?DO  I MC-LB  -1 OVER MC-LPOS !  0 OVER MC-LST !  0 SWAP MC-LUSE !  LOOP
+  MC-IR @ MC-P !
+  BEGIN MC-P @ IR-END @ U< WHILE
+    MC-NP @ MC-BUF @ - 4096 + BUF-MAX @ > IF
+      MC-BUF BUF-MAX 0 BUF-MAX @ 2* MC-GROW  -1 MC-TRY +!  -1 AGAIN? ! EXIT THEN     \ too long for the buffer: once more, with more
+    MC-ARG  MC-DEAD @ IF  DUP MC-LANDS FLAG? 0= IF MC-NARGS CELLS MC-P +! 0 THEN      \ code never reached
+    ELSE  DUP CC-OK FLAG? 0= IF MC-UNCC THEN  THEN
+    ?DUP IF 4294967295 AND START @ + EXECUTE THEN
+  REPEAT  MC-SHORTEN ;
+: MC-MAKE ( a --- c-addr u )   \ the list's code, for address a: where it is, and its length
+  BUF-MAX @ 0= IF MC-BUF BUF-MAX 0 16384 MC-GROW THEN
+  MC-IR @ IR-N @ CELLS + IR-END !
+  J-MAX @ 32 / 0 ?DO 0 I J[] 3 CELLS + ! LOOP
+  0 MC-TRY !  BEGIN  DUP MC-BUF @ - MC-DELTA !  MC-PASS  1 MC-TRY +!  AGAIN? @ MC-TRY @ 8 < AND WHILE REPEAT
+  BEGIN SHORTS-FIT? 0= WHILE DUP MC-BUF @ - MC-DELTA ! MC-PASS REPEAT  DROP
+  PATCH-JUMPS  MC-BUF @ MC-NP @ OVER - ;
+
+\ ---- small words copied into others: their lists, for as long as this system runs ----
+VARIABLE MC-KH                 \ 1,024 chains of records: next, address, cells (-1: it takes its return address), labels, the cells
+VARIABLE MC-KFROM              \ from which cell of the list
+VARIABLE MC-LBASE
+12 CONSTANT COPY-MAX        \ cells of list in a word that is copied: NATIVE.md 20
+: KH[] ( addr --- a )   1023 AND CELLS MC-KH @ + ;
+: KEPT-LIST ( addr --- rec | 0 )
+  MC-KH @ 0= IF DROP 0 EXIT THEN
+  DUP KH[] @ BEGIN DUP WHILE 2DUP CELL+ @ <> WHILE @ REPEAT THEN SWAP DROP ;
+: KEEP-LIST ( n addr --- )   \ n cells of the list, for addr
+  MC-KH @ 0= IF  8192 ALLOCATE IF DROP 2DROP EXIT THEN  DUP MC-KH !  8192 0 FILL  THEN
+  OVER 0 MAX 4 + CELLS ALLOCATE IF DROP 2DROP EXIT THEN  >R
+  DUP R@ CELL+ !  KH[] DUP @ R@ !  R@ SWAP !  DUP R@ 2 CELLS + !  LB# @ R@ 3 CELLS + !
+  0 MAX MC-IR @ MC-KFROM @ CELLS + R> 4 CELLS + ROT CELLS MOVE ;
+: COPY-LIST ( rec --- )   \ laid here, its labels made new
+  LB# @ MC-LBASE !  DUP 3 CELLS + @ 0 ?DO MC-NEWL DROP LOOP
+  DUP 4 CELLS + SWAP 2 CELLS + @ CELLS OVER + SWAP                    ( end a )
+  BEGIN 2DUP SWAP U< WHILE
+    DUP @  DUP T,  SWAP CELL+ SWAP                                    ( end a tok )
+    DUP MC-NARGS 0 ?DO  I 0= OVER MC-LABELLED FLAG? AND IF
+        OVER @ MC-LBASE @ +  OVER MC-LANDS FLAG? IF IR-N @ 1- OVER MC-LB MC-LIR ! THEN  T,
+      ELSE OVER @ T, THEN  SWAP CELL+ SWAP  LOOP DROP
+  REPEAT 2DROP ;
+: STAYS? ( from --- f )   \ something in the list from there on that keeps it from being copied
+  BEGIN DUP IR-N @ < WHILE DUP CELLS MC-IR @ + @ DUP MC-STAYS FLAG? IF 2DROP -1 EXIT THEN MC-NARGS 1+ + REPEAT DROP 0 ;
+: WORD-CODE ( addr --- c-addr u )   \ the code of the definition in the list, which will be at addr; small ones kept
+  0 MC-KFROM !
+  0 STAYS? MC-NOCOPY @ OR MC-RDEPTH @ OR  IR-N @ COPY-MAX > OR 0= IF IR-N @ OVER KEEP-LIST THEN
+  DOES-P @ IF  DOES-P @ STAYS? MC-NOCOPY @ OR MC-RDEPTH @ OR  IR-N @ DOES-P @ - COPY-MAX > OR IF 0 DOES-P ! THEN  THEN
+  EXIT% T,  DUP >R MC-MAKE  R> MC-TAKES @ IF -1 SWAP KEEP-LIST ELSE DROP THEN
+  DOES-P @ ?DUP IF  DUP MC-KFROM !  IR-N @ 1- SWAP - DOES-A @ KEEP-LIST  THEN ;
+: GEN-FREE ( v max --- )   0 SWAP !  DUP @ ?DUP IF FREE DROP THEN  0 SWAP ! ;
+: GEN-RELEASE ( --- )   \ every buffer given back: before a system is saved
+  MC-IR IR-MAX GEN-FREE  MC-LBS LB-MAX GEN-FREE  MC-JS J-MAX GEN-FREE  MC-BUF BUF-MAX GEN-FREE  0 MC-KH !  IR0 ;
+
+\ ---- what the compiling words lay ----
+: LAY-LIT ( x --- )   LIT% T, T, ;
+: LAY-CALL ( addr --- )   CALL% T, T, ;
+: LAY-OP ( tok --- )
+  DUP T,
+  DUP PUSHES-R FLAG? IF 1 MC-RDEPTH +! THEN
+  DUP POPS-R FLAG? IF -1 MC-RDEPTH +!  MC-RDEPTH @ 0< IF -1 MC-NOCOPY ! THEN THEN
+  READS-R FLAG? IF MC-RDEPTH @ 1 < IF -1 MC-NOCOPY ! THEN THEN ;
+: LAY-WORD ( addr --- )   \ a call, or the word's own list
+  DUP KEPT-LIST ?DUP IF  2 CELLS + @ 0< IF CALLT% T, T, ELSE KEPT-LIST COPY-LIST THEN EXIT THEN  LAY-CALL ;
+: LAY-LABEL ( id tok --- )   T,  IR-N @ 1- OVER MC-LB MC-LIR !  T, ;
+: F-IF ( --- id )            MC-NEWL DUP ?BR% T, T, ;
+: F-THEN ( id --- )          ?LB LAB% LAY-LABEL ;
+: F-ELSE ( id --- id' )      MC-NEWL DUP BR% T, T,  SWAP F-THEN ;
+: F-BEGIN ( --- id )         MC-NEWL DUP BACK% LAY-LABEL ;
+: F-UNTIL ( id --- )         ?LB ?BR% T, T, ;
+: F-AGAIN ( id --- )         ?LB BR% T, T, ;
+: F-WHILE ( id --- id' id )  F-IF SWAP ;
+: F-REPEAT ( id' id --- )    F-AGAIN F-THEN ;
+: F-DO ( --- outer skip back )    MC-LV @  MC-NEWL MC-LV !  0  DO% T,  F-BEGIN ;
+: F-?DO ( --- outer skip back )   MC-LV @  MC-NEWL MC-LV !  MC-NEWL DUP QDO% T, T,  F-BEGIN ;
+: F-ENDLOOP ( outer skip --- )    MC-LV @ F-THEN  UNLOOP% T,  ?DUP IF F-THEN THEN  MC-LV ! ;
+: F-LOOP ( outer skip back --- )    ?LB LOOP% T, T, F-ENDLOOP ;
+: F-+LOOP ( outer skip back --- )   ?LB PLOOP% T, T, F-ENDLOOP ;
+: F-LEAVE ( --- )            BR% T, MC-LV @ ?LB T, ;
+
+\ ---- the primitives it knows ----
+0 OP: MC-NOTHING NOOP   0 OP: DROPV DROP   0 OP: DUPV DUP   0 OP: SWAPV SWAP   0 OP: ROTV ROT   0 OP: OVERV OVER
+0 OP: CFETCHV C@   0 OP: FETCHV @   0 OP: CSTOREV C!   0 OP: STOREV !   0 OP: ANDV AND   0 OP: ORV OR   0 OP: XORV XOR
+POPS-R OP: FROMRV R>   PUSHES-R OP: TORV >R   READS-R OP: RFETCHV R@
+0 OP: =V =   0 OP: U<V U<   0 OP: <V <   0 OP: PLUSV +   0 OP: UMV UM*   0 OP: NEGV NEGATE   0 OP: LSHV LSHIFT
+0 OP: RSHV RSHIFT   0 OP: UMDIVV UM/MOD   0 OP: DPLUSV D+   0 OP: PICKV PICK   CC-OK OP: ZEQV 0=   0 OP: MINUSV -
+0 OP: <>V <>   0 OP: 0<V 0<   0 OP: >V >   0 OP: 2DUPV 2DUP   0 OP: 2DROPV 2DROP   0 OP: 1+V 1+   0 OP: CELL+V CELL+
+0 OP: CELLSV CELLS   0 OP: 1-V 1-   0 OP: COUNTV COUNT   0 OP: +STOREV +!   0 OP: QDUPV ?DUP   0 OP: @XTV @XT
+0 OP: MULV *   0 OP: 2FETCHV 2@   0 OP: 2STOREV 2!   0 OP: 2*V 2*   0 OP: 2/V 2/
+0 OP: EXECV EXECUTE   MC-STAYS MC-ENDS OR OP: EXITV EXIT
+MC-STAYS OP: SP@V SP@   MC-STAYS OP: SP!V SP!   MC-STAYS OP: RP@V RP@   MC-STAYS OP: RP!V RP!
+MC-STAYS OP: IV I   MC-STAYS OP: JV J   MC-STAYS OP: UNLOOPV UNLOOP
+0 OP: MC-NOTHING CHARS   0 OP: 1+V CHAR+   0 OP: INVV INVERT   0 OP: CELL-V CELL-
+0 OP: MC-NOTHING (S")                           \ what STRING, lays pushes the string itself

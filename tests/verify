@@ -344,6 +344,7 @@ native:shell-forth-errors:failed native:shell-bytes native:shell
 native:interactive:failed native:mrsh:failed native:posix:failed
 native:forthfuzz:failures native:intrfuzz:failures size:asm-engine
 size:asm-shell native:str native:locals native:cmpbr native:memop native:slit native:peep native:data native:ctab native:inl native:short native:data-bytes native:self-built native:fold native:inline
+native:fuzz:failures native:wx
 native:rill3 native:rill3-bytes selfhost:sh selfhost:relfsh
 jit:forth jit:io jit:fuzz:failures jit:shell jit:shell-running jit:diff:failed jit:interactive:failed jit:mrsh:failed jit:posix:failed
 jit:forthfuzz:failures jit:intrfuzz:failures jit:rill3 jit:rill3-running jit:bytes
@@ -529,6 +530,9 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
         # (Iteration 646) small colon words inlined: results through words that
         # inline, nest, and do not
         native_cmp native:inline tests/native/kernel-inline.4
+        # (Iteration 1021) random programs, native-gen.4's code against the C engine
+        emit native:fuzz:failures "$(timeout 280 python3 tools/jit-fuzz.py 1000 1021 ./native-kernel 2>&1 | tee /tmp/verify-native-fuzz.log | sed -n 's/.*programs, \([0-9]*\) failures.*/\1/p')"
+        why /tmp/verify-native-fuzz.log native-fuzz >&2; rm -f /tmp/verify-native-fuzz.log
         # (Iteration 637) the shell's own sources loaded into the native kernel and
         # run through TREE-RUN-TEXT - expansions, functions, loops, a pipeline
         cv=$(./relfasm64 forth/kernel64.img < tests/native/shell-run.4 2>&1 | tr -d '\r' | grep -v '^OK$\|^$\|Welcome\|Redefining')
@@ -541,7 +545,7 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
             emit native:shell-forth-errors:failed "$(THIS_SH=$PWD/relfsh-native timeout 60 sh tests/shell/run-forth-errors 2>&1 | tail -1 | awk '{print $3}')"
             emit native:shell-bytes "$(wc -c < relfsh-native | tr -d ' ')"
             # (Iteration 672) the data segment: CREATE's data, out of the code
-            emit native:data-bytes "$(od -An -t u8 -j 152 -N 8 relfsh-native | tr -d ' ')"
+            emit native:data-bytes "$(od -An -t u8 -j 208 -N 8 relfsh-native | tr -d ' ')"
             # (Iteration 640) the main shell suite, as asm:shell runs it
             if ( cd tests/shell && THIS_SH="$PWD/../../relfsh-native" timeout 600 ./run-all ) >/tmp/verify-native-shell.log 2>&1
             then emit native:shell 1
@@ -568,9 +572,12 @@ if [ "$(uname -m)" = x86_64 ] && make -s relfasm64 relfshasm64 >/dev/null 2>&1; 
             why /tmp/verify-rill3-native.log rill3-native >&2   # (950) which: 949's one failure named nothing
             rm -f /tmp/verify-rill3-native.log
             emit native:rill3-bytes "$(wc -c < rill3-native | tr -d ' ')"
-        else emit native:rill3 "not built"; emit native:rill3-bytes "not built"; fi
+            # (Iteration 1021) no memory of theirs writable and executable at once; and the shell where the system forbids it
+            sh tests/native/run-wx > /tmp/verify-native-wx.log 2>&1; emit native:wx "$(tail -1 /tmp/verify-native-wx.log)"
+            why /tmp/verify-native-wx.log native-wx >&2; rm -f /tmp/verify-native-wx.log
+        else emit native:rill3 "not built"; emit native:rill3-bytes "not built"; emit native:wx "not built"; fi
     else emit native:core "not built"; emit native:io "not built"; emit native:kernel-bytes "not built"
-         emit native:rill3 "not built"; emit native:rill3-bytes "not built"
+         emit native:rill3 "not built"; emit native:rill3-bytes "not built"; emit native:wx "not built"; emit native:fuzz:failures "not built"
          emit native:os "not built"; emit native:os-ported "not built"; emit native:signals "not built"; emit native:str "not built"; emit native:locals "not built"; emit native:cmpbr "not built"; emit native:memop "not built"; emit native:slit "not built"; emit native:peep "not built"; emit native:data "not built"; emit native:ctab "not built"; emit native:inl "not built"; emit native:short "not built"; emit native:self-built "not built"; emit native:fold "not built"; emit native:inline "not built"; emit native:shell-run "not built"
          emit native:shell-diff:failed "not built"; emit native:shell-forth-errors:failed "not built"; emit native:shell-bytes "not built"; emit native:shell "not built"
             for k in native:interactive:failed native:mrsh:failed native:posix:failed native:forthfuzz:failures native:intrfuzz:failures; do emit "$k" "not built"; done; fi

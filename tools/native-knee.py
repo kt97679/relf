@@ -205,7 +205,7 @@ def rstack_flags(img, xt, end, xt_of):
     return False
 
 # ---- a native build's words: bytes of code by the same keys -------------------
-N_BASE = 0x401000
+N_BASE = 0x400120                     # native-cross.4's N-BASE, the image's START: 288 bytes into the file's first page (1021)
 def native_sizes(path):
     d = open(path, 'rb').read()
     phoff, = struct.unpack_from('<Q', d, 32); phnum, = struct.unpack_from('<H', d, 56)

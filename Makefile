@@ -363,7 +363,7 @@ rill3-jit: relfjit64 forth/jit.4 forth/jit-save.4 rill/jit-hooks.4 rill/jit-main
 
 # The native back end's first proof (docs/NATIVE.md, N1a, Iteration 610):
 # a small program compiled by forth/native.4 into x86-64 code; it prints 169.
-native-n1a: forth/native-n1a.4 forth/native.4 forth/asm64.4 forth/extend.4 forth/kernel64.img relf64
+native-n1a: forth/native-n1a.4 forth/native.4 forth/native-gen.4 forth/asm64.4 forth/extend.4 forth/kernel64.img relf64
 	@rm -f $@ && ./relf64 forth/kernel64.img < forth/native-n1a.4 > native-n1a.log 2>&1 || true
 	@if [ ! -x $@ ] || grep -q 'Undefined word\|native:\|asm64:' native-n1a.log; then \
 	    echo "native-n1a: not built:" >&2; tr -d '\r' < native-n1a.log | grep -v '^OK$$' | head -5 >&2; rm -f $@; exit 1; fi
@@ -371,7 +371,7 @@ native-n1a: forth/native-n1a.4 forth/native.4 forth/asm64.4 forth/extend.4 forth
 
 # N1c-1b (Iteration 616): forth/native-cross.4's first milestone - words with
 # CV8-format headers and native bodies; a native walker lists every name.
-native-n1c: forth/native-n1c.4 forth/native-cross.4 forth/cross-core.4 forth/native.4 forth/native-rt.4 forth/asm64.4 forth/extend.4 forth/kernel64.img relf64
+native-n1c: forth/native-n1c.4 forth/native-cross.4 forth/cross-core.4 forth/native.4 forth/native-gen.4 forth/native-rt.4 forth/asm64.4 forth/extend.4 forth/kernel64.img relf64
 	@rm -f $@ && ./relf64 forth/kernel64.img < forth/native-n1c.4 > native-n1c.log 2>&1 || true
 	@if [ ! -x $@ ] || grep -q 'Undefined word\|native:\|asm64:' native-n1c.log; then \
 	    echo "native-n1c: not built:" >&2; tr -d '\r' < native-n1c.log | grep -v '^OK$$' | head -5 >&2; rm -f $@; exit 1; fi
@@ -391,30 +391,32 @@ rill3-native: native-kernel forth/save-system-native.4 $(CM_SOURCES)
 
 # N1c-3 (Iteration 624): the native kernel - kernel.4 entire, kernel-native.4's
 # back end in part 9's place - booting to its own prompt; CORE against CV8's.
-native-kernel: forth/native-kernel.4 forth/kernel-native.4 forth/native-cross.4 forth/native.4 forth/native-rt.4 forth/native-locals.4 forth/native-sig.4 forth/kernel.4 engine/relfasm64.4 engine/relfasm-ops.4 tools/gen-native-os.py relf64
+native-kernel: forth/native-kernel.4 forth/kernel-native.4 forth/native-cross.4 forth/native.4 forth/native-gen.4 forth/native-rt.4 forth/native-locals.4 forth/native-sig.4 forth/kernel.4 engine/relfasm64.4 engine/relfasm-ops.4 tools/gen-native-os.py relf64
 	@python3 tools/gen-native-os.py native-os.4
 	@sed '/^\\ PART 10: TOP LEVEL/,$$d' forth/kernel.4 > native-kcut9.4 && echo END-CROSS >> native-kcut9.4
 	@{ echo CROSS-COMPILE; sed -n '/^\\ PART 10: TOP LEVEL/,$$p' forth/kernel.4; } > native-kcut10.4
+	@{ echo CROSS-COMPILE; cat forth/native-gen.4; echo END-CROSS; } > native-genx.4
 	@rm -f $@ && ./relf64 forth/kernel64.img < forth/native-kernel.4 > native-kernel.log 2>&1 || true
 	@if [ ! -x $@ ] || grep -q 'Undefined word\|native\(-cross\)*: \|asm64:' native-kernel.log \
 	    || ! tr -d '\r' < native-kernel.log | grep -q 'forward calls waiting: *$$'; then \
 	    echo "native-kernel: not built:" >&2; tr -d '\r' < native-kernel.log | grep -v '^OK$$' | tail -3 >&2; rm -f $@; exit 1; fi
-	@rm -f native-kernel.log native-kcut9.4 native-kcut10.4 native-os.4
+	@rm -f native-kernel.log native-kcut9.4 native-kcut10.4 native-genx.4 native-os.4
 
 # N1c-2 (Iteration 623): kernel.4 through part 9, natively, with kernel-native.4's
 # back end; the native kernel's own compiler, at run time, against CV8's.
-native-k9: forth/native-k9.4 forth/kernel-native.4 forth/native-cross.4 forth/native.4 forth/native-rt.4 forth/native-locals.4 forth/kernel.4 tests/native/kernel-rc.4 engine/relfasm64.4 tools/gen-native-os.py relf64
+native-k9: forth/native-k9.4 forth/kernel-native.4 forth/native-cross.4 forth/native.4 forth/native-gen.4 forth/native-rt.4 forth/native-locals.4 forth/kernel.4 tests/native/kernel-rc.4 engine/relfasm64.4 tools/gen-native-os.py relf64
 	@python3 tools/gen-native-os.py native-os.4
 	@sed '/^\\ PART 10: TOP LEVEL/,$$d' forth/kernel.4 > native-kcut9.4 && echo END-CROSS >> native-kcut9.4
+	@{ echo CROSS-COMPILE; cat forth/native-gen.4; echo END-CROSS; } > native-genx.4
 	@rm -f $@ && ./relf64 forth/kernel64.img < forth/native-k9.4 > native-k9.log 2>&1 || true
 	@if [ ! -x $@ ] || grep -q 'Undefined word\|native\(-cross\)*: \|asm64:' native-k9.log \
 	    || ! tr -d '\r' < native-k9.log | grep -q 'forward calls waiting: WARM *$$'; then \
 	    echo "native-k9: not built:" >&2; tr -d '\r' < native-k9.log | grep -v '^OK$$' | tail -3 >&2; rm -f $@; exit 1; fi
-	@rm -f native-k9.log native-kcut9.4 native-os.4
+	@rm -f native-k9.log native-kcut9.4 native-genx.4 native-os.4
 
 # N1c-1c (Iteration 618): kernel.4's parts 0-3 compiled natively, with
 # tests/native/kernel-cut.4; it must print what CV8's kernel prints for it.
-native-k3: forth/native-k3.4 forth/native-cross.4 forth/native.4 forth/native-rt.4 forth/kernel.4 tests/native/kernel-cut.4 relf64
+native-k3: forth/native-k3.4 forth/native-cross.4 forth/native.4 forth/native-gen.4 forth/native-rt.4 forth/kernel.4 tests/native/kernel-cut.4 relf64
 	@sed '/^\\ PART 9: THE COMPILER/,$$d' forth/kernel.4 > native-kcut.4 && echo END-CROSS >> native-kcut.4
 	@rm -f $@ && ./relf64 forth/kernel64.img < forth/native-k3.4 > native-k3.log 2>&1 || true
 	@if [ ! -x $@ ] || grep -q 'Undefined word\|native\|asm64:' native-k3.log; then \
@@ -423,7 +425,7 @@ native-k3: forth/native-k3.4 forth/native-cross.4 forth/native.4 forth/native-rt
 
 # N1b (Iteration 611): tests/native/prims.4 compiled natively; it must print
 # what CV8 prints for it (tests/native/cv8-prims.4) - tests/verify compares.
-native-n1b: forth/native-n1b.4 forth/native.4 forth/native-rt.4 tests/native/prims.4 forth/asm64.4 forth/extend.4 forth/kernel64.img relf64
+native-n1b: forth/native-n1b.4 forth/native.4 forth/native-gen.4 forth/native-rt.4 tests/native/prims.4 forth/asm64.4 forth/extend.4 forth/kernel64.img relf64
 	@rm -f $@ && ./relf64 forth/kernel64.img < forth/native-n1b.4 > native-n1b.log 2>&1 || true
 	@if [ ! -x $@ ] || grep -q 'Undefined word\|native:\|asm64:' native-n1b.log; then \
 	    echo "native-n1b: not built:" >&2; tr -d '\r' < native-n1b.log | grep -v '^OK$$' | head -5 >&2; rm -f $@; exit 1; fi

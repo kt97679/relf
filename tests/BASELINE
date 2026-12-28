@@ -30,8 +30,8 @@ ext:4byte 1
 ext:8byte 1
 forthfuzz:failures 0
 i386:utf8:failed 0
-image-sum:kernel32-shell.img 667124562/91467
-image-sum:kernel64-shell.img 799973026/98219
+image-sum:kernel32-shell.img 4082204412/91479
+image-sum:kernel64-shell.img 1195352756/98235
 image:4byte-fixpoint reproduces
 image:8byte-fixpoint reproduces
 image:narrow-host reproduces
@@ -42,7 +42,7 @@ interactive:passed 61
 intrfuzz:failures 0
 io:4byte 1
 io:8byte 1
-jit:bytes 19184 46457 131462 123175
+jit:bytes 19184 46473 131478 123199
 jit:diff:failed 0
 jit:forth 11 passed, 0 failed
 jit:forthfuzz:failures 0
@@ -69,16 +69,17 @@ native:compiler same
 native:core same
 native:ctab same
 native:data same
-native:data-bytes 17336
+native:data-bytes 25432
 native:fold same
 native:forthfuzz:failures 0
+native:fuzz:failures 0
 native:headers .NAME CUBE MAIN PREV SQUARE WALK
 native:inl same
 native:inline same
 native:interactive:failed 0
 native:intrfuzz:failures 0
 native:io 66 passed, 0 failed
-native:kernel-bytes 59584
+native:kernel-bytes 56336
 native:kernel-cut same
 native:lint 0
 native:lint-self-test 4/4
@@ -92,10 +93,10 @@ native:peep same
 native:posix:failed 0
 native:prims same
 native:rill3 259/259
-native:rill3-bytes 302800
+native:rill3-bytes 234394
 native:self-built same
 native:shell 1
-native:shell-bytes 336824
+native:shell-bytes 258904
 native:shell-diff:failed 0
 native:shell-forth-errors:failed 0
 native:shell-run same
@@ -103,6 +104,7 @@ native:short same
 native:signals same
 native:slit same
 native:str same
+native:wx 7 passed, 0 failed
 parse:encoded 4
 parse:failed 0
 parse:passed 26
@@ -125,14 +127,14 @@ shell:files 96
 shell:host-sh-tests 0
 shell:strange-env 19 probes, 0 crashes, 1 differ from dash
 size:asm-engine 18720
-size:asm-shell 116955
+size:asm-shell 116971
 size:engine-code-i386 31713
 size:engine-code-x86_64 29458
-size:i386 123695
-size:image-i386 91467
-size:image-rill3 89509
-size:image-x86_64 98219
-size:x86_64 130419
+size:i386 123707
+size:image-i386 91479
+size:image-rill3 89525
+size:image-x86_64 98235
+size:x86_64 130435
 toolchain:cc cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
 toolchain:cflags <unset>
 verify:skip-rows complete

@@ -1051,3 +1051,11 @@ implementation we will use to run relfsh and rill3." Built as A58's rule has it:
 primitives, the translator is Forth, a saved image is bytecode. Three programs beside the others, none replaced (NATIVE.md 19);
 `relfsh` and `rill3` stay the C engine's, which run everywhere. Asked whether relfsh-jit and rill3-jit should be what `relfsh`
 and `rill3` mean on x86-64: "let's not switch to the jit version yet" (1019). Beside the lab's own JITs: NATIVE.md 19.6.
+
+**A60. The native build's compiler replaced (1020, 1021).** relf-jit had passed the native build on Forth programs and rill3, and the
+owner asked whether keeping the native build had value, then: "why relf-jit uses registers better than relf-native? Please do a
+deep and thorough audit of the relf-native and see if it can be improved. Also check if engine+image size can be reduced." The
+audit's prototype - a generator like the jit's, in the native kernel - took 0.60 of the shell's time and 0.55 of rill3's; asked
+whether to build it in: "yes". Built (NATIVE.md 20): 0.54 and 0.53, the files a quarter smaller, no memory both writable and
+executable. With it the native build is ahead of the jit on every row measured, so compiling an image's bytecode ahead of time with the jit's
+translator, proposed before the audit, is dropped. `relfsh` and `rill3` are what they were (A59).

@@ -12,9 +12,12 @@
 \ the other: cross-core's DP-T, where headers and data go, and asm64's
 \ THERE, where code goes - N>A and A>N.
 \
-\ The file: an ELF executable - a page holding the ELF header, then the
-\ image, mapped at N-BASE: so N-BASE is START, the image's base at run
-\ time, and the target's absolute addresses are N-BASE plus an offset.
+\ The file: an ELF executable - its headers, 288 bytes, the image's code
+\ right after them, and, on the next page of the file, its data. The first
+\ page of memory holds the headers and the code's beginning, so N-BASE,
+\ START, the image's base at run time, is 288 bytes into it, and the
+\ target's absolute addresses are N-BASE plus an offset (1021; a page of
+\ its own for the headers until then).
 
 VARIABLE TARGET-CELL-BYTES  8 TARGET-CELL-BYTES !   \ x86-64: 8, always
 S" forth/cross-core.4" INCLUDED
@@ -23,7 +26,9 @@ S" forth/native.4" INCLUDED
 ALSO ASSEMBLER
 DECIMAL
 
-4198400 CONSTANT N-BASE            \ 0x401000: the image, after the header page
+288 CONSTANT N-HDR-BYTES            \ the ELF header and four program headers
+4194304 CONSTANT N-PAGE0            \ 0x400000: where the file is mapped
+N-PAGE0 N-HDR-BYTES + CONSTANT N-BASE
 N-BASE N-START !                   \ @XT and !XT count from it
 IMAGE ABUF !  0 ORG !  IMAGE THERE !
 \ A prologue: nothing real at offset 0, which means "none" to PRIMITIVE and
@@ -51,12 +56,12 @@ VARIABLE N-IN-DATA
 : NH: ( "name" --- )
   CURRENT @ >R  NTARGET CURRENT !  "HEADER  R> CURRENT !
   DP-T @ ,
-  N>A  HERE-A N-SELF !  N-COMPILE  A>N
-  DOES> @ call, ;
+  N>A  IR0 N-COMPILE  A>N
+  DOES> @ N-ABS LAY-WORD ;
 
 \ ---- the ELF file ------------------------------------------------------------
-CREATE N-EHDR 4096 ALLOT                     \ the header page
-: E! ( x offset bytes --- )   \ little-endian, into the header page
+CREATE N-EHDR N-HDR-BYTES ALLOT
+: E! ( x offset bytes --- )   \ little-endian, into the headers
   0 DO  2DUP N-EHDR + I + SWAP 255 AND SWAP C!  SWAP 8 RSHIFT SWAP  LOOP 2DROP ;
 VARIABLE N-MEMSZ   4194304 N-MEMSZ !         \ the image and what follows it: stacks
 \ - 4 MB, the asm engine's MEMSIZE, its layout at the top (639): the return
@@ -67,7 +72,7 @@ VARIABLE N-MEMSZ   4194304 N-MEMSZ !         \ the image and what follows it: st
 \ trap handler runs there, as it must when the return stack is spent -
 \ and below that the runtime's data, where the dictionary ends.
 1048576 CONSTANT N-RSTACK-BYTES   524288 CONSTANT N-DSTACK-BYTES   4096 CONSTANT N-PAGE
-N-BASE N-MEMSZ @ + CONSTANT N-RTOP
+N-PAGE0 4096 + N-MEMSZ @ + CONSTANT N-RTOP
 N-RTOP N-RSTACK-BYTES - CONSTANT N-RFLOOR
 N-RFLOOR N-PAGE - CONSTANT N-RGUARD          \ the engine's MEMSIZE - RS - PAGE
 N-RGUARD CONSTANT N-DTOP
@@ -75,32 +80,38 @@ N-RFLOOR N-DSTACK-BYTES - CONSTANT N-DGUARD  \ the engine's MEMSIZE - RS - DS
 N-DGUARD N-PAGE + CONSTANT N-DFLOOR
 N-DGUARD 32768 - CONSTANT N-SIGSTK           \ 32 KB for the signal handlers
 \ (672) The data's own region: 512 KB below the runtime's 64 KB, where
-\ CREATE puts the data and the code never goes - so the code's pages stay
-\ as the file has them. The code grows from the image's start up to it.
+\ CREATE puts the data and the code never goes. The code grows from the
+\ image's start up to it.
 N-SIGSTK 65536 - 524288 - CONSTANT N-DSTART
-N-SIGSTK 8 - CONSTANT N-DLIMIT               \ the runtime data's last cell: data's limit, or 0
+N-SIGSTK 8 - CONSTANT N-DLIMIT               \ the runtime data's last cell: the limit of code, while it is laid, or 0
+N-SIGSTK 16 - CONSTANT N-CODELO              \ and before it: the page the code laid at run time begins in (1021)
 N-DSTART N-BASE - N-DDP-T !                  \ (674) the kernel's own data begins there
-: N-ELF ( entry-t-addr --- )   \ the header page, for an image of DP-T bytes
-  N-EHDR 4096 0 FILL
+\ Four program headers (1021): the file up to the code's end, to read and
+\ execute; the room after it, up to data's region, that code is laid in at
+\ run time, to read and write - native-sig.4's trap handler makes it
+\ executable, or writable again, as it is used, never both; the data, to
+\ read and write; and the stack, not executable.
+: N-UP ( n --- n' )   4095 + -4096 AND ;
+: N-PH ( flags offset vaddr filesz memsz i --- )   \ program header i: a PT_LOAD
+  56 * 64 + >R
+  R@ 40 + 8 E!  R@ 32 + 8 E!  DUP R@ 24 + 8 E!  R@ 16 + 8 E!  R@ 8 + 8 E!  R@ 4 + 4 E!
+  1 R@ 4 E!  4096 R> 48 + 8 E! ;
+: N-ELF ( entry-t-addr --- )   \ the headers, for an image of DP-T bytes
+  N-EHDR N-HDR-BYTES 0 FILL
   127 0 1 E!  69 1 1 E!  76 2 1 E!  70 3 1 E!  2 4 1 E!  1 5 1 E!  1 6 1 E!
   2 16 2 E!  62 18 2 E!  1 20 4 E!                  \ executable, x86-64, version 1
   N-ABS 24 8 E!                                     \ e_entry
   64 32 8 E!  0 40 8 E!  0 48 4 E!                  \ e_phoff, e_shoff, e_flags
-  64 52 2 E!  56 54 2 E!  2 56 2 E!  64 58 2 E!  0 60 2 E!  0 62 2 E!
-  1 64 4 E!  7 68 4 E!                              \ the code: PT_LOAD, rwx
-  0 72 8 E!  N-BASE 4096 - DUP 80 8 E!  88 8 E!     \ from the file's start
-  DP-T @ 4096 + 96 8 E!                             \ p_filesz
-  N-DSTART N-BASE 4096 - - 104 8 E!  4096 112 8 E!  \ p_memsz, up to data's region
-  1 120 4 E!  7 124 4 E!                            \ (672) the data: PT_LOAD, rwx
-  DP-T @ 4096 + 4095 + -4096 AND 128 8 E!           \ the page after the code's
-  N-DSTART DUP 136 8 E!  144 8 E!                   \ p_vaddr, p_paddr
-  N-DDP-T @ N-DSTART N-BASE - - 152 8 E!           \ p_filesz: the kernel's own data (674)
-  N-BASE N-MEMSZ @ + N-DSTART - 160 8 E!  4096 168 8 E! ;   \ the rest, the stacks
-: WRITE-ELF ( c-addr u --- )   \ the header page, then the image - its code, its data
+  64 52 2 E!  56 54 2 E!  4 56 2 E!  64 58 2 E!  0 60 2 E!  0 62 2 E!
+  5 0 N-PAGE0  DP-T @ N-HDR-BYTES +  DUP  0 N-PH
+  6 0  DP-T @ N-ABS N-UP  DUP N-DSTART SWAP - 0 SWAP  1 N-PH
+  6 DP-T @ N-HDR-BYTES + N-UP  N-DSTART  N-DDP-T @ N-ABS OVER -  N-RTOP N-DSTART -  2 N-PH
+  0 0 0 0 0 3 N-PH  1685382481 232 4 E!  6 236 4 E!  16 280 8 E! ;     \ PT_GNU_STACK
+: WRITE-ELF ( c-addr u --- )   \ the headers, then the image - its code, its data
   N-DATA-OFF  2DUP W/O CREATE-FILE THROW >R
-  N-EHDR 4096 R@ WRITE-FILE THROW
+  N-EHDR N-HDR-BYTES R@ WRITE-FILE THROW
   IMAGE DP-T @ R@ WRITE-FILE THROW
-  N-EHDR 4096 0 FILL  N-EHDR  DP-T @ 4096 + 4095 + -4096 AND  DP-T @ 4096 + -  R@ WRITE-FILE THROW
+  IMAGE N-DSTART N-BASE - +  4096 -  DP-T @ N-HDR-BYTES + DUP N-UP SWAP -  R@ WRITE-FILE THROW    \ the page filled: of the room's, all zeros
   IMAGE N-DSTART N-BASE - +  N-DDP-T @ N-DSTART N-BASE - -  R@ WRITE-FILE THROW   \ (674)
   R> CLOSE-FILE THROW  493 CHMOD THROW ;
 
@@ -113,18 +124,17 @@ N-DSTART N-BASE - N-DDP-T !                  \ (674) the kernel's own data begin
 
 WORDLIST CONSTANT NTRANS
 
-\ A shadow's cells: the address to call, a primitive's template (an
-\ NPRIMS xt) or 0, and the target header's name field - its flags, for
-\ POSTPONE (622). Found while compiling, it lays itself: the template
-\ inline, or a call.
+\ A shadow's cells: the address to call, what kind of word it is, and the
+\ target header's name field - its flags, for POSTPONE (622). Found while
+\ compiling, it lays itself.
 : N>BODY ( t-xt --- t-addr )   \ a created word's data: the address in its mov
   8 + DUP C@-T  OVER 1+ C@-T 8 LSHIFT OR  OVER 2 + C@-T 16 LSHIFT OR
   SWAP 3 + C@-T 24 LSHIFT OR  N-BASE - ;
-: N-SHADOW ( pfa --- )   \ the second cell: -1 a VARIABLE, its address pushed
-  \ inline; -2 a CONSTANT, the value in the fourth cell (627); else a template
+: N-SHADOW ( pfa --- )   \ the second cell: -1 a VARIABLE, -2 a CONSTANT, its value in
+  \ the fourth (627); an NPRIMS word's data, a primitive's token; or 0, any other word
   DUP CELL+ @  DUP -1 = IF DROP @ N>BODY N-ABS N-LIT EXIT THEN
   DUP -2 = IF DROP 3 CELLS + @ N-LIT EXIT THEN
-  ?DUP IF NIP EXECUTE ELSE @ call, THEN ;
+  ?DUP IF SWAP DROP @ LAY-OP ELSE @ N-ABS LAY-WORD THEN ;
 CREATE N-NAME 32 ALLOT                       \ the name being defined
 : N-PEEK-NAME ( --- )   \ the next name, into N-NAME, the input left before it
   >IN @  BL WORD COUNT 31 MIN DUP N-NAME C!  N-NAME 1+ SWAP MOVE  >IN ! ;
@@ -137,9 +147,8 @@ CREATE N-NAME 32 ALLOT                       \ the name being defined
 \ remembering it, and the target patched when a word of that name comes.
 VARIABLE N-FWDS
 : N-FWD-CALL ( c-addr u --- )
-  232 C,A  THERE @  0 L,A                    ( c-addr u fix )
-  HERE >R  N-FWDS @ ,  ,  R> N-FWDS !
-  DUP C,  0 ?DO DUP I + C@ C, LOOP DROP  ALIGN ;
+  HERE >R  N-FWDS @ ,  0 ,  R@ N-FWDS !
+  DUP C,  0 ?DO DUP I + C@ C, LOOP DROP  ALIGN  FWD% T, R> T, ;
 : N-FWD-RESOLVE ( --- )   \ calls laid before N-NAME's definition: to here
   N-FWDS @ BEGIN ?DUP WHILE
     DUP CELL+ @ IF  DUP 2 CELLS + COUNT N-NAME COUNT COMPARE 0= IF
@@ -148,11 +157,10 @@ VARIABLE N-FWDS
   REPEAT ;
 : N-CALL-NAMED ( c-addr u --- )   \ a call by name, now or when it comes
   2DUP NTARGET SEARCH-WORDLIST IF NIP NIP EXECUTE ELSE N-FWD-CALL THEN ;
-: N-PAD-TO ( addr --- )  BEGIN HERE-A OVER < WHILE 144 C,A REPEAT DROP ;   \ nops
-: N-STR, ( c-addr u --- )  DUP C,A  0 ?DO DUP I + C@ C,A LOOP DROP ;
-CREATE N-DOTQ  4 C, 40 C, 46 C, 34 C, 41 C,            \ (.")
+: N-STR ( c-addr u --- addr )   \ a string where the data goes: its address at run time
+  N-IN-DATA @ >R  N-DATA-ON  DP-T @ N-ABS ROT ROT  0 ?DO DUP I + C@ C,-T LOOP DROP  R> 0= IF N-DATA-OFF THEN ;
+CREATE N-TYPE  4 C, 84 C, 89 C, 80 C, 69 C,            \ TYPE
 CREATE N-ABORTQ  8 C, 40 C, 65 C, 66 C, 79 C, 82 C, 84 C, 34 C, 41 C,   \ (ABORT")
-CREATE N-SQ  4 C, 40 C, 83 C, 34 C, 41 C,              \ (S")
 CREATE N-COMPILEC  8 C, 67 C, 79 C, 77 C, 80 C, 73 C, 76 C, 69 C, 44 C,   \ COMPILE,
 
 \ inside definitions: kernel.4's cross-time words
@@ -166,14 +174,12 @@ CURRENT @  NCTRL CURRENT !
 : VARX-BASE-TOK 0 N-LIT ;  : #VARX-TOK 0 N-LIT ;  : 2VAR@-TOK 0 N-LIT ;   \ (940) its supers
 : BRX-BASE-TOK 0 N-LIT ;  : #BRX-TOK 0 N-LIT ;
 : #PAIR-TOK 0 N-LIT ;  : LOOPB8-TOK 0 N-LIT ;               \ (946) its pairs, its fused (LOOP)
+: IMG-BASE  N-BASE N-LIT ;                                    \ for native-gen.4
 : [OP]  CR ." native-cross: [OP] - a CV8 back-end word reached the native compiler" CR BYE ;
-: ."      N-DOTQ COUNT N-CALL-NAMED  34 WORD COUNT N-STR, ;
-: ABORT"  N-ABORTQ COUNT N-CALL-NAMED  34 WORD COUNT N-STR, ;
-: S"      N-SQ COUNT N-CALL-NAMED  34 WORD COUNT N-STR, ;     \ (619)
+: ."      34 WORD COUNT TUCK N-STR N-LIT N-LIT  N-TYPE COUNT N-CALL-NAMED ;
+: ABORT"  F-IF  34 WORD COUNT 1+ SWAP 1- SWAP N-STR N-LIT  N-ABORTQ COUNT N-CALL-NAMED  F-THEN ;    \ counted
+: S"      34 WORD COUNT TUCK N-STR N-LIT N-LIT ;     \ (619)
 : [CHAR]  N-WORD 1+ C@ N-LIT ;                                  \ (620)
-: [']   N-WORD COUNT NTARGET SEARCH-WORDLIST 0= IF                \ (623): native.4's, plus
-    CR ." native-cross: ['] of no target word: " N-LASTWORD COUNT TYPE CR BYE THEN
-  >BODY @ N-ABS N-LIT ;                                           \ the image's base
 : POSTPONE   \ (622) common words of part 9 - [CHAR] ['] - POSTPONE LITERAL
   N-WORD COUNT NTARGET SEARCH-WORDLIST 0= IF
     CR ." native-cross: POSTPONE of a word not yet defined: " N-LASTWORD COUNT TYPE CR BYE THEN
@@ -185,57 +191,50 @@ CURRENT @  NCTRL CURRENT !
 CURRENT !
 
 \ the top level
+: N-CONST? ( c-addr --- x -1 | 0 )   \ a target CONSTANT: its value
+  COUNT NTARGET SEARCH-WORDLIST 0= IF 0 EXIT THEN  >BODY DUP CELL+ @ -2 = IF 3 CELLS + @ -1 ELSE DROP 0 THEN ;
 : N-CROSS ( --- )
   BEGIN
     N-WORD
     DUP COUNT S" END-CROSS" COMPARE 0= IF DROP EXIT THEN
     DUP COUNT NTRANS SEARCH-WORDLIST IF NIP EXECUTE ELSE
+    DUP N-CONST? IF NIP ELSE
     DUP NUMBER? IF DROP NIP ELSE
       2DROP CR ." native-cross: unknown at the top level: " COUNT TYPE CR BYE
-    THEN THEN
+    THEN THEN THEN
   AGAIN ;
 : CROSS-COMPILE ( --- )  N-CROSS ;
 
-: N-STUB24 ( --- )   \ a created word's body, as kernel-native.4's CREATE lays it
-  \ (623): sub r15,8  mov [r15],rbx  mov rbx,data  ret  - the ret at 14 (15 until 697), where
-  \ DOES> puts its jump - then nops to 24. The data begins at the next
-  \ 64-byte boundary, int3 between (626): data written never shares a cache
-  \ line with code - a store there is self-modifying code to the processor,
-  \ a machine clear each time (NATIVE.md 9). The mov holds the address;
-  \ >BODY reads it there.
-  \ (674) The data in data's region now, as 672 put the shell's: no line.
+: N-STUB ( --- )   \ a created word's body, as kernel-native.4's CREATE lays it (623, 698, 1021):
+  \ lea r15,[r15-8]  mov [r15],rbx  mov ebx,data  ret - the ret at 12, where DOES> puts its jump, and the address
+  \ at 8, where >BODY reads it. The data in data's region (674)
   N-DDP-T @ 7 + -8 AND DUP N-DDP-T !  >R
-  73 C,A 131 C,A 239 C,A 8 C,A  73 C,A 137 C,A 31 C,A
-  187 C,A  R> N-ABS L,A  195 C,A  4 0 DO 144 C,A LOOP ;     \ mov ebx,data  ret  nops: 17 bytes (698)
+  77 C,A 141 C,A 127 C,A 248 C,A  73 C,A 137 C,A 31 C,A  187 C,A  R> N-ABS L,A  195 C,A ;
+: N-PRIM? ( --- a | 0 )   \ N-NAME, a primitive the generator knows: its data
+  N-NAME COUNT NPRIMS SEARCH-WORDLIST IF >BODY ELSE 0 THEN ;
+: N-OP-BODY, ( a --- )   \ EB 08, the token - filled in when native-gen.4's are known, by OP: - and the code for
+  \ who EXECUTEs it: COMPILE, sees the jump and lays the token
+  235 C,A 8 C,A 0 Q,A  IR0 @ LAY-OP  N-CODE, ;
 CURRENT @  NTRANS CURRENT !
 : \  SOURCE NIP >IN ! ;
 : (  41 WORD DROP ;
 : COLD ;  : WARM ;  : LOCALS-CELLS ;  : ESCAPED ;     \ CV8's boot vectors and band
+: OR OR ;
 : FOLD-TABLE ;  : VARX-TABLE ;  : BRX-TABLE ;  : PAIR-TABLE ;   \ CV8's lists (939, 940, 946): no use natively
 : NAME-CODES-TABLE   \ the name code's table, over the cell VARIABLE laid (949)
   -1 CELLS-T ALLOT-T  NAME-CODES 0 DO DUP I + C@ C,-T LOOP DROP ;
 : CHARS-T CHARS-T ;  : CELLS-T CELLS-T ;  : ALLOT-T ALLOT-T ;
 : IMMEDIATE  TLINK @ DUP C@-T 64 OR SWAP C!-T ;
 : PRIMITIVE ( "name" --- )
-  \ the header; its body the template and ret, flagged inline, or a jump to
-  \ the runtime's routine, or a stub that names itself and exits (99)
-  N-PEEK-NAME
-  N-NAME COUNT NPRIMS SEARCH-WORDLIST IF ELSE 0 THEN            ( template|0 )
-  N-NAME COUNT NTARGET SEARCH-WORDLIST IF >BODY @ ELSE 0 THEN   ( template routine|0 )
+  \ the header; its body one the generator knows, or a jump to the
+  \ runtime's routine, or a stub that names itself and exits (99)
+  N-PEEK-NAME  N-PRIM?                                          ( prim|0 )
+  N-NAME COUNT NTARGET SEARCH-WORDLIST IF >BODY @ ELSE 0 THEN   ( prim routine|0 )
   N-HEAD
-  \ The shadow's two cells first, before any code: a template's forward
-  \ local label (asm64's `1 F`) allots a record in the host's dictionary,
-  \ and a cell stored after it lands after the record - ?DUP's did, and
-  \ N-SHADOW executed what it read there (Iteration 619).
   OVER IF  DP-T @ ,  OVER ,  ELSE  DUP IF DUP , ELSE DP-T @ , THEN  0 ,  THEN
   TLINK @ ,                                    \ the third: its name field (622)
   N>A
-  OVER IF                                     \ a template: its code, ret, inline
-    \ EB 01 len: a jump over the length of the template (623) - the
-    \ target's COMPILE, sees it and copies that many bytes, inline
-    DROP  235 C,A 1 C,A  THERE @ >R  0 C,A
-    EXECUTE  THERE @ R@ 1+ -  R> C!  195 C,A
-    TLINK @ DUP C@-T 32 OR SWAP C!-T
+  OVER IF  DROP N-OP-BODY,
   ELSE ?DUP IF                                \ a routine: jump to it; calls go there
     jmp,
   ELSE                                        \ neither: name itself on stderr, exit 99 -
@@ -248,18 +247,23 @@ CURRENT @  NTRANS CURRENT !
   A>N
   DOES> N-SHADOW ;
 : OPCODE ( n "name" --- )  DROP  S" PRIMITIVE" NTRANS SEARCH-WORDLIST DROP EXECUTE ;
-: : ( "name" --- )
-  N-HEAD  DP-T @ ,  0 ,  TLINK @ ,
-  N>A  N-FWD-RESOLVE  HERE-A N-SELF !  N-COMPILE  A>N
-  DOES> N-SHADOW ;
-: VARIABLE ( "name" --- )   \ the 24-byte stub, then the cell
+: VARIABLE ( "name" --- )   \ the stub, then the cell
   N-HEAD  DP-T @ ,  -1 ,  TLINK @ ,
-  N>A  N-STUB24  A>N  N-DATA-ON  0 ,-T
+  N>A  N-STUB  A>N  N-DATA-ON  0 ,-T
   DOES> N-SHADOW ;
+: ROOM-FOR ( n --- )   CELLS-T ALLOT-T ;
 : CONSTANT ( n "name" --- )
   N-HEAD  DP-T @ ,  -2 ,  TLINK @ ,  DUP ,
-  N>A  N-PUSH  rbx SWAP # mov,  195 C,A  A>N
+  N>A  IR0 LAY-LIT N-CODE,  A>N
   DOES> N-SHADOW ;
+\ what native-gen.4 needs: a token, a constant of the cross compiler's alone, as a handler's offset is not known to a
+\ reader anyway; and a primitive's token, into its body
+: TOKEN ( n flags "handler" "name" --- )
+  8 LSHIFT OR 32 LSHIFT  N-TICK OR
+  CURRENT @ >R  NTARGET CURRENT !  CREATE  R> CURRENT !  0 , -2 , 0 , ,
+  DOES> N-SHADOW ;
+: OP: ( flags "handler" "primitive" --- )
+  40 LSHIFT  N-TICK OR  N-TICK 2 + !-T ;
 CURRENT !
 
 \ ==== kernel.4's back end: skipped here, compiled from kernel-native.4 (622)
@@ -273,9 +277,10 @@ CREATE N-SUBST-LIST         \ after N-SUBST, - its data must follow its header
 N-SUBST, OP, REWIND W, SLOT, NO-PEEP LIT, EXIT, CALL, PEEP-IMM PEEP-VAR DOES-FETCH? LIT-LEN CONST-WORD?
 N-SUBST, FOLDED? UNFOLD FOLD-OP OP-POS PEEP-VARX ?BRANCH, SLOT-OP? SLOT-LEN PEEP-PAIR
 N-SUBST, INL-PLAIN? INL-OP INLINE-LEN SLOT@ INLINE-COPY INL-MAXI INL-MAXB
-N-SUBST, COMPILE, ; CREATE CONSTANT OPERAND3@ (POSTPONE) : >MARK >RESOLVE BACK,
+N-SUBST, COMPILE, ; CREATE VARIABLE CONSTANT OPERAND3@ (POSTPONE) : >MARK >RESOLVE BACK,
 N-SUBST, BEGIN UNTIL AGAIN IF THEN ELSE WHILE REPEAT DO LEAVE-LINK, ?DO LEAVE
 N-SUBST, RESOLVE-LEAVE LOOP +LOOP RECURSE POSTPONE >BODY (;CODE) DOES>
+N-SUBST, CATCH (THROW) (.") (ABORT") STRING, ." S" ABORT" (DO)
 0 C,  ALIGN
 : N-SUBST? ( c-addr u --- f )
   N-SUBST-LIST BEGIN DUP C@ WHILE
@@ -300,8 +305,7 @@ CREATE N-DQ  2 C, 46 C, 34 C,                          \ ."
 CREATE N-SDQ  2 C, 83 C, 34 C,                         \ S"
 CREATE N-ADQ  6 C, 65 C, 66 C, 79 C, 82 C, 84 C, 34 C,  \ ABORT"
 : N-SKIP-NAME ( --- )  N-WORD DROP ;
-: N-SKIP-DEF ( --- )   \ past the name, and the body to its ;
-  N-SKIP-NAME
+: N-SKIP-BODY ( --- )   \ to the definition's ;
   BEGIN N-WORD
     DUP COUNT S" ;" COMPARE 0= IF DROP EXIT THEN
     DUP COUNT S" \" COMPARE 0= IF SOURCE NIP >IN ! THEN
@@ -314,14 +318,16 @@ CREATE N-ADQ  6 C, 65 C, 66 C, 79 C, 82 C, 84 C, 34 C,  \ ABORT"
       R> OR R> OR R> OR R> OR IF N-SKIP-NAME THEN
     DROP
   AGAIN ;
+: N-SKIP-DEF ( --- )   N-SKIP-NAME N-SKIP-BODY ;
 CURRENT @  NTRANS CURRENT !
 : IMMEDIATE  N-SKIPPED @ IF 0 N-SKIPPED ! ELSE TLINK @ DUP C@-T 64 OR SWAP C!-T THEN ;
 : : ( "name" --- )
   N-PEEK-NAME  N-TRACE @ IF N-NAME COUNT TYPE SPACE THEN
   N-SKIPPING @ IF N-NAME COUNT N-SUBST? IF N-SKIP-DEF  -1 N-SKIPPED ! EXIT THEN THEN
   0 N-SKIPPED !
+  N-PRIM? IF  S" PRIMITIVE" NTRANS SEARCH-WORDLIST DROP EXECUTE  N-SKIP-BODY EXIT THEN     \ a colon word the generator knows (1021)
   N-HEAD  DP-T @ ,  0 ,  TLINK @ ,
-  N>A  N-FWD-RESOLVE  HERE-A N-SELF !  N-COMPILE  A>N
+  N>A  N-FWD-RESOLVE  IR0 N-COMPILE  A>N
   DOES> N-SHADOW ;
 CURRENT !
 
@@ -336,15 +342,8 @@ N>A
 \ (634; 64 KB since 635, the chain's save stack alone 32 KB). Free memory,
 \ zero as the process starts, off code's cache lines.
 N-SIGSTK 65536 - CONSTANT N-RTDATA          \ below the signal stack (639)
-NCODE DICT-LIMIT ( --- addr )   \ (672) code grows up to data's region, data to the runtime's
-  N-PUSH  rbx [ N-DLIMIT ] mov,  rbx rbx test,  1 F jnz,  rbx N-DSTART # mov,  1 L:  NEND
+NCODE DICT-LIMIT ( --- addr )   \ (672) data grows up to the runtime's, code - when it is laid, 1021 - to data's region
+  N-PUSH  rbx [ N-DLIMIT ] mov,  rbx rbx test,  1 F jnz,  rbx N-RTDATA # mov,  1 L:  NEND
 NCODE DATA-START ( --- addr )   N-PUSH  rbx N-DSTART # mov,  NEND
-NCODE DATA-TOP ( --- addr )     N-PUSH  rbx N-RTDATA # mov,  NEND
 NCODE DLIMIT-CELL ( --- a-addr )   N-PUSH  rbx N-DLIMIT # mov,  NEND
-\ A register loop's r14 and r13 kept on the return stack, under the
-\ caller's return address (630): kernel-native.4's CATCH brackets the
-\ kernel's with these, so a THROW out of a loop leaves the catcher's own
-\ loop as it was.
-NCODE (SAVE-LOOP)     rax pop,  r13 push,  r14 push,  rax push,  NEND     \ r13 the limit since 696
-NCODE (RESTORE-LOOP)  rax pop,  r14 pop,   r13 pop,   rax push,  NEND
 A>N

@@ -14,6 +14,7 @@ DECIMAL
 \ ---- the runtime's routines, at the image's start ------------------------------
 N>A
 S" forth/native-rt.4" INCLUDED
+N: EMIT  SP@ 1 TYPE DROP N;                  \ as kernel.4's
 A>N
 DP-T @ CONSTANT WL-T  33 CELLS-T ALLOT-T     \ the thread table: count, 32 heads
 N>A                                          \ the code after it, not over it

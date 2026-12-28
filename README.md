@@ -23,27 +23,27 @@ self-hosting (docs/GOALS.md). What it is today:
   `read -d`, `trap -p`, `cd -e` and `test`'s `<` `>` `-nt` `-ot` `-ef`.
   On yash's and busybox's test suites it passes more cases than dash
   does, and all of yash's that dash passes (docs/DASH.md). The whole
-  shell is one static file of 116,955 bytes on the assembly engine, and
+  shell is one static file of 116,971 bytes on the assembly engine, and
   `forth` drops from it into the live system it is written in: every
   word, compiler included, is there to extend it.
 - **A native back end** (docs/NATIVE.md): the same Forth compiled to
   x86-64 code rather than bytecode. `make relfsh-native` builds the
-  shell that way, one static file of 336,824 bytes compiled to x86-64,
-  which does the shell's own work five to ten times as fast as on the
-  bytecode engines: an ordinary script in dash's time (docs/DASH.md).
+  shell that way, one static file of 258,904 bytes compiled to x86-64,
+  which does the shell's own work about twenty times as fast as on the
+  bytecode engines, in two thirds of dash's time (docs/DASH.md).
 - **Machine code made as it runs** (docs/NATIVE.md 19): `make jit` builds
   `relf-jit`, `relfsh-jit` and `rill3-jit`, the same bytecode images on an
   engine of 19,184 bytes, with a translator in Forth (`forth/jit.4`) that turns
   bytecode into x86-64 code in memory once a script has run a while. The
-  shell is one file of 131,462 bytes and does a script of a second in a ninth
-  of the bytecode engines' time; Forth programs take an eighth, less than
+  shell is one file of 131,478 bytes and does a script of a second in a ninth
+  of the bytecode engines' time; Forth programs take an eighth, as they do
   compiled ahead. `RELF_JIT=0` keeps it off, `RELF_JIT=1` starts it at once.
 - **A shell language of its own, rill3** (the command model; docs/TUTORIAL.md, then docs/REFERENCE.md) - `./rill3 script.cm`,
-  or its prompt - one file, 121,725 bytes, the engine and its image (`bin/cm` runs it from the tree with its
+  or its prompt - one file, 121,741 bytes, the engine and its image (`bin/cm` runs it from the tree with its
   library on the path; `make rill3-native` builds it as x86-64 code): commands whose arguments and pipes carry values (texts,
   numbers, lists, maps, blocks) as well as bytes, words read as Forth reads
   them. docs/REFERENCE.md is the language; `sh tests/cm/run` its suite.
-  As native code it takes one to six times Python's time on small programs
+  As native code it takes from a third of Python's time to three times it on small programs
   (`python3 tools/cm-langs.py`), and starts in a third of a millisecond. It runs on 32-bit machines too,
   where its whole numbers are 32 bits wide.
 
@@ -167,7 +167,7 @@ this README are in `docs/`.
 | `CV8.md` | the engine and its image format: the reference, and the reasons |
 | `ASM-ENGINE.md` | the x86-64 engine on raw syscalls |
 | `CV8-LEDGER.md` | what each change to CV8 gained and what it cost, measured |
-| `NATIVE.md` | the native back end: Forth compiled to x86-64, the native shell, and the hybrid tried and stopped (18) |
+| `NATIVE.md` | the native back end: Forth compiled to x86-64, the native shell, the hybrid tried and stopped (18), the jit (19), the code generator (20) |
 | `SELF-HOSTING.md` | how relf came to assemble its own engine: the plan, milestones M0-M5 |
 | `DASH.md` | this shell against dash, how dash runs a script, and what was taken from it |
 | `PERFORMANCE.md` | where the shell's time goes, and the standing questions about the machine |

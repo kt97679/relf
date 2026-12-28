@@ -39,7 +39,9 @@ MEM_SIZE Q,A                           \ p_memsz: the rest zero-filled
 
 \ ---- the program ----------------------------------------------------------
 N: SQUARE  DUP *  N;
-N: U.  10 /MOD ?DUP IF RECURSE THEN  48 + EMIT  N;   \ digits, the first first
+NCODE EMIT ( c --- )                    \ write(1, the byte, 1)
+  [ r15 -8 ] rbx mov,  eax 1 # mov,  edi 1 # mov,  rsi [ r15 -8 ] lea,  edx 1 # mov,  syscall,  N-POP  NEND
+N: U.  0 10 UM/MOD ?DUP IF RECURSE THEN  48 + EMIT  N;   \ digits, the first first
 N: MAIN  6 7 + SQUARE U.  10 EMIT  0  N;             \ 169, a newline; status 0
 
 \ ---- the start: the stacks, MAIN, and exit with what it left ----------------

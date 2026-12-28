@@ -344,7 +344,11 @@ the account of what each gained and cost.
    engine's registers, real words compiled and installed, THROW and ^C
    across native frames, the model checked by the hybrid's own A/B. A48:
    portable by design (NATIVE.md 18.8) - a hybrid image stays a CV8 image,
-   its native code per architecture beside the bodies.
+   its native code per architecture beside the bodies. *1021 (A60)*: the
+   jit's way of making code taken into the native build, forth/native-gen.4
+   in place of its compiler (NATIVE.md 20) - the shell in 0.54 of its time,
+   two thirds of dash's, a quarter smaller, its code never writable while
+   it runs.
 
 18. **Test coverage** (958, tools/coverage.py over every suite): 95 % of
    the shell image's instructions run - 31,089 of 32,609, from 92 % - and

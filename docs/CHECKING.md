@@ -107,6 +107,11 @@ the targets that run each alone.
    SEED`, and the suites above on `relfsh-jit` and `rill3-jit`: `RELF_JIT=1 THIS_SH=$PWD/relfsh-jit` for the shell's,
    `RELF_JIT=1 sh tests/cm/run-native ./rill3-jit`. `RELF_JIT=3`, say, changes a program while it runs; with it unset the
    suites' short scripts would stay bytecode and test nothing new.
+12. **The native build** (`make native-kernel relfsh-native rill3-native`; NATIVE.md 20) - the suites above with
+   `THIS_SH=$PWD/relfsh-native` and `sh tests/cm/run-native ./rill3-native`; tests/native/, whose files must print the same on it as on
+   the bytecode engines; `python3 tools/jit-fuzz.py ROUNDS SEED ./native-kernel`, random programs against the C engine: run it after any change
+   to forth/native-gen.4; `sh tests/native/run-wx`, no memory writable and executable at once; and `sh tools/native-self-build.sh`,
+   the kernel built by itself, which must be the same file.
 
 `tools/coverage.py` measures layers 1-7 against every source of the shell
 image: which words never run, and why (called, reached by an execution

@@ -93,6 +93,8 @@ CREATE SS-MAGIC 8 ALLOT
 : SS-CELL ( live-addr --- )             \ zero one cell in the copy
   1 CELLS SS-BLANK ;
 
+: CODE-HERE ( --- addr )   HERE ;   \ where the next definition's code goes; a native kernel's is not where data goes (1021)
+
 : SS-UNRELOCATE ( live-addr --- )
   \ Put a relocated cell back into its on-disk, START-relative form.
   \ COLD is the authority on which cells these are.
